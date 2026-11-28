@@ -32,9 +32,14 @@
 # Rehearsal on a copy of a real store: also set INBOX_SEED_STORE=/path/to/copy.sqlite, a
 # single-file snapshot written by the previous release (no -wal beside it). Only the
 # forward-only "late" failure and the printed manual restore then run, against that copy.
-# The host must have no default route, so nothing in the copy can be delivered anywhere,
-# and must be destroyed afterwards: the copy, its snapshots and the archives stay on it.
-# Only table row counts are reported; the installer's own log excerpts may name seats.
+# Isolate the host from every network before copying the store to it, so nothing in the copy
+# can be delivered anywhere. The script also refuses to start while any interface other than
+# loopback is up; that check is a backstop, not the isolation.
+# The host must be destroyed afterwards: the copy, its snapshots and the archives stay on it.
+# This script cannot do that. Record the destruction, with its time, beside the receipt.
+# The check is limited: the agents and messages tables keep their row counts through a failed
+# upgrade and the manual restore. Only row counts are reported; the installer's own log
+# excerpts may name seats.
 set -euo pipefail
 shopt -s nullglob
 die(){
@@ -58,7 +63,10 @@ migration_exercised=unset
 seed=${INBOX_SEED_STORE:-}
 if [[ -n $seed ]]; then
   [[ -f $seed && ! -e $seed-wal && ! -e $seed-journal ]] || die 'INBOX_SEED_STORE must be a single-file snapshot'
-  [[ -z $(ip -4 route show default) && -z $(ip -6 route show default) ]] || die 'a rehearsal on a real store needs a host with no default route'
+  links=$(ip -o link show up) || die 'cannot list network interfaces'
+  [[ -n $links ]] || die 'cannot list network interfaces'
+  others=$(awk -F': ' '$2 != "lo" {print $2}' <<<"$links") || die 'cannot check network interfaces'
+  [[ -z $others ]] || die "a rehearsal on a real store needs a host with only loopback up; also up: ${others//$'\n'/ }"
   seed=$(readlink -f "$seed")
 fi
 previous_installer=$(readlink -f "$1")
@@ -371,7 +379,9 @@ forced_accepted(){
 
 row_counts(){
   runuser -u openagentinbox -- python3 -I -c 'import sqlite3,sys; c=sqlite3.connect("file:/var/lib/openagentinbox/console.sqlite?mode=ro",uri=True)
-for (t,) in c.execute("select name from sqlite_master where type=\"table\" and sql not like \"CREATE VIRTUAL%\" order by name").fetchall(): print(t, c.execute("select count(*) from \""+t+"\"").fetchone()[0])'
+for (t,) in c.execute("select name from sqlite_master where type=\"table\" and sql not like \"CREATE VIRTUAL%\" order by name").fetchall():
+    quoted = "\"" + t.replace("\"", "\"\"") + "\""
+    print(t, c.execute("select count(*) from " + quoted).fetchone()[0])'
 }
 if [[ -n $seed ]]; then
   echo 'rehearsal: replace the fresh store with the copy' >&2
@@ -381,17 +391,20 @@ if [[ -n $seed ]]; then
   install -m 0600 -o openagentinbox -g openagentinbox "$seed" /var/lib/openagentinbox/console.sqlite
   systemctl start openagentinbox.service
   wait_version "$old" || die 'the previous release did not start on the copy'
-  row_counts > "$work/counts.before"
-  [[ -s $work/counts.before ]] || die 'could not count the rows of the copy'
+  # Both counts must have been read: a missing table is a failure, not a match.
+  checked_counts(){ local out; out=$(grep -E '^(agents|messages) [0-9]+$' "$1") && [[ $(wc -l <<<"$out") == 2 ]] && printf '%s\n' "$out"; }
+  row_counts > "$work/counts.before" || die 'could not count the rows of the copy'
+  checked_counts "$work/counts.before" > "$work/checked.before" || die 'the copy has no readable agents and messages counts'
   # No owner password is known for a real store: "still intact" means the agents and
   # messages tables hold as many rows as before the upgrade. Other differences are shown.
   login_ok(){
-    row_counts > "$work/counts.after"
+    row_counts > "$work/counts.after" || return 1
     diff "$work/counts.before" "$work/counts.after" >&2 || true
-    diff <(grep -E '^(agents|messages) ' "$work/counts.before") <(grep -E '^(agents|messages) ' "$work/counts.after") >/dev/null
+    checked_counts "$work/counts.after" > "$work/checked.after" || return 1
+    cmp -s "$work/checked.before" "$work/checked.after"
   }
   forced_accepted late
-  printf '{"schema":"openagentinbox.restore-rehearsal/v1","status":"pass","previous_version":"%s","previous_installer_sha256":"%s","candidate_installer_sha256":"%s","store_sha256":"%s","arch":"%s"}\n' \
+  printf '{"schema":"openagentinbox.restore-rehearsal/v1","status":"pass","checked":"agents and messages row counts only","host_disposal":"required, not performed by this script","previous_version":"%s","previous_installer_sha256":"%s","candidate_installer_sha256":"%s","store_sha256":"%s","arch":"%s"}\n' \
     "$old" "$(sha256sum <"$previous_installer" | cut -d' ' -f1)" "$(sha256sum <"$candidate_installer" | cut -d' ' -f1)" "$(sha256sum <"$seed" | cut -d' ' -f1)" "$arch"
   exit 0
 fi
