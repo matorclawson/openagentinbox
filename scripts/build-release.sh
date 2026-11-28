@@ -30,7 +30,14 @@ export GOFLAGS=-mod=readonly GOTOOLCHAIN=local CGO_ENABLED=0
 # with mkdir, never reused: a leftover from a crashed build (or a name taken by another user) is
 # refused, and only this script's own directory is removed.
 work=$(cd /tmp && pwd -P)/openagentinbox-release-${commit:0:12}
-mkdir -m 700 "$work" 2>/dev/null || { echo "$work exists (a build of this commit is running or crashed); remove it yourself." >&2; exit 2; }
+if ! reason=$(mkdir -m 700 "$work" 2>&1); then
+  # Blame a leftover only when there is one; otherwise show why mkdir failed.
+  if [ -e "$work" ] || [ -L "$work" ]; then
+    reason="$work exists (a build of this commit is running or crashed); remove it yourself."
+  fi
+  echo "$reason" >&2
+  exit 2
+fi
 trap 'rm -rf -- "$work"' EXIT
 src=$work/src; stage=$work/stage
 mkdir -p "$src" "$stage/dist" "$stage/scripts" "$stage/web"
