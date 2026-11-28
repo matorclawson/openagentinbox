@@ -82,6 +82,12 @@ var (
 )
 
 type Store struct {
+	// AlertRecipient also receives the first offline notice of each day for a seat.
+	// Empty, the default, sends no such alert. A value must name an active seat: an alert that
+	// cannot be delivered rolls back the transaction accepting the message. Set it before the
+	// store is shared.
+	AlertRecipient string
+
 	mailWrites     mailWriteQueue
 	insertDelivery *sql.Stmt
 	selectUnread   *sql.Stmt

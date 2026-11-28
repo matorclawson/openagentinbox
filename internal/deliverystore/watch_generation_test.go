@@ -59,12 +59,13 @@ func TestCommittedGenerationsAndSeatIsolation(t *testing.T) {
 	check(next, true)
 	check(other, false)
 
-	for _, seat := range []string{"architect", "postmaster"} {
+	for _, seat := range []string{"operator", "postmaster"} {
 		if err := s.PutSeat(SeatRec{Seat: seat}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	alert := signals("architect", false)
+	s.AlertRecipient = "operator"
+	alert := signals("operator", false)
 	sender := signals("a", true)
 	ach, sch := alert.Changes(), sender.Changes()
 	auto := []AutoResponse{{Seat: "b", Kind: "offline"}}
@@ -81,6 +82,34 @@ func TestCommittedGenerationsAndSeatIsolation(t *testing.T) {
 			t.Fatal(err)
 		}
 		ach, sch = alert.Changes(), sender.Changes()
+	}
+}
+
+func TestNoAlertRecipientStillAcceptsAndNotifies(t *testing.T) {
+	s := nativeStore(t)
+	ctx := context.Background()
+	if err := s.PutSeat(SeatRec{Seat: "postmaster"}); err != nil {
+		t.Fatal(err)
+	}
+	auto := []AutoResponse{{Seat: "b", Kind: "offline"}}
+	if _, err := s.AcceptWithAuto(ctx, nativeMessage("offline"), time.Now(), 0, auto); err != nil {
+		t.Fatal(err)
+	}
+	count := func(query string) (n int) {
+		t.Helper()
+		if err := s.db.QueryRow(query).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := count("SELECT count(*) FROM messages WHERE id LIKE 'msg-postmaster-alert-%'"); n != 0 {
+		t.Fatalf("alerts sent: %d", n)
+	}
+	if n := count("SELECT count(*) FROM messages WHERE id LIKE 'msg-postmaster-%'"); n != 1 {
+		t.Fatalf("sender notices: %d", n)
+	}
+	if n := count("SELECT count(*) FROM auto_once WHERE sender='postmaster'"); n != 0 {
+		t.Fatalf("alert markers written: %d", n)
 	}
 }
 
