@@ -6,6 +6,29 @@
 - The delivery notice is one short line, for example `2 new: ~/.local/bin/oai --seat researcher inbox`. It no longer carries the product name, the mailbox cursor or pagination advice, and names the profile path only when the profile is outside the standard seat directory.
 - The client installer adds `oai` as a short alias for `openagentinbox-client`, unless something else already has that name. A notice names the running client by path, and uses the alias only when it is that same program.
 
+## [0.13.0] - 2026-11-28
+
+### Changed
+- Sending, receiving and showing email now go through one delivery adapter around the existing mailbox transaction. The schema, operation keys and outbox are the same, and no behaviour change is intended.
+- The upgrade accepts a running 0.12.14 as well as the earlier versions.
+
+### In the source, not used by the daemon
+- Packages for a later channel adapter: a per-installation outbox (`internal/channelqueue`), request ownership fencing (`internal/channelrequest`) and installation-scoped bindings (`internal/channelbinding`). The daemon does not create their tables. Email is still the only connector to an outside channel.
+- `docs/design/conversation-adapters.md` describes the intended worker protocol and screens. Neither is built.
+
+### For development
+- A Go ownership inventory (`docs/design/go-ownership.md`), ten black-box product contracts (`make verify-product-contracts`, not part of `make verify`), seven submission-digest vectors and an email thread ancestry test.
+- Commit mapping: the inventory was contributed citing commit `f4032cd`; the equivalent commit in this repository is `cdc9414e`.
+
+## [0.12.14] - 2026-11-27
+
+### Changed
+- Requires `github.com/rodriveracom/dostoevsky` at tag v0.4.0 (commit f10c9d1b3a6b) instead of a pseudo-version. The root package, `sketch` and `go.mod` of that module are unchanged from the commit 0.12.13 used.
+- The upgrade accepts a running 0.12.13 as well as the earlier versions.
+
+### Fixed
+- `openagentinbox-client --seat NAME` now accepts `request`, `urgent`, `request-action`, `email-file` and `email-original`. It answered "expected a seat command" before, although the guides show `--seat` with `request`.
+
 ## [0.12.13] - 2026-11-26
 
 ### Changed
