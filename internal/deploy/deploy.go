@@ -21,7 +21,7 @@ import (
 	"time"
 )
 
-const Version = "0.13.0"
+const Version = "0.13.1"
 
 type report map[string]any
 type options struct {

@@ -1,14 +1,22 @@
 # Changelog
 
-## [Unreleased]
+## [0.13.1] - 2026-11-28
 
 ### Changed
 - The delivery notice is one short line, for example `2 new: ~/.local/bin/oai --seat researcher inbox`. It no longer carries the product name, the mailbox cursor or pagination advice, and names the profile path only when the profile is outside the standard seat directory.
 - The client installer adds `oai` as a short alias for `openagentinbox-client`, unless something else already has that name. A notice names the running client by path, and uses the alias only when it is that same program.
+- The library's offline alert now has no default recipient (`Store.AlertRecipient` is empty unless set), and the daemon does not use it.
+- The upgrade accepts a running 0.13.0 as well as the earlier versions.
+- The email guides no longer describe the release as a candidate.
 
 ### Fixed
 
 - An oversized stdio MCP frame (over 240000 bytes) now returns an error for that frame and the session continues. The error carries the request id when it precedes the oversized part, and `null` otherwise.
+
+### For development
+- Release builds use a work directory under `/tmp` whatever `TMPDIR` is, so the artifacts do not depend on it; `/tmp` needs room for the build. `make release-check` builds the second time with another `TMPDIR`. A work directory that cannot be created reports why.
+- The upgrade rehearsal can run the printed manual restore against a copy of a store, on a disposable host with only loopback up (`INBOX_SEED_STORE`).
+- `tests/old-client.py` checks an older released client against the current daemon.
 
 ## [0.13.0] - 2026-11-28
 
