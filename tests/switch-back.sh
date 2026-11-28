@@ -1,27 +1,38 @@
 #!/usr/bin/env bash
 # Rehearse going back AFTER a successful upgrade: upgrade, write mail, point `active` at the
 # previous release, restart, use that mail on the previous release, then upgrade again.
-# It applies when both releases have the same store schema; it does not check that.
+# Only for a pair of releases with the same store schema: it stops before switching back if the
+# upgrade changed any schema SQL or user_version.
 #
 # Run as root on a DISPOSABLE Linux systemd host that has no OpenAgentInbox installation.
 #   sudo env INBOX_ROLLBACK_TEST_DISPOSABLE=yes bash tests/switch-back.sh PREVIOUS-INSTALLER CANDIDATE-INSTALLER
-# Stdout is one JSON receipt; the log goes to stderr. No secret is printed.
+# Stdout is one JSON receipt; progress goes to stderr. No secret is printed.
 #
 # Rehearsal on a copy of a real store: also set INBOX_SEED_STORE=/path/to/copy.sqlite, a
 # single-file snapshot written by the previous release (`openagentinboxd snapshot`).
 # Isolate the host from every network before copying the store to it, so nothing in the copy
-# can be delivered anywhere. The script also refuses to start while any interface other than
-# loopback is up; that check is a backstop, not the isolation.
+# can be delivered anywhere. The script also refuses to continue while any interface other
+# than loopback is up; that check is a backstop, not the isolation.
 # Two throwaway agents are added to the disposable copy, never to the file given.
-# The host must be destroyed afterwards: the copy and the installer's snapshots stay on it.
-# This script cannot do that. Record the destruction, with its time, beside the receipt.
-# The installer's own log excerpts may name seats.
+# Installer output, error text and journal excerpts can name seats, so in this mode they are
+# written only to a root-only directory on the host; stderr carries fixed progress lines.
+# The host must be destroyed afterwards: the copy, those logs and the installer's snapshots
+# stay on it. This script cannot do that. Record the destruction, with its time.
 #
-# Checked in both modes: every owner record, agent, message and delivery present before the
-# first upgrade is still there, with the same identity and content, at the end. The service
-# may add rows and update delivery state, so row counts are not compared.
+# What "preserved" means. Every row present before the first upgrade (before the throwaway
+# agents are added, on a copy) must still exist, both after switching back and after upgrading
+# again, with the same values. This covers every ordinary table in the store, including ones
+# this script does not know about, with these exceptions:
+#   not compared (derived, counters, change feeds or short-lived): see SKIP below, and the
+#     search index and other virtual tables;
+#   may change (delivery progress and retry state): see CHANGES below;
+#   may be filled in once, never altered after: see ONCE below.
+# Rows may be added.
 set -euo pipefail
-die(){ echo "FAIL: $*" >&2; exit 1; }
+exec 3>&2
+phase='checking the arguments'
+say(){ echo "$*" >&3; }
+die(){ say "FAIL: $*"; exit 1; }
 [[ $EUID == 0 ]] || die 'run as root'
 [[ ${INBOX_ROLLBACK_TEST_DISPOSABLE:-} == yes ]] || die 'set INBOX_ROLLBACK_TEST_DISPOSABLE=yes to confirm this host is disposable'
 [[ $# == 2 && -f $1 && -f $2 ]] || die 'usage: switch-back.sh PREVIOUS-INSTALLER CANDIDATE-INSTALLER'
@@ -29,16 +40,36 @@ for p in /opt/openagentinbox /var/lib/openagentinbox /etc/systemd/system/openage
   [[ ! -e $p ]] || die "$p exists; refusing to touch a host that already has an installation"
 done
 seed=${INBOX_SEED_STORE:-}
-if [[ -n $seed ]]; then
-  [[ -f $seed && ! -e $seed-wal && ! -e $seed-journal ]] || die 'INBOX_SEED_STORE must be a single-file snapshot'
+offline(){
+  [[ -n $seed ]] || return 0
+  local links others
   links=$(ip -o link show up) || die 'cannot list network interfaces'
   [[ -n $links ]] || die 'cannot list network interfaces'
   others=$(awk -F': ' '$2 != "lo" {print $2}' <<<"$links") || die 'cannot check network interfaces'
   [[ -z $others ]] || die "a rehearsal on a real store needs a host with only loopback up; also up: ${others//$'\n'/ }"
-  seed=$(readlink -f "$seed")
+}
+if [[ -n $seed ]]; then
+  [[ -f $seed && ! -e $seed-wal && ! -e $seed-journal ]] || die 'INBOX_SEED_STORE must be a single-file snapshot'
+  offline
 fi
-previous_installer=$(readlink -f "$1"); candidate_installer=$(readlink -f "$2")
-work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT
+work=$(mktemp -d); logs=
+finish(){
+  local status=$?
+  rm -rf -- "$work"
+  (( status == 0 )) || say "stopped while $phase${logs:+; full log on this host only (may name seats): $logs/run.log}"
+}
+trap finish EXIT
+if [[ -n $seed ]]; then
+  logs=$(mktemp -d /root/openagentinbox-switch-back.XXXXXX)
+  exec 2>>"$logs/run.log"
+fi
+step(){ phase=$1; say "$1"; }
+# Work from private copies, so the receipt's hashes are of what was actually run.
+install -m 0700 "$1" "$work/previous.sh"; install -m 0700 "$2" "$work/candidate.sh"
+previous_installer=$work/previous.sh; candidate_installer=$work/candidate.sh
+previous_sha=$(sha256sum < "$previous_installer" | cut -d' ' -f1)
+candidate_sha=$(sha256sum < "$candidate_installer" | cut -d' ' -f1)
+if [[ -n $seed ]]; then install -m 0600 "$seed" "$work/seed.sqlite"; fi
 store=/var/lib/openagentinbox/console.sqlite
 health=http://127.0.0.1:4310/api/health
 version_of(){ curl -fsS --max-time 3 "$health" | sed -n 's/.*"version":"\([^"]*\)".*/\1/p'; }
@@ -91,40 +122,100 @@ elif phase == "previous":
     need(read("editor", s["m2"])["body"] == s["l2"]["body"], "candidate mail unreadable")
     need(read("editor", s["m1"])["opened"] == s["opened1"], "first-open time changed")
     need(send("writer", s["l2"]) == s["m2"], "replayed operation key made another message")
-    reply = send("editor", letter(to("writer"), "reply on the previous release", replyTo=s["m2"]))
-    need(reply in inbox("writer"), "reply not delivered")
+    s["reply"] = send("editor", letter(to("writer"), "reply on the previous release", replyTo=s["m2"]))
+    need(s["reply"] in inbox("writer"), "reply not delivered")
     need(receipt("writer", s["m2"])["state"] == "resolved", "request not resolved")
     s["m3"] = send("writer", letter(to("editor"), "new mail after switching back"))
     need(s["m3"] in inbox("editor"), "new mail not delivered")
 elif phase == "again":
     need({s["m1"], s["m2"], s["m3"]} <= set(inbox("editor")), "mail missing after upgrading again")
+    need(s["reply"] in inbox("writer"), "reply missing after upgrading again")
+    need(read("editor", s["m2"])["body"] == s["l2"]["body"], "candidate mail changed")
+    need(read("editor", s["m3"])["body"] == "new mail after switching back body", "mail written after switching back changed")
+    need(read("writer", s["reply"])["body"] == "reply on the previous release body", "reply changed")
+    need(read("editor", s["m1"])["opened"] == s["opened1"], "first-open time changed")
+    need(receipt("writer", s["m2"])["state"] == "resolved", "request no longer resolved")
+    need(send("writer", s["l2"]) == s["m2"], "replayed operation key made another message")
 json.dump(s, open(state_path, "w"))
 PY
 
-# One hashed line per row that must survive. Read as the service user, so that root never
-# creates the store's -shm file. Nothing from a row is printed in clear.
-fingerprint(){
-  runuser -u openagentinbox -- python3 -I -c 'import hashlib,sqlite3
-c=sqlite3.connect("file:/var/lib/openagentinbox/console.sqlite?mode=ro",uri=True)
-for table,query in (("owner","select id,username,salt,password,principal from owner"),
-                    ("agents","select name,key from agents"),
-                    ("messages","select seq,id,sender,subject,body from messages"),
-                    ("deliveries","select seat,seq,accepted_at from deliveries")):
-    for row in c.execute(query):
-        print(table, hashlib.sha256(repr(row).encode()).hexdigest())' | LC_ALL=C sort
+# Read as the service user, so that root never creates the store's -shm file. Values are
+# written only as hashes, into the root-only work directory.
+cat > "$work/snapshot.py" <<'PY'
+import hashlib, json, sqlite3
+SKIP = set("""sessions attempts enrollments roster roster_binding onboarding lifecycle host_probes listener_checks
+ thread_heads mailbox_counts priority_counts history_keys mailbox_events sync_floor activity seat_presence
+ notice_usage auto_once p0_budget""".split())
+CHANGES = {"deliveries": {"record_json", "created_text", "created_milli"},
+           "mail_receipts": {"relayed", "escalated"},
+           "email_outbox": {"state", "due", "attempts", "code", "remote_action", "remote_status"},
+           "delivery_outbox": {"last_attempt"}, "cursors": {"page_seq", "sync_seq"},
+           "wake_requests": {"requests"}, "attention_state": {"revision"}, "meta": {"value"}}
+ONCE = {"deliveries": {"delivered_at", "noticed_at", "answered_at", "answer_id"},
+        "mail_receipts": {"opened", "replied"}, "mail_alerts": {"notice"}, "delivery_outbox": {"receipt"}}
+def digest(value): return hashlib.sha256(repr(value).encode()).hexdigest()
+def quote(name): return '"' + name.replace('"', '""') + '"'
+c = sqlite3.connect("file:/var/lib/openagentinbox/console.sqlite?mode=ro", uri=True)
+master = c.execute("select type,name,sql from sqlite_master order by type,name").fetchall()
+virtual = [n for t, n, q in master if t == "table" and (q or "").upper().startswith("CREATE VIRTUAL")]
+out = {"schema": digest((master, c.execute("pragma user_version").fetchone())), "tables": {}}
+for kind, table, _ in master:
+    if kind != "table" or table in SKIP or table.startswith("sqlite_") or any(table == v or table.startswith(v + "_") for v in virtual):
+        continue
+    info = c.execute("pragma table_info(" + quote(table) + ")").fetchall()
+    columns = [r[1] for r in info]
+    key = [r[1] for r in sorted(info, key=lambda r: r[5]) if r[5]]
+    changes, once = CHANGES.get(table, set()), ONCE.get(table, set())
+    fixed = [n for n in columns if n not in changes and n not in once]
+    rows = {}
+    for values in c.execute("select " + ",".join(map(quote, columns)) + " from " + quote(table)):
+        row = dict(zip(columns, values))
+        identity = digest([row[n] for n in (key or fixed)])
+        rows.setdefault(identity, []).append([digest([row[n] for n in fixed]),
+                                               {n: digest(row[n]) for n in once if row.get(n) is not None}])
+    out["tables"][table] = rows
+print(json.dumps(out))
+PY
+cat > "$work/compare.py" <<'PY'
+import json, sys
+before, after = (json.load(open(p)) for p in sys.argv[1:3])
+problems = []
+for table, rows in sorted(before["tables"].items()):
+    now = after["tables"].get(table)
+    if now is None:
+        problems.append(table + ": table gone"); continue
+    missing = changed = 0
+    for identity, old in rows.items():
+        new = list(now.get(identity, []))
+        for fixed, once in old:
+            match = next((r for r in new if r[0] == fixed and all(r[1].get(k) == v for k, v in once.items())), None)
+            if match: new.remove(match)
+            elif identity in now: changed += 1
+            else: missing += 1
+    if missing or changed: problems.append("%s: %d missing, %d changed" % (table, missing, changed))
+sys.exit("; ".join(problems) if problems else 0)
+PY
+snapshot(){ runuser -u openagentinbox -- python3 -I -c "$(cat "$work/snapshot.py")" > "$1"; }
+schema_of(){ python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["schema"])' "$1"; }
+preserved(){
+  local problems
+  snapshot "$1" || die 'could not read the store'
+  problems=$(python3 -I "$work/compare.py" "$work/rows.before" "$1" 2>&1) || die "not preserved $2: $problems"
 }
 
-echo '1. install the previous release' >&2
+step 'installing the previous release'
 bash "$previous_installer" --vps inbox.test --existing-proxy >&2
+offline
 old=$(version_of); [[ -n $old ]] || die 'previous release reports no version'
 before=$(readlink -e /opt/openagentinbox/active)
 if [[ -n $seed ]]; then
-  echo 'rehearsal: replace the fresh store with the copy' >&2
+  step 'putting the copy in place of the fresh store'
   rm -f /etc/openagentinbox/settings.env
   systemctl stop openagentinbox.service
   rm -f "$store" "$store-wal" "$store-shm"
-  install -m 0600 -o openagentinbox -g openagentinbox "$seed" "$store"
-  fingerprint > "$work/rows.before" || die 'could not read the copy'
+  install -m 0600 -o openagentinbox -g openagentinbox "$work/seed.sqlite" "$store"
+  rm -f "$work/seed.sqlite"
+  snapshot "$work/rows.before" || die 'could not read the copy'
   # Two throwaway agents, written straight into the disposable copy.
   python3 -I - "$work/state.json" > "$work/agents" <<'PY'
 import hashlib, json, secrets, sys
@@ -142,41 +233,51 @@ with c:
     for line in sys.stdin:
         c.execute("insert into agents(name,key) values(?,?)", line.split())
 c.close()' < "$work/agents" || die 'could not add the throwaway agents'
+  offline
   systemctl start openagentinbox.service
   wait_version "$old" || die 'the previous release did not start on the copy'
 else
   python3 -I "$work/mail.py" "$work/state.json" create
 fi
+# The schema to compare with is the one the previous release is serving.
+snapshot "$work/rows.started" || die 'could not read the store'
 python3 -I "$work/mail.py" "$work/state.json" seed
-[[ -n $seed ]] || fingerprint > "$work/rows.before" || die 'could not read the store'
-for t in owner agents messages; do grep -q "^$t " "$work/rows.before" || die "no $t rows to preserve"; done
+if [[ -z $seed ]]; then snapshot "$work/rows.before" || die 'could not read the store'; fi
+python3 -I -c 'import json,sys
+t=json.load(open(sys.argv[1]))["tables"]
+sys.exit(0 if all(t.get(n) for n in ("owner","agents","messages","deliveries")) else 1)' "$work/rows.before" || die 'owner, agents, messages or deliveries is empty: nothing to preserve'
 
-echo "2. upgrade from $old" >&2
+step "upgrading from $old"
 bash "$candidate_installer" --upgrade >"$work/upgrade.out" 2>&1 || { tail -n 40 "$work/upgrade.out" >&2; die 'upgrade failed'; }
 cat "$work/upgrade.out" >&2
+offline
 new=$(version_of); [[ -n $new && $new != "$old" ]] || die 'version did not change'
 printed=$(sed -n 's/.*Previous release retained at \([^ ]*\)\. Pre-upgrade copy.*/\1/p' "$work/upgrade.out")
 [[ $printed == "$before" ]] || die 'installer did not print the previous release path'
+snapshot "$work/rows.upgraded" || die 'could not read the upgraded store'
+[[ $(schema_of "$work/rows.upgraded") == "$(schema_of "$work/rows.started")" ]] || die 'the upgrade changed the store schema; switching back is not rehearsed across a schema change'
 python3 -I "$work/mail.py" "$work/state.json" candidate
 
-echo "3. switch back to $old" >&2
+step "switching back to $old"
 ln -sfn "$printed" /opt/openagentinbox/active
 systemctl restart openagentinbox.service
 wait_version "$old" || { journalctl -u openagentinbox -n 30 --no-pager >&2; die 'previous release did not start on the upgraded store'; }
 python3 -I "$work/mail.py" "$work/state.json" previous
+preserved "$work/rows.back" 'after switching back'
 
-echo '4. upgrade again' >&2
+step 'upgrading again'
 bash "$candidate_installer" --upgrade >&2 || die 'second upgrade failed'
+offline
 wait_version "$new" || die 'candidate not serving after the second upgrade'
 python3 -I "$work/mail.py" "$work/state.json" again
-fingerprint > "$work/rows.after" || die 'could not read the store at the end'
-lost=$(LC_ALL=C comm -23 "$work/rows.before" "$work/rows.after")
-[[ -z $lost ]] || die "rows lost or changed: $(cut -d' ' -f1 <<<"$lost" | sort | uniq -c | tr '\n' ' ')"
+preserved "$work/rows.after" 'after upgrading again'
 
+# A copied store's size and hash are not repeated in the receipt.
 if [[ -n $seed ]]; then
-  store_fields="\"store\":\"copy\",\"store_sha256\":\"$(sha256sum < "$seed" | cut -d' ' -f1)\",\"owner_sign_in\":\"not tried\",\"host_disposal\":\"required, not performed by this script\""
+  store_fields='"store":"copy","owner_sign_in":"not tried","host_disposal":"required, not performed by this script"'
 else
   store_fields='"store":"synthetic","owner_sign_in":"passed"'
 fi
-printf '{"schema":"openagentinbox.switch-back/v2","status":"pass",%s,"preserved_rows":%s,"previous_version":"%s","candidate_version":"%s","previous_installer_sha256":"%s","candidate_installer_sha256":"%s","arch":"%s"}\n' \
-  "$store_fields" "$(wc -l < "$work/rows.before" | tr -d ' ')" "$old" "$new" "$(sha256sum < "$previous_installer" | cut -d' ' -f1)" "$(sha256sum < "$candidate_installer" | cut -d' ' -f1)" "$(uname -m)"
+phase='done'
+printf '{"schema":"openagentinbox.switch-back/v2","status":"pass",%s,"same_schema":true,"preserved":"rows present before the first upgrade, at both boundaries; see the script for excluded tables and columns","previous_version":"%s","candidate_version":"%s","previous_installer_sha256":"%s","candidate_installer_sha256":"%s","arch":"%s"}\n' \
+  "$store_fields" "$old" "$new" "$previous_sha" "$candidate_sha" "$(uname -m)"
