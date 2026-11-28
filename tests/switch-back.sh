@@ -144,13 +144,13 @@ PY
 cat > "$work/snapshot.py" <<'PY'
 import hashlib, json, sqlite3
 SKIP = set("""sessions attempts enrollments roster roster_binding onboarding lifecycle host_probes listener_checks
- thread_heads mailbox_counts priority_counts history_keys mailbox_events sync_floor activity seat_presence
+ thread_heads mailbox_counts priority_counts attention_state history_keys mailbox_events sync_floor activity seat_presence
  notice_usage auto_once p0_budget""".split())
 CHANGES = {"deliveries": {"record_json", "created_text", "created_milli"},
            "mail_receipts": {"relayed", "escalated"},
            "email_outbox": {"state", "due", "attempts", "code", "remote_action", "remote_status"},
            "delivery_outbox": {"last_attempt"}, "cursors": {"page_seq", "sync_seq"},
-           "wake_requests": {"requests"}, "attention_state": {"revision"}, "meta": {"value"}}
+           "wake_requests": {"requests"}, "meta": {"value"}}
 ONCE = {"deliveries": {"delivered_at", "noticed_at", "answered_at", "answer_id"},
         "mail_receipts": {"opened", "replied"}, "mail_alerts": {"notice"}, "delivery_outbox": {"receipt"}}
 def digest(value): return hashlib.sha256(repr(value).encode()).hexdigest()
