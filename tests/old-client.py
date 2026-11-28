@@ -8,6 +8,8 @@ daemon; INBOX_OLD_CLIENT is the older client, for example built from its tag:
     go build -o build/openagentinboxd ./cmd/openagentinboxd
     INBOX_DAEMON=$PWD/build/openagentinboxd INBOX_OLD_CLIENT=$old/old-client python3 tests/old-client.py
 
+The daemon gets only the variables set here, so mail settings in the calling shell never reach it.
+
 Not covered: onboard, login, pairing, tickets, the notify listener and a successful authorization, which
 need a browser approval, a paired host or a service. Accounts made here were not onboarded by a paired
 host, so authorization has no record for them and must refuse.
@@ -34,10 +36,11 @@ def exercise(old, origin, root, code):
         cookie = response.headers["Set-Cookie"].split(";")[0]
     env = {"HOME": str(root), "PATH": os.environ["PATH"]}
 
-    def client(seat, *args, stdin="", ok=True):
+    def client(seat, *args, stdin="", ok=True, error=""):
         done = subprocess.run([old, "--seat", seat, *args], env=env, input=stdin,
                               capture_output=True, text=True, timeout=30)
         assert (done.returncode == 0) == ok, f"{seat} {args[0]}: exit {done.returncode}: {done.stderr}"
+        assert error in done.stderr, f"{seat} {args[0]} failed for another reason: {done.stderr}"
         return done.stdout
 
     for name in ("builder", "reviewer", "unrelated"):
@@ -45,7 +48,7 @@ def exercise(old, origin, root, code):
             token = json.load(response)["credential"]
         client(name, "bind", origin, "--token-stdin", stdin=token)
         assert json.loads(client(name, "whoami"))["name"] == name
-        client(name, "authorization", ok=False)
+        client(name, "authorization", ok=False, error="HTTP 404:")
         client(name, "verify", origin, name)
     print("PASS bind, whoami, verify, and authorization refused for an account without a paired host")
 
@@ -57,7 +60,7 @@ def exercise(old, origin, root, code):
     if listing.get("next"):
         json.loads(client("reviewer", "inbox", str(listing["next"])))
     assert json.loads(client("reviewer", "read", sent))["body"] == "fixture"
-    client("unrelated", "read", sent, ok=False)
+    assert "fixture" not in client("unrelated", "read", sent, ok=False, error="HTTP 404:")
     print("PASS send, replay with the same retry key, inbox, read and denial to an unrelated seat")
 
     hook = json.loads(client("reviewer", "notify", "hook", stdin='{"hook_event_name":"Stop"}'))
@@ -86,14 +89,18 @@ if __name__ == "__main__":
         origin = f"http://127.0.0.1:{port}"
         (root / "index.html").write_text("fixture")
         daemon = subprocess.Popen([os.environ["INBOX_DAEMON"], "serve"], env={
-            **os.environ, "INBOX_DATA": temp, "INBOX_UI": temp, "INBOX_PORT": str(port), "INBOX_ORIGIN": origin})
+            "HOME": temp, "PATH": os.environ["PATH"], "INBOX_DATA": temp, "INBOX_UI": temp,
+            "INBOX_LISTEN": "127.0.0.1", "INBOX_PORT": str(port), "INBOX_ORIGIN": origin})
         try:
             for _ in range(100):
+                assert daemon.poll() is None, f"daemon exited with {daemon.returncode}"
                 try:
                     with urlopen(origin + "/api/health", timeout=1):
                         break
                 except OSError:
                     time.sleep(0.05)
+            else:
+                raise AssertionError("daemon never answered its health check")
             exercise(old, origin, root, (root / "setup-code").read_text())
         finally:
             daemon.terminate()
