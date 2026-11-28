@@ -28,6 +28,18 @@
 # migration separately, from an older PREVIOUS. migration_exercised means only that the schema
 # SQL or user_version changed: a migration that rewrites data alone is not detected.
 # Stdout is one JSON receipt; the log goes to stderr. No secret is printed.
+#
+# Rehearsal on a copy of a real store: also set INBOX_SEED_STORE=/path/to/copy.sqlite, a
+# single-file snapshot written by the previous release (no -wal beside it). Only the
+# forward-only "late" failure and the printed manual restore then run, against that copy.
+# Isolate the host from every network before copying the store to it, so nothing in the copy
+# can be delivered anywhere. The script also refuses to start while any interface other than
+# loopback is up; that check is a backstop, not the isolation.
+# The host must be destroyed afterwards: the copy, its snapshots and the archives stay on it.
+# This script cannot do that. Record the destruction, with its time, beside the receipt.
+# The check is limited: the agents and messages tables keep their row counts through a failed
+# upgrade and the manual restore. Only row counts are reported; the installer's own log
+# excerpts may name seats.
 set -euo pipefail
 shopt -s nullglob
 die(){
@@ -48,6 +60,15 @@ done
 same_schema=${INBOX_ROLLBACK_SAME_SCHEMA:-no}
 [[ $same_schema == yes || $same_schema == no ]] || die 'INBOX_ROLLBACK_SAME_SCHEMA must be yes or no'
 migration_exercised=unset
+seed=${INBOX_SEED_STORE:-}
+if [[ -n $seed ]]; then
+  [[ -f $seed && ! -e $seed-wal && ! -e $seed-journal ]] || die 'INBOX_SEED_STORE must be a single-file snapshot'
+  links=$(ip -o link show up) || die 'cannot list network interfaces'
+  [[ -n $links ]] || die 'cannot list network interfaces'
+  others=$(awk -F': ' '$2 != "lo" {print $2}' <<<"$links") || die 'cannot check network interfaces'
+  [[ -z $others ]] || die "a rehearsal on a real store needs a host with only loopback up; also up: ${others//$'\n'/ }"
+  seed=$(readlink -f "$seed")
+fi
 previous_installer=$(readlink -f "$1")
 candidate_installer=$(readlink -f "$2")
 domain=inbox.test
@@ -335,7 +356,8 @@ forced_accepted(){
   # The mail settings exist only to prove the private check does not inherit them. They point at a
   # socket the service cannot create, so a PREVIOUS release with email support would not start
   # with them. Remove them before going back.
-  sed -i '/^INBOX_EMAIL_/d' /etc/openagentinbox/settings.env
+  # A rehearsal on a copied store has no settings file at all.
+  [[ ! -f /etc/openagentinbox/settings.env ]] || sed -i '/^INBOX_EMAIL_/d' /etc/openagentinbox/settings.env
   # Run the manual steps the installer printed, as an operator would: the printed text, one
   # block, in plain bash with no -e added.
   sed -n '/^  ($/,/^  )$/p' "$work/upgrade.err" > "$work/manual-restore.sh"
@@ -354,6 +376,38 @@ forced_accepted(){
   wait_version "$old" || { journalctl -u openagentinbox.service -n 30 --no-pager >&2 || true; die "$mode: the previous release did not start from the kept copy"; }
   login_ok || die "$mode: owner login failed after recovery from the kept copy"
 }
+
+row_counts(){
+  runuser -u openagentinbox -- python3 -I -c 'import sqlite3,sys; c=sqlite3.connect("file:/var/lib/openagentinbox/console.sqlite?mode=ro",uri=True)
+for (t,) in c.execute("select name from sqlite_master where type=\"table\" and sql not like \"CREATE VIRTUAL%\" order by name").fetchall():
+    quoted = "\"" + t.replace("\"", "\"\"") + "\""
+    print(t, c.execute("select count(*) from " + quoted).fetchone()[0])'
+}
+if [[ -n $seed ]]; then
+  echo 'rehearsal: replace the fresh store with the copy' >&2
+  rm -f /etc/openagentinbox/settings.env
+  systemctl stop openagentinbox.service
+  rm -f /var/lib/openagentinbox/console.sqlite{,-wal,-shm}
+  install -m 0600 -o openagentinbox -g openagentinbox "$seed" /var/lib/openagentinbox/console.sqlite
+  systemctl start openagentinbox.service
+  wait_version "$old" || die 'the previous release did not start on the copy'
+  # Both counts must have been read: a missing table is a failure, not a match.
+  checked_counts(){ local out; out=$(grep -E '^(agents|messages) [0-9]+$' "$1") && [[ $(wc -l <<<"$out") == 2 ]] && printf '%s\n' "$out"; }
+  row_counts > "$work/counts.before" || die 'could not count the rows of the copy'
+  checked_counts "$work/counts.before" > "$work/checked.before" || die 'the copy has no readable agents and messages counts'
+  # No owner password is known for a real store: "still intact" means the agents and
+  # messages tables hold as many rows as before the upgrade. Other differences are shown.
+  login_ok(){
+    row_counts > "$work/counts.after" || return 1
+    diff "$work/counts.before" "$work/counts.after" >&2 || true
+    checked_counts "$work/counts.after" > "$work/checked.after" || return 1
+    cmp -s "$work/checked.before" "$work/checked.after"
+  }
+  forced_accepted late
+  printf '{"schema":"openagentinbox.restore-rehearsal/v1","status":"pass","checked":"agents and messages row counts only","host_disposal":"required, not performed by this script","previous_version":"%s","previous_installer_sha256":"%s","candidate_installer_sha256":"%s","store_sha256":"%s","arch":"%s"}\n' \
+    "$old" "$(sha256sum <"$previous_installer" | cut -d' ' -f1)" "$(sha256sum <"$candidate_installer" | cut -d' ' -f1)" "$(sha256sum <"$seed" | cut -d' ' -f1)" "$arch"
+  exit 0
+fi
 
 refused_early early
 refused_early hostile
