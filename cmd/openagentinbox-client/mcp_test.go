@@ -28,7 +28,11 @@ func TestOversizedMCPFrameDoesNotEndTheSession(t *testing.T) {
 		tail := `"}`
 		return head + strings.Repeat("a", size-len(head)-len(tail)) + tail
 	}
+	// The limit falls between the third and fourth digit of this id.
+	open, mid := `{"p":"`, `","id":`
+	cut := open + strings.Repeat("a", maxFrame-3-len(open)-len(mid)) + mid + `123456}`
 	input := strings.Join([]string{
+		cut,
 		frame(`{"jsonrpc":"2.0","id":7,"params":"`, maxFrame+1),
 		frame(`{"jsonrpc":"2.0","params":"`, 3*maxFrame),
 		frame(`{"jsonrpc":"2.0","id":8,"params":"`, maxFrame),
@@ -55,7 +59,7 @@ func TestOversizedMCPFrameDoesNotEndTheSession(t *testing.T) {
 		}
 		got = append(got, string(reply.ID)+code)
 	}
-	want := []string{"7 too large", "null too large", `"ok"`, `"last" too large`}
+	want := []string{"null too large", "7 too large", "null too large", `"ok"`, `"last" too large`}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("replies %q, want %q", got, want)
 	}

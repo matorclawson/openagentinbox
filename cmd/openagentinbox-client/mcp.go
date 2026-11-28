@@ -104,8 +104,13 @@ func leadingID(prefix []byte) json.RawMessage {
 				return nil
 			}
 			switch id.(type) {
-			case string, float64:
-				return value
+			case string:
+				return value // a cut string does not decode
+			case float64:
+				// A number cut at the limit still decodes, so require a byte after it.
+				if decoder.InputOffset() < int64(len(prefix)) {
+					return value
+				}
 			}
 			return nil
 		}
