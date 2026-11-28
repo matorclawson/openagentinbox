@@ -23,8 +23,10 @@
 # agents are added, on a copy) must still exist, both after switching back and after upgrading
 # again, with the same values. This covers every ordinary table in the store, including ones
 # this script does not know about, with these exceptions:
-#   not compared (derived, counters, change feeds or short-lived): see SKIP below, and the
-#     search index and other virtual tables;
+#   not compared (derived indexes, change feeds, rate counters or short-lived): see SKIP below,
+#     and the search index and other virtual tables;
+#   compared by rule: the three unread and pending counter tables in COUNTERS below are
+#     recomputed from the deliveries; a seat may not newly disagree with that recomputation;
 #   may change (delivery progress and retry state): see CHANGES below;
 #   may be filled in once, never altered after: see ONCE below.
 # Rows may be added.
@@ -144,7 +146,7 @@ PY
 cat > "$work/snapshot.py" <<'PY'
 import hashlib, json, sqlite3
 SKIP = set("""sessions attempts enrollments roster roster_binding onboarding lifecycle host_probes listener_checks
- thread_heads mailbox_counts priority_counts attention_state history_keys mailbox_events sync_floor activity seat_presence
+ thread_heads history_keys mailbox_events sync_floor activity seat_presence
  notice_usage auto_once p0_budget""".split())
 CHANGES = {"deliveries": {"record_json", "created_text", "created_milli"},
            "mail_receipts": {"relayed", "escalated"},
@@ -153,13 +155,33 @@ CHANGES = {"deliveries": {"record_json", "created_text", "created_milli"},
            "wake_requests": {"requests"}, "meta": {"value"}}
 ONCE = {"deliveries": {"delivered_at", "noticed_at", "answered_at", "answer_id"},
         "mail_receipts": {"opened", "replied"}, "mail_alerts": {"notice"}, "delivery_outbox": {"receipt"}}
+# Counter tables the store rewrites whenever mail arrives or is handled: (stored, recomputed).
+# attention_state also carries a random revision, which has no rule and is not compared.
+COUNTERS = {
+ "attention_state": ("select seat,p0,p1,unread from attention_state",
+  """select d.seat,sum(m.priority=0 and d.owed=1 and d.answered_at is null),
+     sum(m.priority=1 and d.owed=1 and d.answered_at is null),sum(m.priority<2 and d.noticed_at is null)
+     from deliveries d join messages m on m.seq=d.seq where m.priority<2 group by d.seat"""),
+ "mailbox_counts": ("select seat,unread,pending from mailbox_counts",
+  """select seat,sum(noticed_at is null),sum(owed=1 and answered_at is null) from deliveries group by seat"""),
+ "priority_counts": ("select seat,priority,n from priority_counts",
+  """select seat,priority,count(*) from deliveries where noticed_at is null group by seat,priority""")}
 def digest(value): return hashlib.sha256(repr(value).encode()).hexdigest()
+def drift(table):
+    stored, recomputed = (c.execute(q).fetchall() for q in COUNTERS[table])
+    width = 2 if table == "priority_counts" else 1
+    def keyed(rows): return {r[:width]: r[width:] for r in rows if any(r[width:])}
+    a, b = keyed(stored), keyed(recomputed)
+    return sorted(digest(k) for k in set(a) | set(b) if a.get(k) != b.get(k))
 def quote(name): return '"' + name.replace('"', '""') + '"'
 c = sqlite3.connect("file:/var/lib/openagentinbox/console.sqlite?mode=ro", uri=True)
 master = c.execute("select type,name,sql from sqlite_master order by type,name").fetchall()
 virtual = [n for t, n, q in master if t == "table" and (q or "").upper().startswith("CREATE VIRTUAL")]
-out = {"schema": digest((master, c.execute("pragma user_version").fetchone())), "tables": {}}
+out = {"schema": digest((master, c.execute("pragma user_version").fetchone())), "tables": {}, "drift": {}}
 for kind, table, _ in master:
+    if kind == "table" and table in COUNTERS:
+        out["drift"][table] = drift(table)
+        continue
     if kind != "table" or table in SKIP or table.startswith("sqlite_") or any(table == v or table.startswith(v + "_") for v in virtual):
         continue
     info = c.execute("pragma table_info(" + quote(table) + ")").fetchall()
@@ -193,6 +215,11 @@ for table, rows in sorted(before["tables"].items()):
             elif identity in now: changed += 1
             else: missing += 1
     if missing or changed: problems.append("%s: %d missing, %d changed" % (table, missing, changed))
+for table, wrong in sorted(before["drift"].items()):
+    if table not in after["drift"]:
+        problems.append(table + ": table gone"); continue
+    new = set(after["drift"][table]) - set(wrong)
+    if new: problems.append("%s: %d counters newly disagree with the deliveries" % (table, len(new)))
 sys.exit("; ".join(problems) if problems else 0)
 PY
 snapshot(){ runuser -u openagentinbox -- python3 -I -c "$(cat "$work/snapshot.py")" > "$1"; }
