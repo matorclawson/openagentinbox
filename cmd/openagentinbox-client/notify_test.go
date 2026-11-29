@@ -145,7 +145,7 @@ func TestAWakeThatKeepsFailingIsReportedOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	blocked := wakeRefusal{reason: "blocked", line: "Please sign in"}
+	blocked := wakeRefusal{"blocked"}
 	track(1000, blocked)
 	track(1179, blocked)
 	track(1179, errors.New("some other failure"))
@@ -154,11 +154,11 @@ func TestAWakeThatKeepsFailingIsReportedOnce(t *testing.T) {
 	}
 	track(1180, blocked)
 	track(5000, blocked)
-	if len(reports) != 1 || reports[0]["reason"] != "blocked" || reports[0]["line"] != "Please sign in" || reports[0]["since"] != float64(1000) {
+	if len(reports) != 1 || reports[0]["reason"] != "blocked" || reports[0]["since"] != float64(1000) {
 		t.Fatalf("reports = %v", reports)
 	}
 	track(5001, nil)
-	busy := wakeRefusal{reason: "busy"}
+	busy := wakeRefusal{"busy"}
 	track(6000, busy)
 	track(6000+1799, busy)
 	if len(reports) != 1 {
@@ -167,6 +167,19 @@ func TestAWakeThatKeepsFailingIsReportedOnce(t *testing.T) {
 	track(6000+1800, busy)
 	if len(reports) != 2 || reports[1]["since"] != float64(6000) {
 		t.Fatalf("reports = %v", reports)
+	}
+	// Another reason in the same episode is counted from its start and reported.
+	track(6000+1801, blocked)
+	track(6000+1802, blocked)
+	if len(reports) != 3 || reports[2]["reason"] != "blocked" || reports[2]["since"] != float64(6000) {
+		t.Fatalf("reports = %v", reports)
+	}
+	// Recovery ends the episode: the next refusal starts a new clock.
+	track(9000, nil)
+	track(9001, blocked)
+	track(9100, blocked)
+	if len(reports) != 3 {
+		t.Fatalf("reported within a new episode's limit: %v", reports)
 	}
 }
 

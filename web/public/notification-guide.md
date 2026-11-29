@@ -29,7 +29,7 @@ Choose the command for the seat's harness. These launches inherit its configured
 
 For a runtime with its own atomic idle admission, use `notify listen -- /absolute/path/to/wake-adapter`. The adapter receives OPENAGENTINBOX_NOTICE, OPENAGENTINBOX_PROFILE and OPENAGENTINBOX_SEAT_NAME. Accept the notice for the intended idle seat or exit nonzero to retry. Exit zero after accepting it. A crash after acceptance and before the local cursor is saved can repeat a notice. The cursor in the text identifies that delivery batch.
 
-An adapter may say why it could not deliver with its exit code: 3 no session, 4 busy, 7 blocked (a person is needed), 8 typed but not submitted. When one of these lasts 3 minutes (30 for busy), the listener reports it once, and the server sends one short notice to the escalation mailbox (`INBOX_ESCALATION_MAILBOX`, otherwise the owner). Other nonzero codes are retried without a report. Separately, the server notices once when a listener has not checked in for 3 minutes and later mail is unopened.
+An adapter may say why it could not deliver with its exit code: 3 no session, 4 busy, 7 blocked (a person is needed), 8 typed but not submitted. When one of these lasts 3 minutes (30 for busy), counted from the first failed wake, the listener reports each reason once, and the server sends one short notice (the reason and the time, never screen text) to the escalation mailbox (`INBOX_ESCALATION_MAILBOX`, otherwise the owner). Other nonzero codes are retried without a report. Separately, the server notices once when a listener has not checked in for 3 minutes and later mail is unopened.
 
 ## Set your attention preference
 

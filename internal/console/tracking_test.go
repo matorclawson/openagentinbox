@@ -3,6 +3,8 @@ package console
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 	"github.com/rodriveracom/openagentinbox/internal/deliverystore"
 	"net/http/httptest"
 	"path/filepath"
@@ -206,11 +208,28 @@ func TestSilentListenerWithUnopenedMailIsReportedOnce(t *testing.T) {
 	if err = s.reportSilentListeners(ctx, late, map[string]int64{}); err != nil || notices() != 1 {
 		t.Fatalf("after the limit: %v, %d notices", err, notices())
 	}
-}
-
-func TestScreenLineRemovesTokensAndIsShort(t *testing.T) {
-	got := screenLine("Login\texpired token=abcdefghijklmnopqrstuvwxyz012345 \x1b[31m" + strings.Repeat("é ", 200))
-	if strings.Contains(got, "abcdefghij") || strings.ContainsAny(got, "\t\x1b") || len([]rune(got)) > 160 {
-		t.Fatalf("screenLine = %q", got)
+	// A heartbeat after selection refuses the notice.
+	if _, err = db.Exec("UPDATE listener_checks SET at=? WHERE seat='worker'", late); err != nil {
+		t.Fatal(err)
+	}
+	err = s.notifyWake(ctx, "stale", "worker", "stale", "stale", stillSilent("worker", checked.UnixMilli()))
+	if !errors.Is(err, errStale) || notices() != 1 {
+		t.Fatalf("stale selection: %v, %d notices", err, notices())
+	}
+	// Every silent seat is reported, however many there are.
+	for i := 0; i < 70; i++ {
+		seat := fmt.Sprintf("seat-%02d", i)
+		if _, err = db.Exec("INSERT INTO agents VALUES(?,?)", seat, seat); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = db.Exec("INSERT INTO listener_checks VALUES(?,?,'available')", seat, checked.UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = st.AcceptMail(ctx, "m-"+seat, deliverystore.Message{ID: "m-" + seat, Sender: "operator", Recipients: []string{seat}, Priority: 1, Subject: "Review", Body: []byte("please")}, checked.Add(time.Minute), func(*sql.Tx) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = s.reportSilentListeners(ctx, late, reported); err != nil || notices() != 71 {
+		t.Fatalf("many silent seats: %v, %d notices", err, notices())
 	}
 }

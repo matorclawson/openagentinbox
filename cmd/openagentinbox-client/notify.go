@@ -28,10 +28,9 @@ type noticeState struct {
 	First     int64  `json:"first_pending_at,omitempty"`
 	Last      int64  `json:"last_notice_at,omitempty"`
 	Delivered int64  `json:"announced_through"`
-	// A wake that keeps failing, so it can be reported once.
+	// A wake that keeps failing: when the episode began and the reason last reported.
 	StuckSince int64  `json:"stuck_since,omitempty"`
-	StuckAs    string `json:"stuck_as,omitempty"`
-	Reported   bool   `json:"stuck_reported,omitempty"`
+	ReportedAs string `json:"stuck_reported_as,omitempty"`
 }
 type noticeHead struct {
 	Cursor int64
@@ -205,7 +204,7 @@ func deliver(ctx context.Context, path string, p profile, emit func(string) erro
 }
 
 // wakeRefusal is a wake that did not reach the harness, in a closed set of reasons.
-type wakeRefusal struct{ reason, line string }
+type wakeRefusal struct{ reason string }
 
 func (e wakeRefusal) Error() string { return "wake not delivered: " + e.reason }
 
@@ -221,7 +220,7 @@ func refusal(err error) (wakeRefusal, bool) {
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		if reason, ok := wakeExit[exit.ExitCode()]; ok {
-			return wakeRefusal{reason: reason}, true
+			return wakeRefusal{reason}, true
 		}
 	}
 	return r, false
@@ -235,8 +234,10 @@ func reportAfter(reason string) time.Duration {
 	return 3 * time.Minute
 }
 
-// trackWake records the outcome of one wake and reports a failure that has lasted, once.
-// Only a refusal starts or continues an episode; only a delivered wake ends it.
+// trackWake records the outcome of one wake. An episode starts at the first refusal
+// and ends only with a delivered wake. Time is counted from the start of the episode,
+// against the limit of the current reason; each reason is reported once, and again
+// if another reason was reported in between.
 func trackWake(ctx context.Context, path string, p profile, now int64, outcome error) error {
 	r, refused := refusal(outcome)
 	if outcome != nil && !refused {
@@ -246,24 +247,23 @@ func trackWake(ctx context.Context, path string, p profile, now int64, outcome e
 	var since int64
 	if e := stateAt(path, func(s *noticeState) error {
 		if !refused {
-			s.StuckSince, s.StuckAs, s.Reported = 0, "", false
+			s.StuckSince, s.ReportedAs = 0, ""
 			return nil
 		}
 		if s.StuckSince == 0 {
 			s.StuckSince = now
 		}
-		s.StuckAs = r.reason
 		since = s.StuckSince
-		due = !s.Reported && now-since >= int64(reportAfter(r.reason)/time.Second)
+		due = s.ReportedAs != r.reason && now-since >= int64(reportAfter(r.reason)/time.Second)
 		return nil
 	}); e != nil || !due {
 		return e
 	}
 	// A server without this route answers an error; the report is tried again later.
-	if _, e := request(ctx, p, "wake-problem", map[string]any{"reason": r.reason, "line": r.line, "since": since}); e != nil {
+	if _, e := request(ctx, p, "wake-problem", map[string]any{"reason": r.reason, "since": since}); e != nil {
 		return e
 	}
-	return stateAt(path, func(s *noticeState) error { s.Reported = true; return nil })
+	return stateAt(path, func(s *noticeState) error { s.ReportedAs = r.reason; return nil })
 }
 func command(ctx context.Context, p profile, path string, args []string, notice string, lease *os.File) error {
 	c := exec.CommandContext(ctx, args[0], args[1:]...)
