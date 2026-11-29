@@ -27,8 +27,14 @@
 #     and the search index and other virtual tables;
 #   compared by rule: the three unread and pending counter tables in COUNTERS below are
 #     recomputed from the deliveries; a seat may not newly disagree with that recomputation;
-#   may change (delivery progress and retry state): see CHANGES below;
-#   may be filled in once, never altered after: see ONCE below.
+#   may change: only what this rehearsal itself causes. On any store, the deadline worker may
+#     mark an overdue request relayed or escalated and fill in an alert's notice. On a fresh
+#     store, the test agents also read their own earlier test mail, so its read and answer
+#     marks may be filled in once and their list cursors may move. On a copy nobody acts on
+#     the original mail, so those stay byte for byte. No relay or delivery worker is
+#     configured, so queued email and delivery records are compared whole.
+# The schema must be unchanged at both boundaries. A startup backfill by either release would
+# show as a change and stop the rehearsal; it is not waived.
 # Rows may be added.
 set -euo pipefail
 exec 3>&2
@@ -144,17 +150,21 @@ PY
 # Read as the service user, so that root never creates the store's -shm file. Values are
 # written only as hashes, into the root-only work directory.
 cat > "$work/snapshot.py" <<'PY'
-import hashlib, json, sqlite3
+import hashlib, json, sqlite3, sys
 SKIP = set("""sessions attempts enrollments roster roster_binding onboarding lifecycle host_probes listener_checks
  thread_heads history_keys mailbox_events sync_floor activity seat_presence
  notice_usage auto_once p0_budget""".split())
-CHANGES = {"deliveries": {"record_json", "created_text", "created_milli"},
-           "mail_receipts": {"relayed", "escalated"},
-           "email_outbox": {"state", "due", "attempts", "code", "remote_action", "remote_status"},
-           "delivery_outbox": {"last_attempt"}, "cursors": {"page_seq", "sync_seq"},
-           "wake_requests": {"requests"}, "meta": {"value"}}
-ONCE = {"deliveries": {"delivered_at", "noticed_at", "answered_at", "answer_id"},
-        "mail_receipts": {"opened", "replied"}, "mail_alerts": {"notice"}, "delivery_outbox": {"receipt"}}
+FRESH = sys.argv[1] == "fresh"
+# What this rehearsal itself may change. See the header.
+CHANGES = {"mail_receipts": {"relayed", "escalated"}}
+ONCE = {"mail_alerts": {"notice"}}
+# Keys of deliveries.record_json written by acknowledging and answering.
+ACK = ["log_acked_at", "log_ack_generation", "log_answered_at", "log_answer_generation",
+       "log_answer_message_id", "log_answer_operation_id", "log_answer_sha256"]
+if FRESH:
+    CHANGES["cursors"] = {"page_seq", "sync_seq"}
+    ONCE["deliveries"] = {"delivered_at", "noticed_at", "answered_at", "answer_id"}
+    ONCE["mail_receipts"] = {"opened", "replied"}
 # Counter tables the store rewrites whenever mail arrives or is handled: (stored, recomputed).
 # attention_state also carries a random revision, which has no rule and is not compared.
 COUNTERS = {
@@ -174,7 +184,9 @@ def drift(table):
     a, b = keyed(stored), keyed(recomputed)
     return sorted(digest(k) for k in set(a) | set(b) if a.get(k) != b.get(k))
 def quote(name): return '"' + name.replace('"', '""') + '"'
-c = sqlite3.connect("file:/var/lib/openagentinbox/console.sqlite?mode=ro", uri=True)
+c = sqlite3.connect("file:/var/lib/openagentinbox/console.sqlite?mode=ro", uri=True, isolation_level=None)
+# One read transaction: every table is seen at the same moment, with the service running.
+c.execute("begin")
 master = c.execute("select type,name,sql from sqlite_master order by type,name").fetchall()
 virtual = [n for t, n, q in master if t == "table" and (q or "").upper().startswith("CREATE VIRTUAL")]
 out = {"schema": digest((master, c.execute("pragma user_version").fetchone())), "tables": {}, "drift": {}}
@@ -192,9 +204,15 @@ for kind, table, _ in master:
     rows = {}
     for values in c.execute("select " + ",".join(map(quote, columns)) + " from " + quote(table)):
         row = dict(zip(columns, values))
+        marks = {}
+        if FRESH and table == "deliveries" and row.get("record_json"):
+            record = json.loads(row["record_json"])
+            marks = {k: digest(record.pop(k)) for k in ACK if k in record}
+            record.pop("log_state", None)
+            row["record_json"] = json.dumps(record, sort_keys=True)
         identity = digest([row[n] for n in (key or fixed)])
-        rows.setdefault(identity, []).append([digest([row[n] for n in fixed]),
-                                               {n: digest(row[n]) for n in once if row.get(n) is not None}])
+        marks.update({n: digest(row[n]) for n in once if row.get(n) is not None})
+        rows.setdefault(identity, []).append([digest([row[n] for n in fixed]), marks])
     out["tables"][table] = rows
 print(json.dumps(out))
 PY
@@ -222,12 +240,15 @@ for table, wrong in sorted(before["drift"].items()):
     if new: problems.append("%s: %d counters newly disagree with the deliveries" % (table, len(new)))
 sys.exit("; ".join(problems) if problems else 0)
 PY
-snapshot(){ runuser -u openagentinbox -- python3 -I -c "$(cat "$work/snapshot.py")" > "$1"; }
+mode=fresh; [[ -z $seed ]] || mode=copy
+snapshot(){ runuser -u openagentinbox -- python3 -I -c "$(cat "$work/snapshot.py")" "$mode" > "$1"; }
 schema_of(){ python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["schema"])' "$1"; }
+# Table names and counts go to stderr (the private log on a copy); the FAIL line is fixed.
 preserved(){
   local problems
   snapshot "$1" || die 'could not read the store'
-  problems=$(python3 -I "$work/compare.py" "$work/rows.before" "$1" 2>&1) || die "not preserved $2: $problems"
+  [[ $(schema_of "$1") == "$(schema_of "$work/rows.started")" ]] || die "the store schema changed $2"
+  problems=$(python3 -I "$work/compare.py" "$work/rows.before" "$1" 2>&1) || { echo "$problems" >&2; die "rows not preserved $2"; }
 }
 
 step 'installing the previous release'
@@ -305,6 +326,8 @@ if [[ -n $seed ]]; then
 else
   store_fields='"store":"synthetic","owner_sign_in":"passed"'
 fi
+permitted='deadline marks on mail receipts; alert notices'
+[[ -n $seed ]] || permitted+='; read and answer marks and list cursors on the test mail'
 phase='done'
-printf '{"schema":"openagentinbox.switch-back/v2","status":"pass",%s,"same_schema":true,"preserved":"rows present before the first upgrade, at both boundaries; see the script for excluded tables and columns","previous_version":"%s","candidate_version":"%s","previous_installer_sha256":"%s","candidate_installer_sha256":"%s","arch":"%s"}\n' \
-  "$store_fields" "$old" "$new" "$previous_sha" "$candidate_sha" "$(uname -m)"
+printf '{"schema":"openagentinbox.switch-back/v2","status":"pass",%s,"same_schema":true,"preserved":"rows present before the first upgrade, at both boundaries; see the script for excluded tables","permitted_changes":"%s","previous_version":"%s","candidate_version":"%s","previous_installer_sha256":"%s","candidate_installer_sha256":"%s","arch":"%s"}\n' \
+  "$store_fields" "$permitted" "$old" "$new" "$previous_sha" "$candidate_sha" "$(uname -m)"
