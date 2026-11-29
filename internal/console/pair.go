@@ -23,6 +23,7 @@ func (s *server) pairRoutes(add func(string, handler)) {
 		return s.probe(w, r)
 	})
 	add("POST /api/agent/listener", s.listenerCheck)
+	add("POST /api/agent/wake-problem", s.wakeProblem)
 	add("POST /api/desk/onboarding", s.authorizeOnboarding)
 	add("POST /api/agent/onboarding/problem", s.onboardingProblem)
 	add("POST /api/agent/onboarding/work", s.onboardingWork)

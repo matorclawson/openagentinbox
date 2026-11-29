@@ -3,6 +3,8 @@ package console
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 	"github.com/rodriveracom/openagentinbox/internal/deliverystore"
 	"net/http/httptest"
 	"path/filepath"
@@ -147,5 +149,94 @@ func TestIdleDeadlineWorkerAndNoticesLeaveWriterFree(t *testing.T) {
 	request := httptest.NewRequest("GET", "/api/desk/notice?after=0", nil).WithContext(ctx)
 	if _, err := s.notice(nil, request); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSilentListenerWithUnopenedMailIsReportedOnce(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "inbox.db")
+	st, err := deliverystore.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err = db.Exec(schema + liveSchema + pairSchema + addressSchema + onboardingSchema + trackingSchema + emailSchema); err != nil {
+		t.Fatal(err)
+	}
+	for _, prepare := range []func() error{func() error { return st.UpgradeConsole(ctx) }, func() error { return initThreads(db) }, func() error { return initMailSearch(db) }} {
+		if err = prepare(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := &server{db: db, store: st, operator: "operator"}
+	checked := time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC)
+	for _, q := range []string{"INSERT INTO agents VALUES('worker','k1')", "INSERT INTO agents VALUES('idle','k2')"} {
+		if _, err = db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = db.Exec("INSERT INTO listener_checks VALUES('worker',?1,'available'),('idle',?1,'available')", checked.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = st.AcceptMail(ctx, "one", deliverystore.Message{ID: "one", Sender: "operator", Recipients: []string{"worker"}, Priority: 1, Subject: "Review", Body: []byte("please")}, checked.Add(time.Minute), func(*sql.Tx) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	notices := func() (n int) {
+		t.Helper()
+		if err := db.QueryRow("SELECT count(*) FROM messages m JOIN deliveries d USING(seq) WHERE d.seat='operator'").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	reported := map[string]int64{}
+	if err = s.reportSilentListeners(ctx, checked.Add(2*time.Minute).UnixMilli(), reported); err != nil || notices() != 0 {
+		t.Fatalf("before the limit: %v, %d notices", err, notices())
+	}
+	late := checked.Add(10 * time.Minute).UnixMilli()
+	for i := 0; i < 2; i++ {
+		if err = s.reportSilentListeners(ctx, late, reported); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A restarted server has an empty memory and must still not repeat the notice.
+	if err = s.reportSilentListeners(ctx, late, map[string]int64{}); err != nil || notices() != 1 {
+		t.Fatalf("after the limit: %v, %d notices", err, notices())
+	}
+	// A heartbeat after selection refuses the notice.
+	if _, err = db.Exec("UPDATE listener_checks SET at=? WHERE seat='worker'", late); err != nil {
+		t.Fatal(err)
+	}
+	err = s.notifyWake(ctx, "stale", "worker", "stale", "stale", stillSilent("worker", checked.UnixMilli()))
+	if !errors.Is(err, errStale) || notices() != 1 {
+		t.Fatalf("stale selection: %v, %d notices", err, notices())
+	}
+	// A listener that came back and fell silent again within the hour is not repeated.
+	if _, err = db.Exec("UPDATE listener_checks SET at=? WHERE seat='worker'", checked.Add(30*time.Second).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.reportSilentListeners(ctx, late, map[string]int64{}); err != nil || notices() != 1 {
+		t.Fatalf("second silence in the hour: %v, %d notices", err, notices())
+	}
+	// Every silent seat is reported, however many there are.
+	for i := 0; i < 70; i++ {
+		seat := fmt.Sprintf("seat-%02d", i)
+		if _, err = db.Exec("INSERT INTO agents VALUES(?,?)", seat, seat); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = db.Exec("INSERT INTO listener_checks VALUES(?,?,'available')", seat, checked.UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = st.AcceptMail(ctx, "m-"+seat, deliverystore.Message{ID: "m-" + seat, Sender: "operator", Recipients: []string{seat}, Priority: 1, Subject: "Review", Body: []byte("please")}, checked.Add(time.Minute), func(*sql.Tx) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = s.reportSilentListeners(ctx, late, reported); err != nil || notices() != 71 {
+		t.Fatalf("many silent seats: %v, %d notices", err, notices())
 	}
 }
