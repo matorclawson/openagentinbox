@@ -79,9 +79,11 @@ func (s *server) wakeProblem(_ http.ResponseWriter, r *http.Request) (any, error
 	// At most one notice an hour for a seat and reason, whatever the client sends.
 	// A repeat is answered from memory, without reaching the writer.
 	hour, budget := time.Now().Unix()/3600, seat+"/"+q.Reason
+	// The lock guards the memory only. Reports that race are one notice by their key.
 	s.wakeMu.Lock()
-	defer s.wakeMu.Unlock()
-	if s.wakeSent[budget] == hour {
+	sent := s.wakeSent[budget] == hour
+	s.wakeMu.Unlock()
+	if sent {
 		return object{"ok": true}, nil
 	}
 	body := fmt.Sprintf("%s's listener reports no mail notice taken since %s: %s.", seat, time.Unix(q.Since, 0).UTC().Format(time.RFC3339), why)
@@ -90,6 +92,8 @@ func (s *server) wakeProblem(_ http.ResponseWriter, r *http.Request) (any, error
 	if err != nil {
 		return nil, err
 	}
+	s.wakeMu.Lock()
+	defer s.wakeMu.Unlock()
 	if s.wakeSent == nil {
 		s.wakeSent = map[string]int64{}
 	}
@@ -144,7 +148,9 @@ func (s *server) reportSilentListeners(ctx context.Context, at int64, reported m
 			continue
 		}
 		since := time.UnixMilli(checked).UTC().Format(time.RFC3339)
-		key := "listener-silent/" + seat + "/" + strconv.FormatInt(checked, 10)
+		// At most one notice for a seat for each hour of last check-ins, so a
+		// listener that comes and goes cannot repeat it.
+		key := "listener-silent/" + seat + "/" + strconv.FormatInt(checked/time.Hour.Milliseconds(), 10)
 		err = s.notifyWake(ctx, key, seat, "Seat "+seat+" has a silent listener", seat+"'s listener has not checked in since "+since+" and later mail is unopened.", stillSilent(seat, checked))
 		if errors.Is(err, errStale) {
 			continue

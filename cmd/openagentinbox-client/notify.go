@@ -236,8 +236,8 @@ func reportAfter(reason string) time.Duration {
 
 // trackWake records the outcome of one wake. An episode starts at the first refusal
 // and ends only with a delivered wake. Time is counted from the start of the episode,
-// against the limit of the current reason; each reason is reported once, and again
-// if another reason was reported in between.
+// against the limit of the current reason. A reason is reported when it differs from
+// the one last reported, so a return to an earlier reason is reported again.
 func trackWake(ctx context.Context, path string, p profile, now int64, outcome error) error {
 	r, refused := refusal(outcome)
 	if outcome != nil && !refused {
@@ -281,6 +281,32 @@ func pause(ctx context.Context, d time.Duration) {
 	case <-ctx.Done():
 	case <-time.After(d):
 	}
+}
+
+// How often a listener says it is alive while a wake command is running.
+var heartbeatEvery = time.Minute
+
+// beatWhile keeps checking in during a wake, which for a managed turn lasts as
+// long as the turn, so that a working seat is not taken for a silent one.
+func beatWhile(ctx context.Context, p profile, wake func() error) error {
+	done, stopped := make(chan struct{}), make(chan struct{})
+	ticker := time.NewTicker(heartbeatEvery)
+	go func() {
+		defer close(stopped)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				_, _ = request(ctx, p, "listener", map[string]string{"mode": "busy"})
+			}
+		}
+	}()
+	defer func() { close(done); <-stopped }()
+	return wake()
 }
 func listen(ctx context.Context, path string, p profile, wake func(string, *os.File) error) error {
 	return locked(path+".notify.listener", false, func() error {
@@ -327,10 +353,11 @@ func listen(ctx context.Context, path string, p profile, wake func(string, *os.F
 				e = lockedFile(path+".notify.turn", false, func(lease *os.File) error {
 					return deliver(ctx, path, p, func(msg string) error {
 						attempted = true
-						return wake(msg, lease)
+						return beatWhile(ctx, p, func() error { return wake(msg, lease) })
 					})
 				})
 				if attempted {
+					checked = time.Time{} // say the current mode again after a wake
 					if te := trackWake(ctx, path, p, time.Now().Unix(), e); te != nil && ctx.Err() == nil {
 						fmt.Fprintln(os.Stderr, "wake report:", te)
 					}

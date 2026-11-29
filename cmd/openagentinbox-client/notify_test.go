@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestDeliverAdvancesOnlyAfterSuccessfulWake(t *testing.T) {
@@ -174,11 +176,16 @@ func TestAWakeThatKeepsFailingIsReportedOnce(t *testing.T) {
 	if len(reports) != 3 || reports[2]["reason"] != "blocked" || reports[2]["since"] != float64(6000) {
 		t.Fatalf("reports = %v", reports)
 	}
+	// A return to an earlier reason is reported again.
+	track(6000+1803, busy)
+	if len(reports) != 4 || reports[3]["reason"] != "busy" {
+		t.Fatalf("reports = %v", reports)
+	}
 	// Recovery ends the episode: the next refusal starts a new clock.
 	track(9000, nil)
 	track(9001, blocked)
 	track(9100, blocked)
-	if len(reports) != 3 {
+	if len(reports) != 4 {
 		t.Fatalf("reported within a new episode's limit: %v", reports)
 	}
 }
@@ -190,5 +197,39 @@ func TestWakeCommandExitCodesNameTheReason(t *testing.T) {
 		if got.reason != want || ok != (want != "") {
 			t.Errorf("exit %s: %q %v, want %q", code, got.reason, ok, want)
 		}
+	}
+}
+
+func TestAListenerKeepsCheckingInDuringALongWake(t *testing.T) {
+	previous := heartbeatEvery
+	heartbeatEvery = 10 * time.Millisecond
+	defer func() { heartbeatEvery = previous }()
+	var inWake atomic.Bool
+	var beats atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/agent/listener":
+			if inWake.Load() {
+				beats.Add(1)
+			}
+			w.Write([]byte(`{"ok":true}`))
+		default:
+			json.NewEncoder(w).Encode(noticeHead{Cursor: 5, Count: 1})
+		}
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	path := filepath.Join(t.TempDir(), "fixture.json")
+	err := listen(ctx, path, profile{Origin: server.URL, Name: "fixture-seat"}, func(string, *os.File) error {
+		inWake.Store(true)
+		for beats.Load() < 3 && ctx.Err() == nil {
+			time.Sleep(5 * time.Millisecond)
+		}
+		cancel()
+		return nil
+	})
+	if err != nil || beats.Load() < 3 {
+		t.Fatalf("listen: %v, %d check-ins during the wake", err, beats.Load())
 	}
 }

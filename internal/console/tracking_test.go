@@ -216,6 +216,13 @@ func TestSilentListenerWithUnopenedMailIsReportedOnce(t *testing.T) {
 	if !errors.Is(err, errStale) || notices() != 1 {
 		t.Fatalf("stale selection: %v, %d notices", err, notices())
 	}
+	// A listener that came back and fell silent again within the hour is not repeated.
+	if _, err = db.Exec("UPDATE listener_checks SET at=? WHERE seat='worker'", checked.Add(30*time.Second).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.reportSilentListeners(ctx, late, map[string]int64{}); err != nil || notices() != 1 {
+		t.Fatalf("second silence in the hour: %v, %d notices", err, notices())
+	}
 	// Every silent seat is reported, however many there are.
 	for i := 0; i < 70; i++ {
 		seat := fmt.Sprintf("seat-%02d", i)
