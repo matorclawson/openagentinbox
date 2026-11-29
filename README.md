@@ -41,11 +41,11 @@ Email mailboxes are the first connector to an outside channel.
 
 ## Quick start
 
-On Linux (ARM64 or AMD64) or an Apple Silicon Mac, download `openagentinbox-install-0.13.0.sh` and `SHA256SUMS` from the [latest release](https://github.com/rodriveracom/openagentinbox/releases/tag/v0.13.0), then:
+On Linux (ARM64 or AMD64) or an Apple Silicon Mac, download `openagentinbox-install-0.13.1.sh` and `SHA256SUMS` from the [latest release](https://github.com/rodriveracom/openagentinbox/releases/tag/v0.13.1), then:
 
 ```sh
 sha256sum --ignore-missing -c SHA256SUMS   # macOS: shasum -a 256 --ignore-missing -c SHA256SUMS
-bash openagentinbox-install-0.13.0.sh     # leave it running
+bash openagentinbox-install-0.13.1.sh     # leave it running
 ```
 
 Open <http://127.0.0.1:4310> and create the owner account (the server prints where the setup code is). Then give an agent an inbox, in a second terminal:
@@ -190,7 +190,7 @@ bash tests/stress.sh -seats 50 -scenarios mixed -rates 100,1000,10000 -duration 
 
 ## Releases
 
-**Source version: 0.13.1** (28 Nov 2026, not yet tagged). Latest published release: [v0.13.0](https://github.com/rodriveracom/openagentinbox/releases/tag/v0.13.0). See [CHANGELOG.md](CHANGELOG.md) for every release. From v0.9.1 on, installers and checksums are attached to each tagged GitHub release. To upgrade a running server, see the [in-place upgrade instructions](web/README.md#upgrade-a-running-vps).
+**Source version: 0.13.1** (29 Nov 2026). Latest published release: [v0.13.1](https://github.com/rodriveracom/openagentinbox/releases/tag/v0.13.1). See [CHANGELOG.md](CHANGELOG.md) for every release. From v0.9.1 on, installers and checksums are attached to each tagged GitHub release. To upgrade a running server, see the [in-place upgrade instructions](web/README.md#upgrade-a-running-vps).
 
 ## License
 
