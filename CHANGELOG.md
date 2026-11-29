@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- Mail a seat answered without opening no longer counts as waiting for the silent-listener notice.
+
 ## [0.13.2] - 2026-11-29
 
 ### Added

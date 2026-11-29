@@ -195,6 +195,30 @@ func TestSilentListenerWithUnopenedMailIsReportedOnce(t *testing.T) {
 	}
 	reported := map[string]int64{}
 	late := checked.Add(10 * time.Minute).UnixMilli()
+	answer := func(id string, at any) {
+		t.Helper()
+		if _, err := db.Exec("UPDATE deliveries SET answered_at=? WHERE seq=(SELECT seq FROM messages WHERE id=?)", at, id); err != nil {
+			t.Error(err)
+		}
+	}
+	// Mail answered without being opened is not waiting: this seat is never reported.
+	if _, err = db.Exec("INSERT INTO agents VALUES('replier','k3')"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("INSERT INTO listener_checks VALUES('replier',?,'available')", checked.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = st.AcceptMail(ctx, "answered", deliverystore.Message{ID: "answered", Sender: "operator", Recipients: []string{"replier"}, Priority: 1, Subject: "Review", Body: []byte("please")}, checked.Add(time.Minute), func(*sql.Tx) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	answer("answered", checked.Add(2*time.Minute).UnixMilli())
+	// An answer between selection and notice refuses the notice too.
+	afterSilentSelection = func() { answer("one", late) }
+	answeredLate := map[string]int64{}
+	if err = s.reportSilentListeners(ctx, late, answeredLate); err != nil || notices() != 0 || len(answeredLate) != 0 {
+		t.Fatalf("answered after selection: %v, %d notices, %v", err, notices(), answeredLate)
+	}
+	answer("one", nil)
 	// A seat already in the server's memory is not looked at again.
 	if err = s.reportSilentListeners(ctx, late, map[string]int64{"worker": checked.UnixMilli()}); err != nil || notices() != 0 {
 		t.Fatalf("remembered silence: %v, %d notices", err, notices())

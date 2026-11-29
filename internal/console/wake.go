@@ -109,10 +109,10 @@ func (s *server) wakeProblem(_ http.ResponseWriter, r *http.Request) (any, error
 }
 
 const unopenedSince = `EXISTS(SELECT 1 FROM deliveries d JOIN messages m USING(seq) LEFT JOIN mail_receipts r ON r.id=m.id AND r.seat=d.seat
- WHERE d.seat=l.seat AND m.created_at>l.at AND r.opened IS NULL)`
+ WHERE d.seat=l.seat AND m.created_at>l.at AND r.opened IS NULL AND d.answered_at IS NULL)`
 
 // stillSilent refuses a notice when the listener checked in, was muted or the
-// mail was opened after the seat was selected.
+// mail was opened or answered after the seat was selected.
 func stillSilent(seat string, checked int64) func(*sql.Tx) error {
 	return func(tx *sql.Tx) error {
 		var n int
@@ -130,7 +130,7 @@ func stillSilent(seat string, checked int64) func(*sql.Tx) error {
 var afterSilentSelection = func() {}
 
 // reportSilentListeners notices a listener that stopped checking in while mail
-// that arrived afterwards is still unopened. Seats that never ran a listener
+// that arrived afterwards is still neither opened nor answered. Seats that never ran a listener
 // have no check recorded and are not reported.
 func (s *server) reportSilentListeners(ctx context.Context, at int64, reported map[string]int64) error {
 	rows, err := s.store.Reader().QueryContext(ctx, `SELECT l.seat,l.at FROM listener_checks l JOIN agents a ON a.name=l.seat AND a.key IS NOT NULL
