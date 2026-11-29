@@ -119,6 +119,9 @@ func stillSilent(seat string, checked int64) func(*sql.Tx) error {
 	}
 }
 
+// afterSilentSelection lets a test change a listener between selection and notice.
+var afterSilentSelection = func() {}
+
 // reportSilentListeners notices a listener that stopped checking in while mail
 // that arrived afterwards is still unopened. Seats that never ran a listener
 // have no check recorded and are not reported.
@@ -143,6 +146,7 @@ func (s *server) reportSilentListeners(ctx context.Context, at int64, reported m
 	if err != nil {
 		return err
 	}
+	afterSilentSelection()
 	for seat, checked := range silent {
 		if reported[seat] == checked {
 			continue

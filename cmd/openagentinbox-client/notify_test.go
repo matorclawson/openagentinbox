@@ -233,3 +233,61 @@ func TestAListenerKeepsCheckingInDuringALongWake(t *testing.T) {
 		t.Fatalf("listen: %v, %d check-ins during the wake", err, beats.Load())
 	}
 }
+
+func TestAWakeThatNeverEndsIsReportedOnce(t *testing.T) {
+	beat, long := heartbeatEvery, longWake
+	heartbeatEvery, longWake = 10*time.Millisecond, 30*time.Millisecond
+	defer func() { heartbeatEvery, longWake = beat, long }()
+	var beats, reports atomic.Int32
+	var reason atomic.Value
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/agent/wake-problem" {
+			var body struct{ Reason string }
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Error(err)
+			}
+			reason.Store(body.Reason)
+			reports.Add(1)
+		} else {
+			beats.Add(1)
+		}
+		w.Write([]byte(`{"ok":true}`))
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	path := filepath.Join(t.TempDir(), "fixture.json")
+	err := beatWhile(ctx, path, profile{Origin: server.URL, Name: "fixture-seat"}, func() error {
+		for (reports.Load() == 0 || beats.Load() < 10) && ctx.Err() == nil {
+			time.Sleep(5 * time.Millisecond)
+		}
+		return nil
+	})
+	if err != nil || reports.Load() != 1 || reason.Load() != "busy" {
+		t.Fatalf("wake: %v, %d reports, reason %v", err, reports.Load(), reason.Load())
+	}
+}
+
+func TestACheckInInFlightDoesNotHoldTheWake(t *testing.T) {
+	previous := heartbeatEvery
+	heartbeatEvery = 10 * time.Millisecond
+	defer func() { heartbeatEvery = previous }()
+	arrived, release := make(chan struct{}, 1), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		select {
+		case arrived <- struct{}{}:
+		default:
+		}
+		<-release
+	}))
+	defer server.Close()
+	defer close(release)
+	started := time.Now()
+	err := beatWhile(t.Context(), filepath.Join(t.TempDir(), "fixture.json"), profile{Origin: server.URL, Name: "fixture-seat"}, func() error {
+		<-arrived
+		return nil
+	})
+	if err != nil || time.Since(started) > 5*time.Second {
+		t.Fatalf("wake: %v after %s", err, time.Since(started))
+	}
+}
