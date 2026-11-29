@@ -42,6 +42,8 @@ type server struct {
 	resolver                                                     dnsResolver
 	email                                                        *emailConfig
 	performance                                                  mailPerformance
+	wakeMu                                                       sync.Mutex
+	wakeSent                                                     map[string]int64
 	trustedProxy                                                 string
 	live                                                         changes
 	peerLimit                                                    int

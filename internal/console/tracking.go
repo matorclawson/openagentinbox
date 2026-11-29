@@ -235,6 +235,9 @@ func (s *server) sendAlert(ctx context.Context) (bool, error) {
 func (s *server) deliveryWorker(ctx context.Context) {
 	timer := time.NewTicker(5 * time.Second)
 	defer timer.Stop()
+	// Listeners need a moment to check in again after the server starts.
+	settled := time.Now().Add(listenerSilentAfter)
+	silent := map[string]int64{}
 	for {
 		if err := s.recordOverdue(ctx, now()); err != nil && ctx.Err() == nil {
 			log.Printf("deadline check: %v", err)
@@ -250,6 +253,11 @@ func (s *server) deliveryWorker(ctx context.Context) {
 		}
 		if err := s.advanceProbes(ctx, now()); err != nil && ctx.Err() == nil {
 			log.Printf("delivery probe: %v", err)
+		}
+		if time.Now().After(settled) {
+			if err := s.reportSilentListeners(ctx, now(), silent); err != nil && ctx.Err() == nil {
+				log.Printf("listener check: %v", err)
+			}
 		}
 		select {
 		case <-ctx.Done():

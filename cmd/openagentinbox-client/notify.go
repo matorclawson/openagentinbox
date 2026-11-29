@@ -28,6 +28,9 @@ type noticeState struct {
 	First     int64  `json:"first_pending_at,omitempty"`
 	Last      int64  `json:"last_notice_at,omitempty"`
 	Delivered int64  `json:"announced_through"`
+	// A wake that keeps failing: when the episode began and the reason last reported.
+	StuckSince int64  `json:"stuck_since,omitempty"`
+	ReportedAs string `json:"stuck_reported_as,omitempty"`
 }
 type noticeHead struct {
 	Cursor int64
@@ -199,6 +202,69 @@ func deliver(ctx context.Context, path string, p profile, emit func(string) erro
 		})
 	})
 }
+
+// wakeRefusal is a wake that did not reach the harness, in a closed set of reasons.
+type wakeRefusal struct{ reason string }
+
+func (e wakeRefusal) Error() string { return "wake not delivered: " + e.reason }
+
+// A wake command may say why it could not deliver with one of these exit codes.
+// Any other failure is retried without a report.
+var wakeExit = map[int]string{3: "no-session", 4: "busy", 7: "blocked", 8: "not-submitted"}
+
+func refusal(err error) (wakeRefusal, bool) {
+	var r wakeRefusal
+	if errors.As(err, &r) {
+		return r, true
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		if reason, ok := wakeExit[exit.ExitCode()]; ok {
+			return wakeRefusal{reason}, true
+		}
+	}
+	return r, false
+}
+
+// A busy harness is expected to come back; the other reasons need attention sooner.
+func reportAfter(reason string) time.Duration {
+	if reason == "busy" {
+		return 30 * time.Minute
+	}
+	return 3 * time.Minute
+}
+
+// trackWake records the outcome of one wake. An episode starts at the first refusal
+// and ends only with a delivered wake. Time is counted from the start of the episode,
+// against the limit of the current reason. A reason is reported when it differs from
+// the one last reported, so a return to an earlier reason is reported again.
+func trackWake(ctx context.Context, path string, p profile, now int64, outcome error) error {
+	r, refused := refusal(outcome)
+	if outcome != nil && !refused {
+		return nil
+	}
+	var due bool
+	var since int64
+	if e := stateAt(path, func(s *noticeState) error {
+		if !refused {
+			s.StuckSince, s.ReportedAs = 0, ""
+			return nil
+		}
+		if s.StuckSince == 0 {
+			s.StuckSince = now
+		}
+		since = s.StuckSince
+		due = s.ReportedAs != r.reason && now-since >= int64(reportAfter(r.reason)/time.Second)
+		return nil
+	}); e != nil || !due {
+		return e
+	}
+	// A server without this route answers an error; the report is tried again later.
+	if _, e := request(ctx, p, "wake-problem", map[string]any{"reason": r.reason, "since": since}); e != nil {
+		return e
+	}
+	return stateAt(path, func(s *noticeState) error { s.ReportedAs = r.reason; return nil })
+}
 func command(ctx context.Context, p profile, path string, args []string, notice string, lease *os.File) error {
 	c := exec.CommandContext(ctx, args[0], args[1:]...)
 	c.ExtraFiles = []*os.File{lease}
@@ -215,6 +281,32 @@ func pause(ctx context.Context, d time.Duration) {
 	case <-ctx.Done():
 	case <-time.After(d):
 	}
+}
+
+// How often a listener says it is alive while a wake command is running.
+var heartbeatEvery = time.Minute
+
+// beatWhile keeps checking in during a wake, which for a managed turn lasts as
+// long as the turn, so that a working seat is not taken for a silent one.
+func beatWhile(ctx context.Context, p profile, wake func() error) error {
+	done, stopped := make(chan struct{}), make(chan struct{})
+	ticker := time.NewTicker(heartbeatEvery)
+	go func() {
+		defer close(stopped)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				_, _ = request(ctx, p, "listener", map[string]string{"mode": "busy"})
+			}
+		}
+	}()
+	defer func() { close(done); <-stopped }()
+	return wake()
 }
 func listen(ctx context.Context, path string, p profile, wake func(string, *os.File) error) error {
 	return locked(path+".notify.listener", false, func() error {
@@ -257,9 +349,19 @@ func listen(ctx context.Context, path string, p profile, wake func(string, *os.F
 				pending = e == nil && h.Cursor > s.Delivered
 			}
 			if e == nil && pending {
+				attempted := false
 				e = lockedFile(path+".notify.turn", false, func(lease *os.File) error {
-					return deliver(ctx, path, p, func(msg string) error { return wake(msg, lease) })
+					return deliver(ctx, path, p, func(msg string) error {
+						attempted = true
+						return beatWhile(ctx, p, func() error { return wake(msg, lease) })
+					})
 				})
+				if attempted {
+					checked = time.Time{} // say the current mode again after a wake
+					if te := trackWake(ctx, path, p, time.Now().Unix(), e); te != nil && ctx.Err() == nil {
+						fmt.Fprintln(os.Stderr, "wake report:", te)
+					}
+				}
 				occupied = errors.Is(e, errOccupied)
 				if occupied {
 					pause(ctx, 3*time.Second)
