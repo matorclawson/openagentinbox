@@ -23,6 +23,7 @@ var wakeReasons = map[string]string{
 	"busy":          "it has stayed busy",
 	"blocked":       "it needs a person",
 	"not-submitted": "the notice was typed but not submitted",
+	"long-turn":     "a turn has run for 30 minutes",
 }
 
 // errStale says the condition that called for a notice no longer holds.
@@ -88,7 +89,13 @@ func (s *server) wakeProblem(_ http.ResponseWriter, r *http.Request) (any, error
 	}
 	body := fmt.Sprintf("%s's listener reports no mail notice taken since %s: %s.", seat, time.Unix(q.Since, 0).UTC().Format(time.RFC3339), why)
 	key := "wake/" + budget + "/" + strconv.FormatInt(hour, 10)
-	err = s.notifyWake(r.Context(), key, seat, "Seat "+seat+" cannot take mail notices ("+q.Reason+")", body, func(*sql.Tx) error { return nil })
+	subject := "Seat " + seat + " cannot take mail notices (" + q.Reason + ")"
+	if q.Reason == "long-turn" {
+		// The notice was taken: the turn it started has not ended.
+		subject = "Seat " + seat + " has had a turn running for 30 minutes"
+		body = fmt.Sprintf("%s's listener reports a turn running since %s. It may be working; if not, it needs a person.", seat, time.Unix(q.Since, 0).UTC().Format(time.RFC3339))
+	}
+	err = s.notifyWake(r.Context(), key, seat, subject, body, func(*sql.Tx) error { return nil })
 	if err != nil {
 		return nil, err
 	}
@@ -119,6 +126,9 @@ func stillSilent(seat string, checked int64) func(*sql.Tx) error {
 	}
 }
 
+// afterSilentSelection lets a test change a listener between selection and notice.
+var afterSilentSelection = func() {}
+
 // reportSilentListeners notices a listener that stopped checking in while mail
 // that arrived afterwards is still unopened. Seats that never ran a listener
 // have no check recorded and are not reported.
@@ -143,6 +153,7 @@ func (s *server) reportSilentListeners(ctx context.Context, at int64, reported m
 	if err != nil {
 		return err
 	}
+	afterSilentSelection()
 	for seat, checked := range silent {
 		if reported[seat] == checked {
 			continue

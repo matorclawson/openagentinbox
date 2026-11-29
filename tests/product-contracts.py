@@ -187,6 +187,10 @@ class ProductContracts(unittest.TestCase):
         self.assertEqual([r["subject"] for r in rows], ["Seat editor cannot take mail notices (blocked)"])
         body = self.http("desk/message/" + rows[0]["id"])[0]["body"]
         self.assertIn("it needs a person", body)
+        # A long turn took its notice, and is reported in its own words.
+        self.http("agent/wake-problem", "editor", dict(problem, reason="long-turn"))
+        rows = self.http("desk/list?box=operator")[0]["rows"]
+        self.assertIn("Seat editor has had a turn running for 30 minutes", [r["subject"] for r in rows])
 
     def test_acknowledged_reply_survives_abrupt_exit(self):
         msg = self.letter(intent="request")
