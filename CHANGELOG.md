@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.13.2] - 2026-11-29
 
 ### Added
 - A listener reports a seat that cannot take its mail notices, using the wake command's exit code (3 no session, 4 busy, 7 blocked, 8 not submitted), and the server sends one notice to the escalation mailbox.
@@ -10,6 +10,12 @@
 ### Fixed
 
 - A reply sent through the daemon now marks the original delivery answered and noticed in the store, so its pending and unread counts no longer include it. Replies sent before this release are not rewritten; a later, different reply to such a message becomes the stored answer while the receipt keeps the first reply's time.
+
+### Changed
+- The upgrade accepts a running 0.13.1 as well as the earlier versions. The store schema is the same as 0.13.0.
+
+### Known limits
+- The client does not yet confirm by itself that a notice was submitted. A host's wake command must say so with its exit code; a command that exits 0 is still taken as delivered.
 
 ## [0.13.1] - 2026-11-28
 
