@@ -6,6 +6,10 @@
 - A listener reports a seat that cannot take its mail notices, using the wake command's exit code (3 no session, 4 busy, 7 blocked, 8 not submitted), and the server sends one notice to the escalation mailbox.
 - The server sends one notice when a listener has stopped checking in and later mail is unopened.
 
+### Fixed
+
+- A reply sent through the daemon now marks the original delivery answered and noticed in the store, so its pending and unread counts no longer include it. Replies sent before this release are not rewritten; a later, different reply to such a message becomes the stored answer while the receipt keeps the first reply's time.
+
 ## [0.13.1] - 2026-11-28
 
 ### Changed

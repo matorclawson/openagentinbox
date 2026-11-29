@@ -1,10 +1,12 @@
 """Black-box OpenAgentInbox contracts. See docs/design/go-ownership.md."""
 import concurrent.futures
+import contextlib
 import hashlib
 import json
 import os
 from pathlib import Path
 import socket
+import sqlite3
 import subprocess
 import tempfile
 import time
@@ -200,6 +202,18 @@ class ProductContracts(unittest.TestCase):
         self.assertEqual((receipt["state"], receipt["due"]), ("resolved", 0))
         self.assertGreater(receipt["replied"], 0)
         self.assertEqual([r["id"] for r in self.http("agent/inbox", "writer")[0]["rows"]], [rid])
+
+    def test_reply_marks_the_request_answered_in_the_store(self):
+        # Issue 36. The store is the contract here: every implementation must leave it so.
+        mid = self.http("agent/send", "writer", self.letter(intent="request"))[0]["id"]
+        self.http("agent/send", "editor", self.letter(to="writer", replyTo=mid))
+        self.assertEqual(self.http("agent/receipt/" + mid, "writer")[0]["state"], "resolved")
+        self.stop()
+        with contextlib.closing(sqlite3.connect(self.data / "console.sqlite")) as db:
+            row = db.execute("SELECT d.answered_at FROM deliveries d JOIN messages m ON m.seq=d.seq"
+                             " WHERE m.id=? AND d.seat='editor'", (mid,)).fetchone()
+        self.assertIsNotNone(row)
+        self.assertIsNotNone(row[0], "the answered request has no answered_at")
 
     def test_snapshot_reopens_with_receipts_and_excludes_later_mail(self):
         letter = self.letter()
