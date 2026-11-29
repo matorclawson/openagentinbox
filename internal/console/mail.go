@@ -181,6 +181,10 @@ func (s *server) send(_ http.ResponseWriter, r *http.Request) (any, error) {
 			if err != nil {
 				return err
 			}
+			// The store's pending counts come from deliveries. A later reply keeps the first answer.
+			if _, err := tx.Exec("UPDATE deliveries SET answered_at=coalesce(answered_at,?),noticed_at=coalesce(noticed_at,?),answer_id=coalesce(answer_id,?) WHERE seat=? AND seq=(SELECT seq FROM messages WHERE id=?)", timestamp.UnixMilli(), timestamp.UnixMilli(), msg.ID, src, q.ReplyTo); err != nil {
+				return err
+			}
 		}
 		if route != nil {
 			return route.enqueue(tx, msg, q.FileName, q.FileData)

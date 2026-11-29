@@ -45,17 +45,22 @@ func TestConsoleReplyMarksDeliveryAnswered(t *testing.T) {
 		return result.(object)["id"].(string)
 	}
 	request := send(writer, `"to":"editor","subject":"Review","body":"Please review","intent":"request"`)
-	send(editor, `"to":"writer","subject":"Re: Review","body":"Done","replyTo":"`+request+`"`)
+	reply := send(editor, `"to":"writer","subject":"Re: Review","body":"Done","replyTo":"`+request+`"`)
+	send(editor, `"to":"writer","subject":"Re: Review","body":"One more thing","replyTo":"`+request+`"`)
 
 	var state string
 	check(s.db.QueryRow("SELECT state FROM mail_receipts WHERE id=? AND seat='editor'", request).Scan(&state))
 	if state != "resolved" {
 		t.Fatalf("request state = %q, want resolved", state)
 	}
-	var answered sql.NullInt64
-	check(s.db.QueryRow("SELECT d.answered_at FROM deliveries d JOIN messages m ON m.seq=d.seq WHERE m.id=? AND d.seat='editor'", request).Scan(&answered))
-	if !answered.Valid {
-		t.Error("the answered request has no answered_at")
+	var answered, noticed sql.NullInt64
+	var answerID sql.NullString
+	check(s.db.QueryRow("SELECT d.answered_at,d.noticed_at,d.answer_id FROM deliveries d JOIN messages m ON m.seq=d.seq WHERE m.id=? AND d.seat='editor'", request).Scan(&answered, &noticed, &answerID))
+	if !answered.Valid || !noticed.Valid {
+		t.Errorf("answered_at set = %v, noticed_at set = %v, want both", answered.Valid, noticed.Valid)
+	}
+	if answerID.String != reply {
+		t.Errorf("answer_id = %q, want the first reply %q", answerID.String, reply)
 	}
 	attention, err := st.Attention(context.Background(), "editor")
 	check(err)

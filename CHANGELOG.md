@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- A reply sent through the daemon now marks the original delivery answered and noticed in the store, so its pending and unread counts no longer include it. Replies sent before this release are not rewritten.
+
 ## [0.13.1] - 2026-11-28
 
 ### Changed
