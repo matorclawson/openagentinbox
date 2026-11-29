@@ -109,7 +109,7 @@ func (s *server) wakeProblem(_ http.ResponseWriter, r *http.Request) (any, error
 }
 
 const unopenedSince = `EXISTS(SELECT 1 FROM deliveries d JOIN messages m USING(seq) LEFT JOIN mail_receipts r ON r.id=m.id AND r.seat=d.seat
- WHERE d.seat=l.seat AND m.created_at>l.at AND r.opened IS NULL AND d.answered_at IS NULL)`
+ WHERE d.seat=l.seat AND m.created_at>l.at AND r.opened IS NULL AND r.replied IS NULL AND d.answered_at IS NULL)`
 
 // stillSilent refuses a notice when the listener checked in, was muted or the
 // mail was opened or answered after the seat was selected.
