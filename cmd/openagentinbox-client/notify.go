@@ -286,18 +286,20 @@ func pause(ctx context.Context, d time.Duration) {
 // How often a listener says it is alive while a wake command is running.
 var heartbeatEvery = time.Minute
 
-// A wake still running after this long is reported as busy: a hung one would
-// otherwise check in as busy for ever.
-var longWake = reportAfter("busy")
+// A wake still running after this long is reported: a hung one would otherwise
+// check in as busy for ever.
+var longWake = 30 * time.Minute
 
 // beatWhile keeps checking in during a wake, which for a managed turn lasts as
 // long as the turn, so that a working seat is not taken for a silent one.
-func beatWhile(ctx context.Context, path string, p profile, wake func() error) error {
-	start, told := time.Now(), false
-	// Cancelling also abandons a check-in in flight, so that it never holds the turn.
+// It must not touch the notification state: another command may hold that lock
+// while it writes output, and the wake would then wait on it to return.
+func beatWhile(ctx context.Context, p profile, wake func() error) error {
+	// Cancelling also abandons a request in flight, so that it never holds the turn.
 	beat, cancel := context.WithCancel(ctx)
 	stopped := make(chan struct{})
 	ticker := time.NewTicker(heartbeatEvery)
+	start, told := time.Now(), false
 	go func() {
 		defer close(stopped)
 		defer ticker.Stop()
@@ -308,12 +310,7 @@ func beatWhile(ctx context.Context, path string, p profile, wake func() error) e
 			case <-ticker.C:
 				_, _ = request(beat, p, "listener", map[string]string{"mode": "busy"})
 				if !told && time.Since(start) >= longWake {
-					// Open the episode at the start of the wake, then report it as due.
-					busy := wakeRefusal{"busy"}
-					e := trackWake(beat, path, p, start.Unix(), busy)
-					if e == nil {
-						e = trackWake(beat, path, p, start.Add(reportAfter("busy")).Unix(), busy)
-					}
+					_, e := request(beat, p, "wake-problem", map[string]any{"reason": "long-turn", "since": start.Unix()})
 					told = e == nil
 				}
 			}
@@ -367,7 +364,7 @@ func listen(ctx context.Context, path string, p profile, wake func(string, *os.F
 				e = lockedFile(path+".notify.turn", false, func(lease *os.File) error {
 					return deliver(ctx, path, p, func(msg string) error {
 						attempted = true
-						return beatWhile(ctx, path, p, func() error { return wake(msg, lease) })
+						return beatWhile(ctx, p, func() error { return wake(msg, lease) })
 					})
 				})
 				if attempted {

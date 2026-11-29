@@ -234,6 +234,8 @@ func TestAListenerKeepsCheckingInDuringALongWake(t *testing.T) {
 	}
 }
 
+// The notification state stays locked for the whole wake: the heartbeat and the
+// report must not wait for it.
 func TestAWakeThatNeverEndsIsReportedOnce(t *testing.T) {
 	beat, long := heartbeatEvery, longWake
 	heartbeatEvery, longWake = 10*time.Millisecond, 30*time.Millisecond
@@ -241,30 +243,40 @@ func TestAWakeThatNeverEndsIsReportedOnce(t *testing.T) {
 	var beats, reports atomic.Int32
 	var reason atomic.Value
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/agent/wake-problem" {
+		switch r.URL.Path {
+		case "/api/agent/wake-problem":
 			var body struct{ Reason string }
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				t.Error(err)
 			}
 			reason.Store(body.Reason)
 			reports.Add(1)
-		} else {
+			w.Write([]byte(`{"ok":true}`))
+		case "/api/agent/listener":
 			beats.Add(1)
+			w.Write([]byte(`{"ok":true}`))
+		default:
+			json.NewEncoder(w).Encode(noticeHead{Cursor: 5, Count: 1})
 		}
-		w.Write([]byte(`{"ok":true}`))
 	}))
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	path := filepath.Join(t.TempDir(), "fixture.json")
-	err := beatWhile(ctx, path, profile{Origin: server.URL, Name: "fixture-seat"}, func() error {
-		for (reports.Load() == 0 || beats.Load() < 10) && ctx.Err() == nil {
-			time.Sleep(5 * time.Millisecond)
-		}
-		return nil
+	var during int32
+	err := listen(ctx, path, profile{Origin: server.URL, Name: "fixture-seat"}, func(string, *os.File) error {
+		defer cancel()
+		return locked(path+".notifications.lock", true, func() error {
+			after := beats.Load() + 10
+			for (reports.Load() == 0 || beats.Load() < after) && ctx.Err() == nil {
+				time.Sleep(5 * time.Millisecond)
+			}
+			during = reports.Load()
+			return nil
+		})
 	})
-	if err != nil || reports.Load() != 1 || reason.Load() != "busy" {
-		t.Fatalf("wake: %v, %d reports, reason %v", err, reports.Load(), reason.Load())
+	if err != nil || during != 1 || reason.Load() != "long-turn" {
+		t.Fatalf("listen: %v, %d reports during the wake, reason %v", err, during, reason.Load())
 	}
 }
 
@@ -283,7 +295,7 @@ func TestACheckInInFlightDoesNotHoldTheWake(t *testing.T) {
 	defer server.Close()
 	defer close(release)
 	started := time.Now()
-	err := beatWhile(t.Context(), filepath.Join(t.TempDir(), "fixture.json"), profile{Origin: server.URL, Name: "fixture-seat"}, func() error {
+	err := beatWhile(t.Context(), profile{Origin: server.URL, Name: "fixture-seat"}, func() error {
 		<-arrived
 		return nil
 	})
