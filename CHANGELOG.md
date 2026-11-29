@@ -8,7 +8,6 @@
 - The server sends one notice when a listener has stopped checking in and later mail is unopened.
 
 ### Fixed
-
 - A reply sent through the daemon now marks the original delivery answered and noticed in the store, so its pending and unread counts no longer include it. Replies sent before this release are not rewritten; a later, different reply to such a message becomes the stored answer while the receipt keeps the first reply's time.
 
 ### Changed
