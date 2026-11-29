@@ -149,3 +149,68 @@ func TestIdleDeadlineWorkerAndNoticesLeaveWriterFree(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSilentListenerWithUnopenedMailIsReportedOnce(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "inbox.db")
+	st, err := deliverystore.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err = db.Exec(schema + liveSchema + pairSchema + addressSchema + onboardingSchema + trackingSchema + emailSchema); err != nil {
+		t.Fatal(err)
+	}
+	for _, prepare := range []func() error{func() error { return st.UpgradeConsole(ctx) }, func() error { return initThreads(db) }, func() error { return initMailSearch(db) }} {
+		if err = prepare(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := &server{db: db, store: st, operator: "operator"}
+	checked := time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC)
+	for _, q := range []string{"INSERT INTO agents VALUES('worker','k1')", "INSERT INTO agents VALUES('idle','k2')"} {
+		if _, err = db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = db.Exec("INSERT INTO listener_checks VALUES('worker',?1,'available'),('idle',?1,'available')", checked.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = st.AcceptMail(ctx, "one", deliverystore.Message{ID: "one", Sender: "operator", Recipients: []string{"worker"}, Priority: 1, Subject: "Review", Body: []byte("please")}, checked.Add(time.Minute), func(*sql.Tx) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	notices := func() (n int) {
+		t.Helper()
+		if err := db.QueryRow("SELECT count(*) FROM messages m JOIN deliveries d USING(seq) WHERE d.seat='operator'").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	reported := map[string]int64{}
+	if err = s.reportSilentListeners(ctx, checked.Add(2*time.Minute).UnixMilli(), reported); err != nil || notices() != 0 {
+		t.Fatalf("before the limit: %v, %d notices", err, notices())
+	}
+	late := checked.Add(10 * time.Minute).UnixMilli()
+	for i := 0; i < 2; i++ {
+		if err = s.reportSilentListeners(ctx, late, reported); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A restarted server has an empty memory and must still not repeat the notice.
+	if err = s.reportSilentListeners(ctx, late, map[string]int64{}); err != nil || notices() != 1 {
+		t.Fatalf("after the limit: %v, %d notices", err, notices())
+	}
+}
+
+func TestScreenLineRemovesTokensAndIsShort(t *testing.T) {
+	got := screenLine("Login\texpired token=abcdefghijklmnopqrstuvwxyz012345 \x1b[31m" + strings.Repeat("é ", 200))
+	if strings.Contains(got, "abcdefghij") || strings.ContainsAny(got, "\t\x1b") || len([]rune(got)) > 160 {
+		t.Fatalf("screenLine = %q", got)
+	}
+}

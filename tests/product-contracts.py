@@ -172,6 +172,20 @@ class ProductContracts(unittest.TestCase):
         self.assertFalse(allowed["isError"])
         self.assertEqual(json.loads(allowed["content"][0]["text"])["id"], mid)
 
+    def test_a_seat_that_cannot_take_notices_is_reported_once(self):
+        self.cutover()
+        since = int(time.time()) - 600
+        problem = {"reason": "blocked", "line": "Sign in again abcdefghijklmnopqrstuvwxyz012345", "since": since}
+        self.http("agent/wake-problem", "editor", dict(problem, reason="unheard-of"), 400)
+        self.http("agent/wake-problem", "editor", problem)
+        self.http("agent/wake-problem", "editor", problem)
+        self.http("agent/wake-problem", "editor", dict(problem, line="another line"))
+        rows = self.http("desk/list?box=operator")[0]["rows"]
+        self.assertEqual([r["subject"] for r in rows], ["Seat editor cannot take mail notices (blocked)"])
+        body = self.http("desk/message/" + rows[0]["id"])[0]["body"]
+        self.assertIn("Sign in again", body)
+        self.assertNotIn("abcdefghij", body)
+
     def test_acknowledged_reply_survives_abrupt_exit(self):
         msg = self.letter(intent="request")
         mid = self.http("agent/send", "writer", msg)[0]["id"]

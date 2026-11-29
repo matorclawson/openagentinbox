@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- A listener reports a seat that cannot take its mail notices, using the wake command's exit code (3 no session, 4 busy, 7 blocked, 8 not submitted), and the server sends one notice to the escalation mailbox.
+- The server sends one notice when a listener has stopped checking in and later mail is unopened.
+
 ## [0.13.1] - 2026-11-28
 
 ### Changed

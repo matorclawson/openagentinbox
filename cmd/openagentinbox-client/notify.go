@@ -28,6 +28,10 @@ type noticeState struct {
 	First     int64  `json:"first_pending_at,omitempty"`
 	Last      int64  `json:"last_notice_at,omitempty"`
 	Delivered int64  `json:"announced_through"`
+	// A wake that keeps failing, so it can be reported once.
+	StuckSince int64  `json:"stuck_since,omitempty"`
+	StuckAs    string `json:"stuck_as,omitempty"`
+	Reported   bool   `json:"stuck_reported,omitempty"`
 }
 type noticeHead struct {
 	Cursor int64
@@ -199,6 +203,68 @@ func deliver(ctx context.Context, path string, p profile, emit func(string) erro
 		})
 	})
 }
+
+// wakeRefusal is a wake that did not reach the harness, in a closed set of reasons.
+type wakeRefusal struct{ reason, line string }
+
+func (e wakeRefusal) Error() string { return "wake not delivered: " + e.reason }
+
+// A wake command may say why it could not deliver with one of these exit codes.
+// Any other failure is retried without a report.
+var wakeExit = map[int]string{3: "no-session", 4: "busy", 7: "blocked", 8: "not-submitted"}
+
+func refusal(err error) (wakeRefusal, bool) {
+	var r wakeRefusal
+	if errors.As(err, &r) {
+		return r, true
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		if reason, ok := wakeExit[exit.ExitCode()]; ok {
+			return wakeRefusal{reason: reason}, true
+		}
+	}
+	return r, false
+}
+
+// A busy harness is expected to come back; the other reasons need attention sooner.
+func reportAfter(reason string) time.Duration {
+	if reason == "busy" {
+		return 30 * time.Minute
+	}
+	return 3 * time.Minute
+}
+
+// trackWake records the outcome of one wake and reports a failure that has lasted, once.
+// Only a refusal starts or continues an episode; only a delivered wake ends it.
+func trackWake(ctx context.Context, path string, p profile, now int64, outcome error) error {
+	r, refused := refusal(outcome)
+	if outcome != nil && !refused {
+		return nil
+	}
+	var due bool
+	var since int64
+	if e := stateAt(path, func(s *noticeState) error {
+		if !refused {
+			s.StuckSince, s.StuckAs, s.Reported = 0, "", false
+			return nil
+		}
+		if s.StuckSince == 0 {
+			s.StuckSince = now
+		}
+		s.StuckAs = r.reason
+		since = s.StuckSince
+		due = !s.Reported && now-since >= int64(reportAfter(r.reason)/time.Second)
+		return nil
+	}); e != nil || !due {
+		return e
+	}
+	// A server without this route answers an error; the report is tried again later.
+	if _, e := request(ctx, p, "wake-problem", map[string]any{"reason": r.reason, "line": r.line, "since": since}); e != nil {
+		return e
+	}
+	return stateAt(path, func(s *noticeState) error { s.Reported = true; return nil })
+}
 func command(ctx context.Context, p profile, path string, args []string, notice string, lease *os.File) error {
 	c := exec.CommandContext(ctx, args[0], args[1:]...)
 	c.ExtraFiles = []*os.File{lease}
@@ -257,9 +323,18 @@ func listen(ctx context.Context, path string, p profile, wake func(string, *os.F
 				pending = e == nil && h.Cursor > s.Delivered
 			}
 			if e == nil && pending {
+				attempted := false
 				e = lockedFile(path+".notify.turn", false, func(lease *os.File) error {
-					return deliver(ctx, path, p, func(msg string) error { return wake(msg, lease) })
+					return deliver(ctx, path, p, func(msg string) error {
+						attempted = true
+						return wake(msg, lease)
+					})
 				})
+				if attempted {
+					if te := trackWake(ctx, path, p, time.Now().Unix(), e); te != nil && ctx.Err() == nil {
+						fmt.Fprintln(os.Stderr, "wake report:", te)
+					}
+				}
 				occupied = errors.Is(e, errOccupied)
 				if occupied {
 					pause(ctx, 3*time.Second)

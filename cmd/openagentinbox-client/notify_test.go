@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -118,5 +119,63 @@ func TestNoticeNamesTheRunningClientNotAnUnrelatedAlias(t *testing.T) {
 	}
 	if got := clientCommand(exe, "/elsewhere"); got != alias && got != shellQuote(alias) {
 		t.Fatalf("outside home: %q", got)
+	}
+}
+
+func TestAWakeThatKeepsFailingIsReportedOnce(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "fixture.json")
+	var reports []map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/agent/wake-problem" {
+			http.Error(w, "unexpected", http.StatusNotFound)
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		reports = append(reports, body)
+		w.Write([]byte(`{"ok":true}`))
+	}))
+	defer server.Close()
+	p := profile{Origin: server.URL, Name: "fixture-seat"}
+	track := func(at int64, outcome error) {
+		t.Helper()
+		if err := trackWake(t.Context(), path, p, at, outcome); err != nil {
+			t.Fatal(err)
+		}
+	}
+	blocked := wakeRefusal{reason: "blocked", line: "Please sign in"}
+	track(1000, blocked)
+	track(1179, blocked)
+	track(1179, errors.New("some other failure"))
+	if len(reports) != 0 {
+		t.Fatalf("reported too early: %v", reports)
+	}
+	track(1180, blocked)
+	track(5000, blocked)
+	if len(reports) != 1 || reports[0]["reason"] != "blocked" || reports[0]["line"] != "Please sign in" || reports[0]["since"] != float64(1000) {
+		t.Fatalf("reports = %v", reports)
+	}
+	track(5001, nil)
+	busy := wakeRefusal{reason: "busy"}
+	track(6000, busy)
+	track(6000+1799, busy)
+	if len(reports) != 1 {
+		t.Fatalf("a busy seat was reported before 30 minutes: %v", reports)
+	}
+	track(6000+1800, busy)
+	if len(reports) != 2 || reports[1]["since"] != float64(6000) {
+		t.Fatalf("reports = %v", reports)
+	}
+}
+
+func TestWakeCommandExitCodesNameTheReason(t *testing.T) {
+	for code, want := range map[string]string{"3": "no-session", "4": "busy", "7": "blocked", "8": "not-submitted", "1": ""} {
+		err := exec.Command("sh", "-c", "exit "+code).Run()
+		got, ok := refusal(err)
+		if got.reason != want || ok != (want != "") {
+			t.Errorf("exit %s: %q %v, want %q", code, got.reason, ok, want)
+		}
 	}
 }
