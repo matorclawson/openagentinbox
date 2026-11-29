@@ -3,7 +3,6 @@ package console
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"github.com/rodriveracom/openagentinbox/internal/deliverystore"
 	"net/http/httptest"
@@ -195,10 +194,29 @@ func TestSilentListenerWithUnopenedMailIsReportedOnce(t *testing.T) {
 		return n
 	}
 	reported := map[string]int64{}
+	late := checked.Add(10 * time.Minute).UnixMilli()
+	// A seat already in the server's memory is not looked at again.
+	if err = s.reportSilentListeners(ctx, late, map[string]int64{"worker": checked.UnixMilli()}); err != nil || notices() != 0 {
+		t.Fatalf("remembered silence: %v, %d notices", err, notices())
+	}
+	// A check-in between selection and notice refuses the notice and is not remembered.
+	afterSilentSelection = func() {
+		if _, err := db.Exec("UPDATE listener_checks SET at=? WHERE seat='worker'", late); err != nil {
+			t.Error(err)
+		}
+	}
+	defer func() { afterSilentSelection = func() {} }()
+	stale := map[string]int64{}
+	if err = s.reportSilentListeners(ctx, late, stale); err != nil || notices() != 0 || len(stale) != 0 {
+		t.Fatalf("stale selection: %v, %d notices, %v", err, notices(), stale)
+	}
+	afterSilentSelection = func() {}
+	if _, err = db.Exec("UPDATE listener_checks SET at=? WHERE seat='worker'", checked.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
 	if err = s.reportSilentListeners(ctx, checked.Add(2*time.Minute).UnixMilli(), reported); err != nil || notices() != 0 {
 		t.Fatalf("before the limit: %v, %d notices", err, notices())
 	}
-	late := checked.Add(10 * time.Minute).UnixMilli()
 	for i := 0; i < 2; i++ {
 		if err = s.reportSilentListeners(ctx, late, reported); err != nil {
 			t.Fatal(err)
@@ -207,14 +225,6 @@ func TestSilentListenerWithUnopenedMailIsReportedOnce(t *testing.T) {
 	// A restarted server has an empty memory and must still not repeat the notice.
 	if err = s.reportSilentListeners(ctx, late, map[string]int64{}); err != nil || notices() != 1 {
 		t.Fatalf("after the limit: %v, %d notices", err, notices())
-	}
-	// A heartbeat after selection refuses the notice.
-	if _, err = db.Exec("UPDATE listener_checks SET at=? WHERE seat='worker'", late); err != nil {
-		t.Fatal(err)
-	}
-	err = s.notifyWake(ctx, "stale", "worker", "stale", "stale", stillSilent("worker", checked.UnixMilli()))
-	if !errors.Is(err, errStale) || notices() != 1 {
-		t.Fatalf("stale selection: %v, %d notices", err, notices())
 	}
 	// A listener that came back and fell silent again within the hour is not repeated.
 	if _, err = db.Exec("UPDATE listener_checks SET at=? WHERE seat='worker'", checked.Add(30*time.Second).UnixMilli()); err != nil {
