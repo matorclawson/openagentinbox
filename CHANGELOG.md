@@ -4,6 +4,7 @@
 
 ### Fixed
 - Mail a seat answered without opening no longer counts as waiting for the silent-listener notice.
+- `notify status` and the notification preference commands no longer hold the notification state while writing their output, so a stalled reader cannot stop a listener from saving what it announced.
 
 ## [0.13.2] - 2026-11-29
 

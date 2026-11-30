@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -302,4 +303,60 @@ func TestACheckInInFlightDoesNotHoldTheWake(t *testing.T) {
 	if err != nil || time.Since(started) > 5*time.Second {
 		t.Fatalf("wake: %v after %s", err, time.Since(started))
 	}
+}
+
+// A reader that never reads must not leave the notification state locked.
+func TestAStalledStatusReaderDoesNotHoldTheState(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	// Fill the pipe, so that the next write waits for a reader.
+	if err = w.SetWriteDeadline(time.Now().Add(200 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	for block := make([]byte, 4096); err == nil; {
+		_, err = w.Write(block)
+	}
+	for err = nil; err == nil; {
+		err = w.SetWriteDeadline(time.Now().Add(50 * time.Millisecond))
+		if err == nil {
+			_, err = w.Write([]byte{0})
+		}
+	}
+	if err = w.SetWriteDeadline(time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	os.Stdout = w
+	defer func() { os.Stdout = stdout }()
+	path := filepath.Join(t.TempDir(), "fixture.json")
+	printed := make(chan error, 1)
+	go func() { printed <- notifications(t.Context(), path, profile{Name: "fixture-seat"}, []string{"mute"}) }()
+	locked := make(chan error, 1)
+	go func() {
+		// Wait for the command to have saved its change, then take the lock ourselves.
+		for {
+			var mode string
+			if e := stateAt(path, func(s *noticeState) error { mode = s.Mode; return nil }); e != nil || mode == "mute" {
+				locked <- e
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	select {
+	case err = <-locked:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the notification state stayed locked while the output could not be written")
+	}
+	go io.Copy(io.Discard, r)
+	if err = <-printed; err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
 }
