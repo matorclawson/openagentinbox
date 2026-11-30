@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -311,7 +312,15 @@ func TestAStalledStatusReaderDoesNotHoldTheState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer r.Close()
+	// Closing both ends releases anything still writing, so the cleanup below can wait for it.
+	var running sync.WaitGroup
+	stdout := os.Stdout
+	t.Cleanup(func() {
+		r.Close()
+		w.Close()
+		running.Wait()
+		os.Stdout = stdout
+	})
 	// Fill the pipe, so that the next write waits for a reader.
 	if err = w.SetWriteDeadline(time.Now().Add(200 * time.Millisecond)); err != nil {
 		t.Fatal(err)
@@ -328,16 +337,19 @@ func TestAStalledStatusReaderDoesNotHoldTheState(t *testing.T) {
 	if err = w.SetWriteDeadline(time.Time{}); err != nil {
 		t.Fatal(err)
 	}
-	stdout := os.Stdout
 	os.Stdout = w
-	defer func() { os.Stdout = stdout }()
 	path := filepath.Join(t.TempDir(), "fixture.json")
 	printed := make(chan error, 1)
-	go func() { printed <- notifications(t.Context(), path, profile{Name: "fixture-seat"}, []string{"mute"}) }()
+	running.Add(2)
+	go func() {
+		defer running.Done()
+		printed <- notifications(context.Background(), path, profile{Name: "fixture-seat"}, []string{"mute"})
+	}()
 	locked := make(chan error, 1)
 	go func() {
+		defer running.Done()
 		// Wait for the command to have saved its change, then take the lock ourselves.
-		for {
+		for end := time.Now().Add(10 * time.Second); time.Now().Before(end); {
 			var mode string
 			if e := stateAt(path, func(s *noticeState) error { mode = s.Mode; return nil }); e != nil || mode == "mute" {
 				locked <- e
@@ -345,6 +357,7 @@ func TestAStalledStatusReaderDoesNotHoldTheState(t *testing.T) {
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
+		locked <- errors.New("the change was never saved")
 	}()
 	select {
 	case err = <-locked:
@@ -354,9 +367,17 @@ func TestAStalledStatusReaderDoesNotHoldTheState(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the notification state stayed locked while the output could not be written")
 	}
-	go io.Copy(io.Discard, r)
-	if err = <-printed; err != nil {
-		t.Fatal(err)
+	running.Add(1)
+	go func() {
+		defer running.Done()
+		io.Copy(io.Discard, r)
+	}()
+	select {
+	case err = <-printed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the output was not written once it was read")
 	}
-	w.Close()
 }
