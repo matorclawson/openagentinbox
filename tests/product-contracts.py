@@ -100,6 +100,34 @@ class ProductContracts(unittest.TestCase):
         self.assertIn(error, result.stderr, f"{name} {args[:1]} failed for another reason")
         return result.stdout
 
+    def test_a_stalled_reader_of_notification_status_holds_nothing(self):
+        client = str(self.candidate / "openagentinbox-client")
+        subprocess.run([client, "--seat", "editor", "bind", self.origin, "--token-stdin"], input=self.tokens["editor"],
+                       env=self.env, timeout=10, capture_output=True, text=True, check=True)
+        read, write = os.pipe()
+        self.addCleanup(os.close, read)
+        os.set_blocking(write, False)
+        for size in (4096, 1):  # until not even one more byte fits
+            with contextlib.suppress(BlockingIOError):
+                while True:
+                    os.write(write, b"x" * size)
+        os.set_blocking(write, True)
+        stalled = subprocess.Popen([client, "--seat", "editor", "notify", "mute"], env=self.env, stdout=write,
+                                   stderr=subprocess.DEVNULL)
+        os.close(write)
+        def finish():
+            stalled.kill()
+            stalled.wait()
+        self.addCleanup(finish)
+        for _ in range(100):
+            done = subprocess.run([client, "--seat", "editor", "notify", "status"], env=self.env, timeout=5,
+                                  capture_output=True, text=True, check=True)
+            if json.loads(done.stdout)["mode"] == "mute":
+                break
+            time.sleep(.05)
+        self.assertEqual(json.loads(done.stdout)["mode"], "mute")
+        self.assertIsNone(stalled.poll(), "the stalled command should still be waiting to write")
+
     def test_send_retry_scope_and_thread_after_cutover(self):
         letter = self.letter(intent="urgent")
         mid = self.http("agent/send", "writer", letter)[0]["id"]

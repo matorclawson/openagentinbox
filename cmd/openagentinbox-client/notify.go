@@ -429,7 +429,8 @@ func notifications(ctx context.Context, path string, p profile, a []string) erro
 		} else if len(a) != 1 {
 			return errors.New(notifyHelp)
 		}
-		return stateAt(path, func(s *noticeState) error {
+		var shown noticeState
+		if e := stateAt(path, func(s *noticeState) error {
 			if a[0] != "status" {
 				s.Mode = a[0]
 				s.Interval = 0
@@ -444,8 +445,14 @@ func notifications(ctx context.Context, path string, p profile, a []string) erro
 				s.Mode = "available"
 				s.Until = 0
 			}
-			return json.NewEncoder(os.Stdout).Encode(s)
-		})
+			shown = *s
+			return nil
+		}); e != nil {
+			return e
+		}
+		// Written after the state is unlocked: a reader that stops reading must not stop a
+		// listener from saving what it announced.
+		return json.NewEncoder(os.Stdout).Encode(shown)
 	case "run", "listen":
 		if a[0] == "listen" && len(a) == 3 && (a[1] == "codex" || a[1] == "claude") {
 			if _, err := uuid.Parse(a[2]); err != nil {
