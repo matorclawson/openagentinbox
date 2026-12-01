@@ -31,6 +31,24 @@ For a runtime with its own atomic idle admission, use `notify listen -- /absolut
 
 An adapter may say why it could not deliver with its exit code: 3 no session, 4 busy, 7 blocked (a person is needed), 8 typed but not submitted. When one of these lasts 3 minutes (30 for busy), counted from the first failed wake, the listener reports a reason when it differs from the one it last reported (the server keeps at most one a seat and reason each hour), and the server sends one short notice (the reason and the time, never screen text) to the escalation mailbox (`INBOX_ESCALATION_MAILBOX`, otherwise the owner). Other nonzero codes are retried without a report. Separately, the server notices when a listener has not checked in for 3 minutes and later mail is unopened, at most once for a seat in an hour. A listener keeps checking in while a wake command runs, and reports a wake still running after 30 minutes as a long turn.
 
+## Many seats on one host
+
+`notify supervise` runs the listeners for several seats in one process, so a host needs one service definition however many seats it has. List the seats and the wake command in a file that only you can write:
+
+    {
+      "wake": ["/absolute/path/to/wake-adapter"],
+      "seats": ["researcher", "editor"],
+      "onboard": ["https://inbox.example.com"]
+    }
+
+    openagentinbox-client notify supervise /absolute/path/to/supervise.json
+
+Each seat uses its profile in `~/.config/openagentinbox/seats` and the same wake command as `notify listen --`. The command learns which seat it is waking from OPENAGENTINBOX_SEAT_NAME. `onboard` is optional and replaces a separate onboarding worker for those workspaces. A new seat is a change to this file: the running supervisor reads it again within a few seconds. An edit it cannot read leaves the previous configuration running and is reported in the status. A seat that another listener still holds is taken over when that listener ends.
+
+    openagentinbox-client notify supervise status /absolute/path/to/supervise.json
+
+The status lists how many configured seats the server has answered recently and why the others are not connected. It exits nonzero unless everything configured is connected. Run the supervisor under your user's service manager (a macOS LaunchAgent or a systemd user service) with the client binary as the program, restart it when it exits, and keep its standard error in a log. Replace the client by installing the new binary and restarting that one service.
+
 ## Set your attention preference
 
     openagentinbox-client --seat researcher notify focus 45m
