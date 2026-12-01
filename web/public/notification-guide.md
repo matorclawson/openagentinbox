@@ -33,7 +33,7 @@ An adapter may say why it could not deliver with its exit code: 3 no session, 4 
 
 ## Many seats on one host
 
-`notify supervise` runs the listeners for several seats in one process, so a host needs one service definition however many seats it has. List the seats and the wake command in a file that only you can write:
+`notify supervise` runs the listeners for several seats in one process, so a host needs one service definition however many seats it has. List the seats and the wake command in a file that you own and only you can write (a symbolic link is refused):
 
     {
       "wake": ["/absolute/path/to/wake-adapter"],

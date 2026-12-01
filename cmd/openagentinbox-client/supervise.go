@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -51,17 +52,22 @@ var (
 // This says the server can be reached, not that notices are being delivered.
 const connectedFor = 150 * time.Second
 
-// The configuration names a command to run, so only its owner may write it.
+// The configuration names a command to run, so it must be a plain file, not a
+// link, that belongs to the user running it and that nobody else may write.
 func readSuperviseConfig(path string) (superviseConfig, error) {
 	var c superviseConfig
-	f, e := os.Open(path)
+	// Without O_NONBLOCK, opening a named pipe would wait for its writer.
+	f, e := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if e != nil {
-		return c, e
+		return c, fmt.Errorf("configuration must be a readable file, not a link: %w", e)
 	}
 	defer f.Close()
 	info, e := f.Stat()
 	if e != nil {
 		return c, e
+	}
+	if owner, ok := info.Sys().(*syscall.Stat_t); !info.Mode().IsRegular() || !ok || int(owner.Uid) != os.Geteuid() {
+		return c, errors.New("configuration must be a regular file owned by the user running the supervisor")
 	}
 	if info.Mode().Perm()&0022 != 0 {
 		return c, errors.New("configuration must be writable by its owner only (chmod 600)")

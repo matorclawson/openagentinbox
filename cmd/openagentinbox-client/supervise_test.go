@@ -38,6 +38,16 @@ func TestSuperviseConfigIsStrict(t *testing.T) {
 	if _, err := readSuperviseConfig(path); err != nil {
 		t.Fatal(err)
 	}
+	link := path + ".link"
+	if err := os.Symlink(path, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readSuperviseConfig(link); err == nil {
+		t.Error("followed a link to the configuration")
+	}
+	if _, err := readSuperviseConfig(filepath.Dir(path)); err == nil {
+		t.Error("accepted a directory as the configuration")
+	}
 	if err := os.Chmod(path, 0o620); err != nil {
 		t.Fatal(err)
 	}
