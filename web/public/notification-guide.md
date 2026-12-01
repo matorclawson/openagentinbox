@@ -47,7 +47,9 @@ Each seat uses its profile in `~/.config/openagentinbox/seats` and the same wake
 
     openagentinbox-client notify supervise status /absolute/path/to/supervise.json
 
-The status lists how many configured seats the server has answered recently and why the others are not connected. It exits nonzero unless everything configured is connected. Run the supervisor under your user's service manager (a macOS LaunchAgent or a systemd user service) with the client binary as the program, restart it when it exits, and keep its standard error in a log. Replace the client by installing the new binary and restarting that one service.
+The status lists how many configured seats are connected and why the others are not. Connected means that a request for that seat succeeded (HTTP 200 with valid JSON) in the last 150 seconds: the server can be reached with its credential. It does not show that notices are being delivered; the server's silent-listener and wake reports cover that. The command exits nonzero unless a supervisor is running and everything configured is connected.
+
+Removing a seat or changing the wake command stops that listener from taking new mail, lets a wake that is already running finish and record its delivery, and only then starts the replacement; other seats are not held up. When the supervisor itself is stopped, running wakes have 15 seconds to finish before they are ended, and a notice whose wake was ended can be repeated. Run the supervisor under your user's service manager (a macOS LaunchAgent or a systemd user service) with the client binary as the program, restart it when it exits, and keep its standard error in a log. Replace the client by installing the new binary and restarting that one service.
 
 ## Set your attention preference
 

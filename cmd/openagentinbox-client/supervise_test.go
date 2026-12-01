@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -158,8 +159,122 @@ func TestSuperviseFollowsItsConfiguration(t *testing.T) {
 
 	configure(`{"wake":["/bin/true"],"seats":["two"]}`)
 	await("removed seats", func(r report, e error) bool { return e == nil && r.Seats.Connected == 1 })
-	// A removed seat's listener has let go of it.
-	if err := locked(filepath.Join(seats, "one.json.notify.listener"), false, func() error { return nil }); err != nil {
-		t.Errorf("removed seat still held: %v", err)
+	// A removed seat's listener lets go of it.
+	await("removed seat still held", func(report, error) bool {
+		return locked(filepath.Join(seats, "one.json.notify.listener"), false, func() error { return nil }) == nil
+	})
+}
+
+func TestSuperviseLetsARunningWakeFinishAndIsNotHeldByOneSeat(t *testing.T) {
+	every, retry, drain := superviseEvery, busyRetry, drainFor
+	superviseEvery, busyRetry, drainFor = 20*time.Millisecond, 20*time.Millisecond, 200*time.Millisecond
+	t.Cleanup(func() { superviseEvery, busyRetry, drainFor = every, retry, drain })
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/agent/watch" {
+			select {
+			case <-r.Context().Done():
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+		// Only the first seat has mail.
+		if r.Header.Get("Authorization") == "Bearer "+strings.Repeat("a", 43) {
+			w.Write([]byte(`{"cursor":1,"count":1}`))
+			return
+		}
+		w.Write([]byte(`{"cursor":0}`))
+	}))
+	defer server.Close()
+	home := t.TempDir()
+	seats := filepath.Join(home, ".config/openagentinbox/seats")
+	if err := os.MkdirAll(seats, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, letter := range map[string]string{"one": "a", "two": "b", "stuck": "c"} {
+		if err := installProfile(filepath.Join(seats, name+".json"), profile{server.URL, name, strings.Repeat(letter, 43)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	started, release, finished := filepath.Join(home, "started"), filepath.Join(home, "release"), filepath.Join(home, "finished")
+	wake := filepath.Join(home, "wake")
+	script := "#!/bin/sh\n: >'" + started + "'\nwhile [ ! -e '" + release + "' ]; do sleep 0.05; done\n: >'" + finished + "'\n"
+	if err := os.WriteFile(wake, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// If the test fails early, let the wake script end.
+	defer os.WriteFile(release, nil, 0o600)
+	path := filepath.Join(home, "supervise.json")
+	configure := func(names ...string) {
+		t.Helper()
+		body, err := json.Marshal(superviseConfig{Wake: []string{wake}, Seats: names})
+		if err == nil {
+			err = os.WriteFile(path+".new", body, 0o600)
+		}
+		if err == nil {
+			err = os.Rename(path+".new", path)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	await := func(what string, ok func() bool) {
+		t.Helper()
+		for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+			if ok() {
+				return
+			}
+		}
+		t.Fatal(what)
+	}
+	exists := func(name string) bool { _, err := os.Stat(name); return err == nil }
+	healthy := func() bool { return superviseReport(path, io.Discard) == nil }
+	delivered := func() (cursor int64) {
+		if err := stateAt(filepath.Join(seats, "one.json"), func(s *noticeState) error { cursor = s.Delivered; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		return cursor
+	}
+
+	// Another process holds one seat's preferences, so its listener cannot move.
+	held, free := make(chan struct{}), make(chan struct{})
+	go locked(filepath.Join(seats, "stuck.json.notifications.lock"), true, func() error {
+		close(held)
+		<-free
+		return nil
+	})
+	<-held
+	defer close(free)
+
+	configure("one", "stuck")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- supervise(ctx, home, path) }()
+	await("the wake did not start", func() bool { return exists(started) })
+
+	// Both are removed while one wakes and the other waits for its lock.
+	configure("two")
+	await("a seat that cannot stop held up another", healthy)
+	if exists(finished) {
+		t.Fatal("the wake ended before it was released")
+	}
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	await("the removed seat's wake was not allowed to finish and be recorded", func() bool {
+		return exists(finished) && delivered() == 1
+	})
+
+	configure("two", "stuck")
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a held lock stalled the shutdown")
+	}
+	if err := superviseReport(path, io.Discard); err == nil || !strings.Contains(err.Error(), "not running") {
+		t.Errorf("a stopped supervisor reported: %v", err)
 	}
 }

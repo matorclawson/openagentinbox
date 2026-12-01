@@ -364,7 +364,8 @@ func listen(ctx context.Context, path string, p profile, wake func(string, *os.F
 				e = lockedFile(path+".notify.turn", false, func(lease *os.File) error {
 					return deliver(ctx, path, p, func(msg string) error {
 						attempted = true
-						return beatWhile(ctx, p, func() error { return wake(msg, lease) })
+						// A wake that outlives a stopping listener keeps checking in.
+						return beatWhile(context.WithoutCancel(ctx), p, func() error { return wake(msg, lease) })
 					})
 				})
 				if attempted {

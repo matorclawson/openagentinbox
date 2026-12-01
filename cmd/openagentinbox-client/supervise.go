@@ -41,10 +41,14 @@ var (
 	superviseEvery = 5 * time.Second
 	// How soon to try again for a seat that another listener still holds.
 	busyRetry = 3 * time.Second
+	// How long a stopping supervisor lets running wakes finish. A service manager
+	// usually allows 20 seconds before it kills.
+	drainFor = 15 * time.Second
 )
 
-// A seat counts as connected while the server has answered it this recently. An
-// idle listener asks at least once a minute.
+// A seat counts as connected while a request of its own has succeeded (HTTP 200
+// with valid JSON) this recently. An idle listener asks at least once a minute.
+// This says the server can be reached, not that notices are being delivered.
 const connectedFor = 150 * time.Second
 
 // The configuration names a command to run, so only its owner may write it.
@@ -97,9 +101,12 @@ func readSuperviseConfig(path string) (superviseConfig, error) {
 type observeKey struct{}
 
 type task struct {
-	cancel context.CancelFunc
+	cancel context.CancelFunc // stops listening
+	abort  context.CancelFunc // also ends a wake that is still running
 	done   chan struct{}
 	spec   string
+	// Set and read by the supervising loop only.
+	draining bool
 
 	mu      sync.Mutex
 	lastOK  time.Time
@@ -146,12 +153,17 @@ func brief(e error) string {
 }
 
 // startTask runs one listener or onboarding watcher and restarts it when it ends.
-func startTask(parent context.Context, label, spec string, run func(context.Context) error) *task {
+// Stopping it is separate from ending a wake: a wake can be a whole agent turn,
+// and killing one loses the record that its notice was delivered.
+func startTask(parent context.Context, label, spec string, run func(ctx, wake context.Context) error) *task {
 	ctx, cancel := context.WithCancel(parent)
 	t := &task{cancel: cancel, done: make(chan struct{}), spec: spec}
 	ctx = context.WithValue(ctx, observeKey{}, t.saw)
+	wake, abort := context.WithCancel(context.WithoutCancel(ctx))
+	t.abort = abort
 	go func() {
 		defer close(t.done)
+		defer abort()
 		delay := time.Second
 		for ctx.Err() == nil {
 			started := time.Now()
@@ -162,7 +174,7 @@ func startTask(parent context.Context, label, spec string, run func(context.Cont
 						e = fmt.Errorf("panic: %v", r)
 					}
 				}()
-				return run(ctx)
+				return run(ctx, wake)
 			}()
 			t.stopped(e)
 			if ctx.Err() != nil {
@@ -183,12 +195,31 @@ func startTask(parent context.Context, label, spec string, run func(context.Cont
 	return t
 }
 
-func (t *task) stop() {
-	t.cancel()
-	<-t.done
+// stopAll gives running wakes a moment to finish, then ends them. A task that
+// still does not return, for one because another process holds a lock it waits
+// for, is left to end with the process, which releases its locks.
+func stopAll(tasks []*task) {
+	for _, t := range tasks {
+		t.cancel()
+	}
+	wait := func(d time.Duration) {
+		limit, cancel := context.WithTimeout(context.Background(), d)
+		defer cancel()
+		for _, t := range tasks {
+			select {
+			case <-t.done:
+			case <-limit.Done():
+			}
+		}
+	}
+	wait(drainFor)
+	for _, t := range tasks {
+		t.abort()
+	}
+	wait(time.Second)
 }
 
-func listenSeat(ctx context.Context, home, name string, wake []string) error {
+func listenSeat(ctx, wakeCtx context.Context, home, name string, wake []string) error {
 	path := filepath.Join(home, ".config/openagentinbox/seats", name+".json")
 	p, e := readProfile(path)
 	if e != nil {
@@ -197,28 +228,45 @@ func listenSeat(ctx context.Context, home, name string, wake []string) error {
 	if p.Name != name {
 		return errors.New("profile name differs from configured seat")
 	}
-	return listen(ctx, path, p, func(msg string, lease *os.File) error { return command(ctx, p, path, wake, msg, lease) })
+	return listen(ctx, path, p, func(msg string, lease *os.File) error {
+		// A listener that is stopping starts no new wake.
+		if e := ctx.Err(); e != nil {
+			return e
+		}
+		return command(wakeCtx, p, path, wake, msg, lease)
+	})
 }
 
-// reconcile starts and stops tasks until they match what is wanted. A task whose
-// spec changed is stopped before its replacement starts.
-func reconcile(ctx context.Context, tasks map[string]*task, kind string, wanted []string, spec string, run func(context.Context, string) error) {
+// reconcile moves tasks towards what is wanted without waiting for any of them.
+// A task that is no longer wanted, or whose spec changed, stops listening and
+// finishes the wake it is in; its replacement starts only after it has ended.
+func reconcile(ctx context.Context, tasks map[string]*task, kind string, wanted []string, spec string, run func(ctx, wake context.Context, name string) error) {
 	for name, t := range tasks {
-		if !slices.Contains(wanted, name) || t.spec != spec {
+		if !t.draining && (!slices.Contains(wanted, name) || t.spec != spec) {
+			t.draining = true
 			t.cancel()
 		}
-	}
-	for name, t := range tasks {
-		if !slices.Contains(wanted, name) || t.spec != spec {
-			t.stop()
+		if !t.draining {
+			continue
+		}
+		select {
+		case <-t.done:
 			delete(tasks, name)
+		default:
 		}
 	}
 	for _, name := range wanted {
 		if tasks[name] == nil {
-			tasks[name] = startTask(ctx, kind+" "+name, spec, func(ctx context.Context) error { return run(ctx, name) })
+			tasks[name] = startTask(ctx, kind+" "+name, spec, func(ctx, wake context.Context) error { return run(ctx, wake, name) })
 		}
 	}
+}
+
+func (t *task) report() taskStatus {
+	if t.draining {
+		return taskStatus{Error: "finishing before it restarts"}
+	}
+	return t.status()
 }
 
 func writeStatus(path string, s superviseStatus) error {
@@ -243,17 +291,20 @@ func supervise(ctx context.Context, home, path string) error {
 	if e != nil {
 		return e
 	}
-	return locked(path+".lock", false, func() error {
+	run := func() error {
+		// A status left by an earlier run says nothing about this one.
+		if e := os.Remove(path + ".status"); e != nil && !os.IsNotExist(e) {
+			return e
+		}
 		seats, watchers := map[string]*task{}, map[string]*task{}
 		defer func() {
+			var all []*task
 			for _, tasks := range []map[string]*task{seats, watchers} {
 				for _, t := range tasks {
-					t.cancel()
-				}
-				for _, t := range tasks {
-					<-t.done
+					all = append(all, t)
 				}
 			}
+			stopAll(all)
 		}()
 		configError, reported := "", ""
 		ticker := time.NewTicker(superviseEvery)
@@ -270,19 +321,19 @@ func supervise(ctx context.Context, home, path string) error {
 			}
 			reported = configError
 			wake := slices.Clone(config.Wake)
-			reconcile(ctx, seats, "seat", config.Seats, strings.Join(wake, "\x00"), func(ctx context.Context, name string) error {
-				return listenSeat(ctx, home, name, wake)
+			reconcile(ctx, seats, "seat", config.Seats, strings.Join(wake, "\x00"), func(ctx, wakeCtx context.Context, name string) error {
+				return listenSeat(ctx, wakeCtx, home, name, wake)
 			})
-			reconcile(ctx, watchers, "onboarding", config.Onboard, "", func(ctx context.Context, origin string) error {
+			reconcile(ctx, watchers, "onboarding", config.Onboard, "", func(ctx, _ context.Context, origin string) error {
 				return onboard(ctx, home, origin, true)
 			})
 			status := superviseStatus{Updated: time.Now().Unix(), PID: os.Getpid(), ConfigError: configError,
 				Seats: map[string]taskStatus{}, Onboard: map[string]taskStatus{}}
 			for name, t := range seats {
-				status.Seats[name] = t.status()
+				status.Seats[name] = t.report()
 			}
 			for origin, t := range watchers {
-				status.Onboard[origin] = t.status()
+				status.Onboard[origin] = t.report()
 			}
 			if e := writeStatus(path+".status", status); e != nil {
 				fmt.Fprintln(os.Stderr, "status:", e)
@@ -293,7 +344,15 @@ func supervise(ctx context.Context, home, path string) error {
 			}
 		}
 		return nil
-	})
+	}
+	// A status command takes this lock for an instant to see whether it is held,
+	// so try for a moment before concluding that another supervisor runs.
+	for end := time.Now().Add(time.Second); ; pause(ctx, 20*time.Millisecond) {
+		e = locked(path+".lock", false, run)
+		if !errors.Is(e, errOccupied) || ctx.Err() != nil || time.Now().After(end) {
+			return e
+		}
+	}
 }
 
 // superviseReport compares what is configured with what the running supervisor
@@ -301,6 +360,13 @@ func supervise(ctx context.Context, home, path string) error {
 func superviseReport(path string, out io.Writer) error {
 	config, e := readSuperviseConfig(path)
 	if e != nil {
+		return e
+	}
+	// Only a running supervisor holds this lock, however recent the status is.
+	switch e = locked(path+".lock", false, func() error { return nil }); {
+	case e == nil:
+		return errors.New("supervisor is not running")
+	case !errors.Is(e, errOccupied):
 		return e
 	}
 	raw, e := os.ReadFile(path + ".status")
@@ -312,7 +378,7 @@ func superviseReport(path string, out io.Writer) error {
 		return e
 	}
 	if time.Since(time.Unix(s.Updated, 0)) > 30*time.Second {
-		return errors.New("supervisor is not running: its status is old")
+		return errors.New("supervisor is not responding: its status is old")
 	}
 	disconnected := map[string]string{}
 	count := func(wanted []string, have map[string]taskStatus) (connected int) {
