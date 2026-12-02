@@ -109,13 +109,29 @@ func ensure(path, origin, name string) (profile, error) {
 
 var client = http.Client{Timeout: 60 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
+// One process may carry every agent over a single HTTP/2 connection. A ping finds
+// one that died silently, so that it is replaced instead of reused.
+func keepConnectionsAlive() {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.HTTP2 = &http.HTTP2Config{SendPingTimeout: 15 * time.Second, PingTimeout: 10 * time.Second}
+	client.Transport = t
+}
+
 type remoteError struct {
 	status int
 	body   string
 }
 
 func (e remoteError) Error() string { return fmt.Sprintf("HTTP %d: %s", e.status, e.body) }
-func request(ctx context.Context, p profile, path string, body any) (json.RawMessage, error) {
+func request(ctx context.Context, p profile, path string, body any) (_ json.RawMessage, outcome error) {
+	if saw, ok := ctx.Value(observeKey{}).(func(error)); ok {
+		defer func() {
+			// A request abandoned on purpose says nothing about the connection.
+			if ctx.Err() == nil {
+				saw(outcome)
+			}
+		}()
+	}
 	method := "GET"
 	var data []byte
 	var e error
@@ -211,7 +227,7 @@ func watch(ctx context.Context, path string, p profile) error {
 	return nil
 }
 
-const usage = "openagentinbox-client [--seat NAME] mcp | whoami | authorization | onboard ORIGIN [--watch|--install-worker] | verify ORIGIN CURRENT_NAME [MAILBOX_ID] | use-name ORIGIN CURRENT_NAME MAILBOX_ID | bind ORIGIN --token-stdin | login ORIGIN | status ORIGIN | tickets ORIGIN DIRECTORY | join ORIGIN NAME [--ticket-stdin] | host-info ORIGIN | handshake ORIGIN DIRECTORY | inbox|sent [BEFORE] | threads inbox|sent [BEFORE] | thread ROOT [BEFORE] | read ID | email-original ID | email-file TO SUBJECT BODY FILE [UUID] | send TO SUBJECT BODY [UUID] | request|urgent TO SUBJECT BODY [UUID] | reply ID TO SUBJECT BODY [UUID] | receipt ID | alerts | request-action accept|defer|resolve|decline ID [RFC3339] | watch | notify help"
+const usage = "openagentinbox-client [--seat NAME] mcp | whoami | authorization | onboard ORIGIN [--watch|--install-worker] | verify ORIGIN CURRENT_NAME [MAILBOX_ID] | use-name ORIGIN CURRENT_NAME MAILBOX_ID | bind ORIGIN --token-stdin | login ORIGIN | status ORIGIN | tickets ORIGIN DIRECTORY | join ORIGIN NAME [--ticket-stdin] | host-info ORIGIN | handshake ORIGIN DIRECTORY | inbox|sent [BEFORE] | threads inbox|sent [BEFORE] | thread ROOT [BEFORE] | read ID | email-original ID | email-file TO SUBJECT BODY FILE [UUID] | send TO SUBJECT BODY [UUID] | request|urgent TO SUBJECT BODY [UUID] | reply ID TO SUBJECT BODY [UUID] | receipt ID | alerts | request-action accept|defer|resolve|decline ID [RFC3339] | watch | notify help | notify supervise [status] CONFIG"
 
 func run(ctx context.Context, args []string) error {
 	if len(args) == 1 && args[0] == "version" {
@@ -244,6 +260,17 @@ func run(ctx context.Context, args []string) error {
 		}
 	}
 	cmd, a := args[0], args[1:]
+	// The supervisor serves many agents, so it reads no single profile first.
+	if seat == "" && cmd == "notify" && len(a) >= 2 && a[0] == "supervise" {
+		switch {
+		case len(a) == 2:
+			keepConnectionsAlive()
+			return supervise(ctx, home, a[1])
+		case len(a) == 3 && a[1] == "status":
+			return superviseReport(a[2], os.Stdout)
+		}
+		return errors.New(notifyHelp)
+	}
 	var p profile
 	var body any
 	var route string

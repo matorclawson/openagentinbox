@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+- `notify supervise CONFIG` runs the listeners for every agent named in one configuration file, and optionally the onboarding watcher, in one process. It follows edits to the file, restarts a listener that ends, and `notify supervise status CONFIG` reports which agents are connected to the server.
+
 ### Fixed
 - Mail a seat answered without opening no longer counts as waiting for the silent-listener notice.
 - `notify status` and the notification preference commands no longer hold the notification state while writing their output, so a stalled reader cannot stop a listener from saving what it announced. A change is now saved before it is printed: if the output cannot be written, the command fails although the change took effect.

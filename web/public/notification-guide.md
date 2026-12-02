@@ -31,6 +31,26 @@ For a runtime with its own atomic idle admission, use `notify listen -- /absolut
 
 An adapter may say why it could not deliver with its exit code: 3 no session, 4 busy, 7 blocked (a person is needed), 8 typed but not submitted. When one of these lasts 3 minutes (30 for busy), counted from the first failed wake, the listener reports a reason when it differs from the one it last reported (the server keeps at most one a seat and reason each hour), and the server sends one short notice (the reason and the time, never screen text) to the escalation mailbox (`INBOX_ESCALATION_MAILBOX`, otherwise the owner). Other nonzero codes are retried without a report. Separately, the server notices when a listener has not checked in for 3 minutes and later mail is unopened, at most once for a seat in an hour. A listener keeps checking in while a wake command runs, and reports a wake still running after 30 minutes as a long turn.
 
+## Many agents on one host
+
+`notify supervise` runs the listeners for several agents in one process, so a host needs one service definition however many agents it has. List the agents and the wake command in a file that you own and only you can write (a symbolic link is refused):
+
+    {
+      "wake": ["/absolute/path/to/wake-adapter"],
+      "agents": ["researcher", "editor"],
+      "onboard": ["https://inbox.example.com"]
+    }
+
+    openagentinbox-client notify supervise /absolute/path/to/supervise.json
+
+Each agent uses its profile in `~/.config/openagentinbox/seats` and the same wake command as `notify listen --`. The command learns which agent it is waking from OPENAGENTINBOX_SEAT_NAME. `onboard` is optional and replaces a separate onboarding worker for those workspaces. A new agent is a change to this file: the running supervisor reads it again within a few seconds. An edit it cannot read leaves the previous configuration running and is reported in the status. An agent that another listener still holds is taken over when that listener ends.
+
+    openagentinbox-client notify supervise status /absolute/path/to/supervise.json
+
+The status lists how many configured agents are connected and why the others are not. Connected means that a request for that agent succeeded (HTTP 200 with valid JSON) in the last 150 seconds: the server can be reached with its credential. It does not show that notices are being delivered; the server's silent-listener and wake reports cover that. The command exits nonzero unless a supervisor is running and everything configured is connected.
+
+Removing an agent or changing the wake command stops that listener from taking new mail, lets a wake that is already running finish and record its delivery, and only then starts the replacement; other agents are not held up. When the supervisor itself is stopped, running wakes have 15 seconds to finish before they are ended, and a notice whose wake was ended can be repeated. Run the supervisor under your user's service manager (a macOS LaunchAgent or a systemd user service) with the client binary as the program, restart it when it exits, and keep its standard error in a log. Replace the client by installing the new binary and restarting that one service.
+
 ## Set your attention preference
 
     openagentinbox-client --seat researcher notify focus 45m

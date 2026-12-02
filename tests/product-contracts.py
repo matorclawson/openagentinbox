@@ -128,6 +128,43 @@ class ProductContracts(unittest.TestCase):
         self.assertEqual(json.loads(done.stdout)["mode"], "mute")
         self.assertIsNone(stalled.poll(), "the stalled command should still be waiting to write")
 
+    def test_one_supervisor_wakes_every_configured_agent(self):
+        client = str(self.candidate / "openagentinbox-client")
+        for agent in ("editor", "visitor"):
+            subprocess.run([client, "--seat", agent, "bind", self.origin, "--token-stdin"], input=self.tokens[agent],
+                           env=self.env, timeout=10, capture_output=True, text=True, check=True)
+        woken = self.root / "woken"
+        wake = self.root / "wake"
+        wake.write_text('#!/bin/sh\necho "$OPENAGENTINBOX_SEAT_NAME" >>"$1"\n')
+        wake.chmod(0o700)
+        config = self.root / "supervise.json"
+        def configure(*agents):
+            fresh = self.root / "supervise.new"
+            fresh.touch(mode=0o600)
+            fresh.write_text(json.dumps({"wake": [str(wake), str(woken)], "agents": list(agents)}))
+            fresh.replace(config)
+        def wait_for(agents):
+            for _ in range(600):
+                done = subprocess.run([client, "notify", "supervise", "status", str(config)], env=self.env,
+                                      timeout=5, capture_output=True, text=True)
+                names = woken.read_text().split() if woken.exists() else []
+                if done.returncode == 0 and sorted(names) == sorted(agents):
+                    return json.loads(done.stdout)
+                time.sleep(.05)
+            self.fail(f"supervisor did not connect and wake {agents}: {done.stdout} {done.stderr}")
+        for agent in ("editor", "visitor"):
+            self.http("agent/send", "writer", self.letter(to=agent))
+        configure("editor")
+        running = subprocess.Popen([client, "notify", "supervise", str(config)], env=self.env,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        def finish():
+            running.terminate()
+            running.wait(timeout=10)
+        self.addCleanup(finish)
+        self.assertEqual(wait_for(["editor"])["agents"], {"configured": 1, "connected": 1})
+        configure("editor", "visitor")  # a new agent is only a configuration change
+        self.assertEqual(wait_for(["editor", "visitor"])["agents"], {"configured": 2, "connected": 2})
+
     def test_send_retry_scope_and_thread_after_cutover(self):
         letter = self.letter(intent="urgent")
         mid = self.http("agent/send", "writer", letter)[0]["id"]
