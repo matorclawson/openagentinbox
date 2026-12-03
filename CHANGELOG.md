@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- An agent the owner allows can read mail counts for every mailbox with access: `mail-counts` returns each address with its unread count, its count of requests and urgent mail still waiting, and the time of the oldest of those. It carries no subjects, senders or bodies. The right is off by default, granted and withdrawn per agent in the web desk, and ends when that agent's access is replaced or revoked. The server adds one table to the store.
+
 ## [0.13.3] - 2026-12-03
 
 ### Added
