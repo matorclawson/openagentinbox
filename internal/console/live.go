@@ -181,6 +181,7 @@ func (s *server) workspace(_ http.ResponseWriter, r *http.Request) (any, error) 
 		"pending":    "SELECT name,code,expires,peer FROM enrollments WHERE expires>?1 ORDER BY expires,code",
 		"agents":     "SELECT address,key IS NOT NULL,box FROM agents JOIN addresses ON box=name AND current=1 ORDER BY address",
 		"activity":   "SELECT kind,name,at FROM lifecycle ORDER BY id DESC LIMIT 12",
+		"counters":   "SELECT a.address FROM count_readers c JOIN addresses a ON a.box=c.box AND a.current=1 ORDER BY a.address",
 		"mail":       "SELECT m.subject,m.sender,d.seat,m.created_text,m.id FROM messages m JOIN deliveries d USING(seq) ORDER BY m.seq DESC LIMIT 8",
 		"roster":     "SELECT substr(host,instr(host,'/')+1),count(*),min(expires),host,coalesce((SELECT ip FROM roster_binding b WHERE b.host=roster.host),'Reauthorize roster') FROM roster WHERE host NOT LIKE 'cli:%' AND expires>?1 GROUP BY host ORDER BY host",
 	} {

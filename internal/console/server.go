@@ -153,7 +153,7 @@ func Run() error {
 	}
 	defer s.store.Close()
 	s.db = s.store.Writer()
-	if _, e = s.db.Exec(schema + liveSchema + pairSchema + addressSchema + onboardingSchema + trackingSchema + emailSchema); e != nil {
+	if _, e = s.db.Exec(schema + liveSchema + pairSchema + addressSchema + onboardingSchema + trackingSchema + emailSchema + countSchema); e != nil {
 		return e
 	}
 	if e = s.store.UpgradeConsole(context.Background()); e != nil {
@@ -305,6 +305,7 @@ func (s *server) routes(m *http.ServeMux) {
 	m.HandleFunc("/mcp", s.mcp)
 	s.liveRoutes(add)
 	s.pairRoutes(add)
+	s.countRoutes(add)
 	s.mailRoutes(add)
 	add("GET /api/desk/performance", func(_ http.ResponseWriter, _ *http.Request) (any, error) { return s.performance.snapshot(), nil })
 	s.enrollRoutes(add)

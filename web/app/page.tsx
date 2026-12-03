@@ -742,6 +742,18 @@ export default function Home() {
                     Open inbox
                   </button>
                   <button
+                    disabled={live?.agents.find(([name])=>name===n)?.[1]===0}
+                    onClick={() =>
+                      void task(async () => {
+                        const allow = !live?.counters?.some(([name])=>name===n);
+                        await api("desk/mail-counts-access", { name: n, allow });
+                        say(allow ? n + " may now read mail counts" : n + " may no longer read mail counts");
+                      })
+                    }
+                  >
+                    {live?.counters?.some(([name])=>name===n) ? "Stop mail counts" : "Allow mail counts"}
+                  </button>
+                  <button
                     onClick={() =>
                       void task(async () => {
                         const x = await api("desk/rotate", { name: n });
