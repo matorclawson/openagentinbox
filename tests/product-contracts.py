@@ -165,6 +165,47 @@ class ProductContracts(unittest.TestCase):
         configure("editor", "visitor")  # a new agent is only a configuration change
         self.assertEqual(wait_for(["editor", "visitor"])["agents"], {"configured": 2, "connected": 2})
 
+    def test_mail_counts_are_numbers_only_and_need_the_owners_grant(self):
+        route, grant = "agent/mail-counts", "desk/mail-counts-access"
+        self.http(route, "visitor", expected=403)
+        self.http(grant, "visitor", {"name": "visitor", "allow": True}, expected=401)
+        self.http(route, "visitor", expected=403)
+        self.http(grant, data={"name": "visitor", "allow": True})
+        self.http(grant, data={"name": "operator", "allow": True}, expected=400)
+        self.http("agent/send", "writer", self.letter(subject="quiet-subject", body="quiet-body"))
+        urgent = self.http("agent/send", "writer", self.letter(intent="urgent"))[0]["id"]
+
+        def counts():
+            result, _ = self.http(route, "visitor")
+            self.assertEqual(set(result), {"at", "mailboxes"})
+            rows = {row["name"]: row for row in result["mailboxes"]}
+            self.assertEqual(sorted(rows), ["editor", "visitor", "writer"])
+            for row in rows.values():
+                self.assertEqual(set(row), {"name", "unread", "pending", "oldest_pending_at"})
+            self.assertNotIn("quiet", json.dumps(result))
+            editor = rows["editor"]
+            return editor["unread"], editor["pending"], editor["oldest_pending_at"] is not None
+
+        self.assertEqual(counts(), (2, 1, True))
+        self.http(route, "writer", expected=403)
+        self.http("agent/message/" + urgent, "editor")
+        self.assertEqual(counts(), (1, 1, True))
+        self.http("agent/request", "editor", {"id": urgent, "action": "resolve"})
+        self.assertEqual(counts(), (1, 0, False))
+
+        client = str(self.candidate / "openagentinbox-client")
+        subprocess.run([client, "--seat", "visitor", "bind", self.origin, "--token-stdin"], input=self.tokens["visitor"],
+                       env=self.env, timeout=10, capture_output=True, text=True, check=True)
+        done = subprocess.run([client, "--seat", "visitor", "mail-counts"], env=self.env, timeout=10,
+                              capture_output=True, text=True, check=True)
+        self.assertEqual(len(json.loads(done.stdout)["mailboxes"]), 3)
+
+        self.http(grant, data={"name": "visitor", "allow": False})
+        self.http(route, "visitor", expected=403)
+        self.http(grant, data={"name": "visitor", "allow": True})
+        self.tokens["visitor"] = self.http("desk/rotate", data={"name": "visitor"})[0]["credential"]
+        self.http(route, "visitor", expected=403)  # the right never passes to a new credential
+
     def test_send_retry_scope_and_thread_after_cutover(self):
         letter = self.letter(intent="urgent")
         mid = self.http("agent/send", "writer", letter)[0]["id"]
