@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-const notifyHelp = "notify status | start-now | available | focus DURATION | mute | digest DURATION | hook | hooks-config | run -- HARNESS ARGS... | listen codex|claude SESSION_UUID | listen -- WAKE_COMMAND ARGS..."
+const notifyHelp = "notify status | start-now | available | focus DURATION | mute | digest DURATION | hook | hooks-config | run -- HARNESS ARGS... | listen codex|claude SESSION_UUID | listen -- WAKE_COMMAND ARGS... | supervise [status] CONFIG"
 
 type noticeState struct {
 	Mode      string `json:"mode"`
@@ -364,13 +364,14 @@ func listen(ctx context.Context, path string, p profile, wake func(string, *os.F
 				e = lockedFile(path+".notify.turn", false, func(lease *os.File) error {
 					return deliver(ctx, path, p, func(msg string) error {
 						attempted = true
-						return beatWhile(ctx, p, func() error { return wake(msg, lease) })
+						// A wake that outlives a stopping listener keeps checking in.
+						return beatWhile(context.WithoutCancel(ctx), p, func() error { return wake(msg, lease) })
 					})
 				})
 				if attempted {
 					checked = time.Time{} // say the current mode again after a wake
 					if te := trackWake(ctx, path, p, time.Now().Unix(), e); te != nil && ctx.Err() == nil {
-						fmt.Fprintln(os.Stderr, "wake report:", te)
+						fmt.Fprintln(os.Stderr, p.Name+": wake report:", te)
 					}
 				}
 				occupied = errors.Is(e, errOccupied)
@@ -388,7 +389,7 @@ func listen(ctx context.Context, path string, p profile, wake func(string, *os.F
 				if errors.As(e, &re) && (re.status == 401 || re.status == 403) {
 					return e
 				}
-				fmt.Fprintln(os.Stderr, e)
+				fmt.Fprintln(os.Stderr, p.Name+":", e)
 				pause(ctx, delay)
 				delay = min(60*time.Second, 2*delay)
 			} else {
