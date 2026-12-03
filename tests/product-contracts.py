@@ -203,8 +203,25 @@ class ProductContracts(unittest.TestCase):
         self.http(grant, data={"name": "visitor", "allow": False})
         self.http(route, "visitor", expected=403)
         self.http(grant, data={"name": "visitor", "allow": True})
-        self.tokens["visitor"] = self.http("desk/rotate", data={"name": "visitor"})[0]["credential"]
-        self.http(route, "visitor", expected=403)  # the right never passes to a new credential
+        def reissue(name):
+            self.tokens["visitor"] = self.http("desk/rotate", data={"name": name})[0]["credential"]
+            self.http(route, "visitor", expected=403)  # the right never passes to a new credential
+
+        reissue("visitor")
+        self.http(grant, data={"name": "visitor", "allow": True})
+        move = {"from": "visitor", "to": "monitor"}
+        self.assertTrue(self.http("desk/addresses", data={"moves": [move], "apply": True})[0]["applied"])
+        names = {row["name"] for row in self.http(route, "visitor")[0]["mailboxes"]}  # a rename keeps the grant
+        self.assertEqual(names, {"editor", "monitor", "writer"})
+        self.http("desk/revoke", data={"name": "monitor"})
+        self.http(route, "visitor", expected=401)
+        self.http(grant, data={"name": "monitor", "allow": True}, expected=409)
+        reissue("monitor")
+        self.http(grant, data={"name": "monitor", "allow": True})
+        preview = self.http("desk/revoke-batch", data={"names": ["monitor"]})[0]["preview"]
+        self.http("desk/revoke-batch", data={"names": ["monitor"], "preview": preview})
+        self.http(route, "visitor", expected=401)
+        reissue("monitor")
 
     def test_send_retry_scope_and_thread_after_cutover(self):
         letter = self.letter(intent="urgent")
