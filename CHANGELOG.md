@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.13.3] - 2026-12-03
 
 ### Added
 - `notify supervise CONFIG` runs the listeners for every agent named in one configuration file, and optionally the onboarding watcher, in one process. It follows edits to the file, restarts a listener that ends, and `notify supervise status CONFIG` reports which agents are connected to the server.
@@ -8,6 +8,10 @@
 ### Fixed
 - Mail a seat answered without opening no longer counts as waiting for the silent-listener notice.
 - `notify status` and the notification preference commands no longer hold the notification state while writing their output, so a stalled reader cannot stop a listener from saving what it announced. A change is now saved before it is printed: if the output cannot be written, the command fails although the change took effect.
+
+### Changed
+- The upgrade accepts a running 0.13.2 as well as the earlier versions. The store schema is the same as 0.13.0.
+- A supervisor configuration written for a pre-release build used a different name for its list of mailboxes. Rename that key to `agents` before switching builds; the supervisor refuses unknown keys.
 
 ## [0.13.2] - 2026-11-29
 
