@@ -43,19 +43,29 @@ func (s *server) countRoutes(add func(string, handler)) {
 }
 
 func (s *server) mailCounts(_ http.ResponseWriter, r *http.Request) (any, error) {
-	box, err := s.actor(r)
+	// One read transaction, so the credential, the grant and the numbers are all
+	// true of the same moment.
+	tx, err := s.store.Reader().BeginTx(r.Context(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	box, err := actorIn(r, tx)
 	if err != nil {
 		return nil, err
 	}
 	var allowed bool
-	if err = s.store.Reader().QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM count_readers WHERE box=?)", box).Scan(&allowed); err != nil {
+	if err = tx.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM count_readers WHERE box=?)", box).Scan(&allowed); err != nil {
 		return nil, err
 	}
 	if !allowed {
 		return nil, failure{403, "The owner has not allowed this mailbox to read mail counts"}
 	}
 	at := time.Now().UTC()
-	rows, err := s.store.Reader().QueryContext(r.Context(), countQuery, s.operator)
+	if s.countsAuthorized != nil {
+		s.countsAuthorized()
+	}
+	rows, err := tx.QueryContext(r.Context(), countQuery, s.operator)
 	if err != nil {
 		return nil, err
 	}

@@ -54,6 +54,9 @@ type server struct {
 	mu                                                           sync.Mutex
 	failures                                                     int
 	window                                                       time.Time
+	// countsAuthorized, set only by tests, runs between authorizing a mail
+	// count request and reading the counts.
+	countsAuthorized func()
 }
 
 var nameRE = regexp.MustCompile("^[a-z0-9][a-z0-9._-]{0,63}$")
