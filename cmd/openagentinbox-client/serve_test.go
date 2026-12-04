@@ -353,11 +353,12 @@ func TestServeServiceDefinitions(t *testing.T) {
 	const exe = "/Users/example/Space & Tools/client"
 	_, path, body, err := serviceDefinition("darwin", "/Users/example", exe, "org.example.mail")
 	if err != nil || !strings.HasSuffix(path, "/Library/LaunchAgents/org.example.mail.plist") || !ours(body) ||
-		!strings.Contains(body, "<string>/Users/example/Space &amp; Tools/client</string><string>notify</string><string>serve</string>") {
+		!strings.Contains(body, "<string>/Users/example/Space &amp; Tools/client</string><string>notify</string><string>serve</string>") ||
+		!strings.Contains(body, "<key>HOME</key><string>/Users/example</string>") {
 		t.Fatal(path, body, err)
 	}
 	id, _, body, err := serviceDefinition("linux", "/home/example", "/opt/client", defaultLabel)
-	if err != nil || id != defaultLabel+".service" || !ours(body) || !strings.Contains(body, `ExecStart="/opt/client" notify serve`) {
+	if err != nil || id != defaultLabel+".service" || !ours(body) || !strings.Contains(body, `ExecStart="/opt/client" notify serve`) || !strings.Contains(body, `Environment="HOME=/home/example"`) {
 		t.Fatal(id, body, err)
 	}
 	for _, label := range []string{"", "../x", "a b"} {

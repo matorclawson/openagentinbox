@@ -34,12 +34,14 @@ func serviceDefinition(platform, home, exe, label string) (string, string, strin
 		}
 		log := serviceLog(home, label)
 		body := `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Label</key>` + xmlArg(label) +
-			`<key>ProgramArguments</key><array>` + args + `</array><key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>10</integer>` +
+			`<key>ProgramArguments</key><array>` + args + `</array><key>EnvironmentVariables</key><dict><key>HOME</key>` + xmlArg(home) + `</dict><key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>10</integer>` +
 			`<key>ExitTimeOut</key><integer>30</integer><key>StandardOutPath</key>` + xmlArg(log) + `<key>StandardErrorPath</key>` + xmlArg(log) + `</dict></plist>`
 		return label, filepath.Join(home, "Library/LaunchAgents", label+".plist"), body, nil
 	case "linux":
 		// A stop signals the main process alone first, so that it can let running wakes finish.
-		body := "[Unit]\nDescription=OpenAgentInbox mail wake service\n[Service]\nExecStart=" + unitArg(exe) + " notify serve\nRestart=always\nRestartSec=10\nTimeoutStopSec=30\nKillMode=mixed\nUMask=0077\n[Install]\nWantedBy=default.target\n"
+		// The service reads the home it was installed from.
+		env := "Environment=" + strconv.Quote(strings.ReplaceAll("HOME="+home, "%", "%%"))
+		body := "[Unit]\nDescription=OpenAgentInbox mail wake service\n[Service]\n" + env + "\nExecStart=" + unitArg(exe) + " notify serve\nRestart=always\nRestartSec=10\nTimeoutStopSec=30\nKillMode=mixed\nUMask=0077\n[Install]\nWantedBy=default.target\n"
 		return label + ".service", filepath.Join(home, ".config/systemd/user", label+".service"), body, nil
 	default:
 		return "", "", "", errors.New("run notify serve under this host’s process supervisor")
@@ -127,6 +129,12 @@ func installService(ctx context.Context, home, label string) error {
 	}
 	for what, used := range map[string]string{"the client": exe, "the service definition": path, "the log": serviceLog(home, label)} {
 		if e = onLocalDisk(runtime.GOOS, what, used); e != nil {
+			return e
+		}
+	}
+	// launchd does not start a job whose log directory is missing.
+	if runtime.GOOS == "darwin" {
+		if e = os.MkdirAll(filepath.Dir(serviceLog(home, label)), 0700); e != nil {
 			return e
 		}
 	}
