@@ -13,6 +13,7 @@ export type Live = {
   pending: [string,string,number,string][];
   agents: [string,number,string][];
   activity: [string,string,number][];
+  counters?: [string][];
   mail: [string,string,string,string,string][];
   onboarding: Receipt[];
   clients: [string,string,number,number,number][];

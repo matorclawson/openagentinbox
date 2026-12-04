@@ -1,6 +1,7 @@
 package console
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"github.com/google/uuid"
@@ -115,10 +116,17 @@ func (s *server) actor(r *http.Request) (string, error) {
 	if strings.HasPrefix(r.URL.Path, "/api/desk/") {
 		return s.operator, nil
 	}
+	return actorIn(r, s.store.Reader())
+}
+
+// actorIn names the agent whose credential the request carries, as q sees it.
+func actorIn(r *http.Request, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}) (string, error) {
 	var n string
 	b := bearer(r)
 	if b != "" {
-		e := s.store.Reader().QueryRowContext(r.Context(), "SELECT name FROM agents WHERE key=?", hash(b)).Scan(&n)
+		e := q.QueryRowContext(r.Context(), "SELECT name FROM agents WHERE key=?", hash(b)).Scan(&n)
 		if e == nil {
 			return n, nil
 		}
