@@ -156,7 +156,7 @@ func Run() error {
 	}
 	defer s.store.Close()
 	s.db = s.store.Writer()
-	if _, e = s.db.Exec(schema + liveSchema + pairSchema + addressSchema + onboardingSchema + trackingSchema + emailSchema + countSchema); e != nil {
+	if _, e = s.db.Exec(schema + liveSchema + pairSchema + addressSchema + onboardingSchema + trackingSchema + emailSchema + countSchema + enrollmentSchema); e != nil {
 		return e
 	}
 	if e = s.store.UpgradeConsole(context.Background()); e != nil {

@@ -123,6 +123,10 @@ type remoteError struct {
 }
 
 func (e remoteError) Error() string { return fmt.Sprintf("HTTP %d: %s", e.status, e.body) }
+
+// pairedKey carries a paired client's credential for the same workspace.
+type pairedKey struct{}
+
 func request(ctx context.Context, p profile, path string, body any) (_ json.RawMessage, outcome error) {
 	if saw, ok := ctx.Value(observeKey{}).(func(error)); ok {
 		defer func() {
@@ -150,6 +154,9 @@ func request(ctx context.Context, p profile, path string, body any) (_ json.RawM
 		r.Header.Set("Authorization", "Bearer "+p.Token)
 	}
 	r.Header.Set("Content-Type", "application/json")
+	if paired, ok := ctx.Value(pairedKey{}).(string); ok {
+		r.Header.Set("X-Inbox-Paired-Client", paired)
+	}
 	resp, e := client.Do(r)
 	if e != nil {
 		return nil, e
@@ -412,16 +419,20 @@ func run(ctx context.Context, args []string) error {
 			return e
 		}
 		q := map[string]string{"name": p.Name}
+		// The owner sees which machine asks, and whether it is a paired client.
+		localHost, e := os.Hostname()
+		if e != nil {
+			return e
+		}
+		q["host"] = localHost
+		if host, e := readProfile(hostPath(home, p.Origin)); e == nil && host.Origin == p.Origin {
+			ctx = context.WithValue(ctx, pairedKey{}, host.Token)
+		}
 		if len(a) == 3 {
 			b, e := io.ReadAll(io.LimitReader(os.Stdin, 256))
 			if e != nil {
 				return e
 			}
-			localHost, e := os.Hostname()
-			if e != nil {
-				return e
-			}
-			q["host"] = localHost
 			q["ticket"] = strings.TrimSpace(string(b))
 			if len(q["ticket"]) != 43 {
 				return errors.New("expected one roster ticket on stdin")

@@ -223,6 +223,48 @@ class ProductContracts(unittest.TestCase):
         self.http(route, "visitor", expected=401)
         reissue("monitor")
 
+    def test_a_waiting_request_shows_whether_a_paired_client_asked(self):
+        client = str(self.candidate / "openagentinbox-client")
+        pairing, _ = self.http("desk/pair", data={"names": []})
+        subprocess.run([client, "login", self.origin], input=pairing["code"] + "\n", env=self.env, timeout=20,
+                       capture_output=True, text=True, check=True)
+        subprocess.run([client, "join", self.origin, "known"], env=dict(self.env, OPENAGENTINBOX_PROFILE=str(self.root / "known.json")),
+                       timeout=20, capture_output=True, text=True, check=True)
+        body = json.dumps({"name": "stranger", "host": "claimed\u0007 machine"}).encode()
+        request = Request(self.origin + "/api/agent/enroll", body, {"Content-Type": "application/json",
+                          "Authorization": "Bearer " + "s" * 43, "X-Inbox-Paired-Client": "p" * 43})
+        with build_opener(ProxyHandler({})).open(request, timeout=6):
+            pass
+        rows = {row[0]: row[4:] for row in self.http("desk/live")[0]["pending"]}
+        self.assertTrue(rows["known"][0])
+        self.assertTrue(rows["known"][1])
+        self.assertEqual(rows["stranger"], ["claimed machine", ""])
+        # A pairing withdrawn while its request waits no longer vouches for it.
+        paired = [row[0] for row in self.http("desk/live")[0]["clients"] if row[3]]
+        self.http("desk/pair/revoke", data={"id": paired[0]})
+        rows = {row[0]: row[4:] for row in self.http("desk/live")[0]["pending"]}
+        self.assertTrue(rows["known"][0])
+        self.assertEqual(rows["known"][1], "")
+
+    def test_an_ended_enrollment_request_says_so(self):
+        token = "n" * 43
+        def ask():
+            request = Request(self.origin + "/api/agent/enroll", json.dumps({"name": "newcomer"}).encode(),
+                              {"Content-Type": "application/json", "Authorization": "Bearer " + token})
+            with build_opener(ProxyHandler({})).open(request, timeout=6) as response:
+                return json.load(response)
+        pending = ask()
+        self.assertEqual(pending["status"], "pending")
+        route = "desk/enrollment/" + pending["code"]
+        self.assertEqual(self.http(route)[0]["name"], "newcomer")
+        decision = {"name": "newcomer", "code": pending["code"], "approve": True}
+        self.http("desk/enrollment", data=decision)
+        ended = "This enrollment request has expired or was already handled"
+        for result, _ in (self.http(route, expected=404), self.http("desk/enrollment", data=decision, expected=404),
+                          self.http("desk/enrollment/000000000000", expected=404)):
+            self.assertEqual(result, {"error": ended})
+        self.assertEqual(ask()["status"], "active")
+
     def test_send_retry_scope_and_thread_after_cutover(self):
         letter = self.letter(intent="urgent")
         mid = self.http("agent/send", "writer", letter)[0]["id"]
