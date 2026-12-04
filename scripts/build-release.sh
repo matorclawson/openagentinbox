@@ -51,6 +51,7 @@ cd "$src"
 (cd web && npm ci --include=dev --no-audit --no-fund && npm run typecheck && npm run build)
 cp -R web/out "$stage/dist/ui"
 bash scripts/build-clients.sh "$stage/dist/ui"
+bash "$repo/scripts/use-signed-client.sh" "$stage/dist/ui/clients"
 for target in linux-arm64 linux-amd64 darwin-arm64; do
   mkdir -p "$stage/dist/$target"
   GOOS=${target%-*} GOARCH=${target#*-} go build -trimpath -ldflags='-s -w -buildid=' -o "$stage/dist/$target/openagentinboxd" ./cmd/openagentinboxd

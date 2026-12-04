@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-const notifyHelp = "notify status | start-now | available | focus DURATION | mute | digest DURATION | hook | hooks-config | run -- HARNESS ARGS... | listen codex|claude SESSION_UUID | listen -- WAKE_COMMAND ARGS... | supervise [status] CONFIG"
+const notifyHelp = "notify status | start-now | available | focus DURATION | mute | digest DURATION | hook | hooks-config | run -- HARNESS ARGS... | listen codex|claude SESSION_UUID | listen -- WAKE_COMMAND ARGS... | serve [status | install [LABEL] | refresh | uninstall [LABEL]] | supervise [status] CONFIG"
 
 type noticeState struct {
 	Mode      string `json:"mode"`
@@ -389,7 +389,10 @@ func listen(ctx context.Context, path string, p profile, wake func(string, *os.F
 				if errors.As(e, &re) && (re.status == 401 || re.status == 403) {
 					return e
 				}
-				fmt.Fprintln(os.Stderr, p.Name+":", e)
+				// A caller that logs every wake outcome itself has already said this.
+				if _, refused := refusal(e); !refused || ctx.Value(loggedKey{}) == nil {
+					fmt.Fprintln(os.Stderr, p.Name+":", e)
+				}
 				pause(ctx, delay)
 				delay = min(60*time.Second, 2*delay)
 			} else {

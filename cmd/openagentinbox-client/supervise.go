@@ -52,33 +52,40 @@ var (
 // This says the server can be reached, not that notices are being delivered.
 const connectedFor = 150 * time.Second
 
-// The configuration names a command to run, so it must be a plain file, not a
+// A configuration may name a command to run, so it must be a plain file, not a
 // link, that belongs to the user running it and that nobody else may write.
-func readSuperviseConfig(path string) (superviseConfig, error) {
-	var c superviseConfig
+func readPrivateConfig(path string, into any) error {
 	// Without O_NONBLOCK, opening a named pipe would wait for its writer.
 	f, e := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if e != nil {
-		return c, fmt.Errorf("configuration must be a readable file, not a link: %w", e)
+		return fmt.Errorf("configuration must be a readable file, not a link: %w", e)
 	}
 	defer f.Close()
 	info, e := f.Stat()
 	if e != nil {
-		return c, e
+		return e
 	}
 	if owner, ok := info.Sys().(*syscall.Stat_t); !info.Mode().IsRegular() || !ok || int(owner.Uid) != os.Geteuid() {
-		return c, errors.New("configuration must be a regular file owned by the user running the supervisor")
+		return errors.New("configuration must be a regular file owned by the user running it")
 	}
 	if info.Mode().Perm()&0022 != 0 {
-		return c, errors.New("configuration must be writable by its owner only (chmod 600)")
+		return errors.New("configuration must be writable by its owner only (chmod 600)")
 	}
 	d := json.NewDecoder(io.LimitReader(f, 1<<20))
 	d.DisallowUnknownFields()
-	if e = d.Decode(&c); e != nil {
-		return c, fmt.Errorf("configuration: %w", e)
+	if e = d.Decode(into); e != nil {
+		return fmt.Errorf("configuration: %w", e)
 	}
 	if _, e = d.Token(); e != io.EOF {
-		return c, errors.New("configuration: unexpected data after the object")
+		return errors.New("configuration: unexpected data after the object")
+	}
+	return nil
+}
+
+func readSuperviseConfig(path string) (superviseConfig, error) {
+	var c superviseConfig
+	if e := readPrivateConfig(path, &c); e != nil {
+		return c, e
 	}
 	if len(c.Agents) == 0 && len(c.Onboard) == 0 {
 		return c, errors.New("configuration names no agents and no onboarding workspace")
@@ -246,9 +253,9 @@ func listenAgent(ctx, wakeCtx context.Context, home, name string, wake []string)
 // reconcile moves tasks towards what is wanted without waiting for any of them.
 // A task that is no longer wanted, or whose spec changed, stops listening and
 // finishes the wake it is in; its replacement starts only after it has ended.
-func reconcile(ctx context.Context, tasks map[string]*task, kind string, wanted []string, spec string, run func(ctx, wake context.Context, name string) error) {
+func reconcile(ctx context.Context, tasks map[string]*task, kind string, wanted []string, spec func(name string) string, run func(ctx, wake context.Context, name string) error) {
 	for name, t := range tasks {
-		if !t.draining && (!slices.Contains(wanted, name) || t.spec != spec) {
+		if !t.draining && (!slices.Contains(wanted, name) || t.spec != spec(name)) {
 			t.draining = true
 			t.cancel()
 		}
@@ -263,7 +270,7 @@ func reconcile(ctx context.Context, tasks map[string]*task, kind string, wanted 
 	}
 	for _, name := range wanted {
 		if tasks[name] == nil {
-			tasks[name] = startTask(ctx, kind+" "+name, spec, func(ctx, wake context.Context) error { return run(ctx, wake, name) })
+			tasks[name] = startTask(ctx, kind+" "+name, spec(name), func(ctx, wake context.Context) error { return run(ctx, wake, name) })
 		}
 	}
 }
@@ -275,7 +282,7 @@ func (t *task) report() taskStatus {
 	return t.status()
 }
 
-func writeStatus(path string, s superviseStatus) error {
+func writeStatus(path string, s any) error {
 	f, e := os.CreateTemp(filepath.Dir(path), ".supervise-*")
 	if e != nil {
 		return e
@@ -327,10 +334,11 @@ func supervise(ctx context.Context, home, path string) error {
 			}
 			reported = configError
 			wake := slices.Clone(config.Wake)
-			reconcile(ctx, agents, "agent", config.Agents, strings.Join(wake, "\x00"), func(ctx, wakeCtx context.Context, name string) error {
+			spec := strings.Join(wake, "\x00")
+			reconcile(ctx, agents, "agent", config.Agents, func(string) string { return spec }, func(ctx, wakeCtx context.Context, name string) error {
 				return listenAgent(ctx, wakeCtx, home, name, wake)
 			})
-			reconcile(ctx, watchers, "onboarding", config.Onboard, "", func(ctx, _ context.Context, origin string) error {
+			reconcile(ctx, watchers, "onboarding", config.Onboard, func(string) string { return "" }, func(ctx, _ context.Context, origin string) error {
 				return onboard(ctx, home, origin, true)
 			})
 			status := superviseStatus{Updated: time.Now().Unix(), PID: os.Getpid(), ConfigError: configError,
@@ -351,10 +359,14 @@ func supervise(ctx context.Context, home, path string) error {
 		}
 		return nil
 	}
-	// A status command takes this lock for an instant to see whether it is held,
-	// so try for a moment before concluding that another supervisor runs.
+	return holdAlone(ctx, path+".lock", run)
+}
+
+// A status command takes this lock for an instant to see whether it is held,
+// so try for a moment before concluding that another such process runs.
+func holdAlone(ctx context.Context, path string, run func() error) error {
 	for end := time.Now().Add(time.Second); ; pause(ctx, 20*time.Millisecond) {
-		e = locked(path+".lock", false, run)
+		e := locked(path, false, run)
 		if !errors.Is(e, errOccupied) || ctx.Err() != nil || time.Now().After(end) {
 			return e
 		}

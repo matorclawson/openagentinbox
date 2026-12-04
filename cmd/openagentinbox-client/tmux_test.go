@@ -1,0 +1,78 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// The adapter against a real tmux, where one is installed. The session runs a
+// prompt that records each line it is given.
+func TestTmuxWakeAgainstARealServer(t *testing.T) {
+	binary := findTmux()
+	if binary == "" {
+		t.Skip("tmux is not installed")
+	}
+	// A socket path must be short.
+	dir, err := os.MkdirTemp("/tmp", "oai-tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	for _, name := range []string{"LANG", "LC_ALL", "LC_CTYPE", "TMUX"} {
+		t.Setenv(name, "")
+		os.Unsetenv(name)
+	}
+	pane := tmuxServer{binary, filepath.Join(dir, "s")}
+	script := filepath.Join(dir, "prompt")
+	taken := filepath.Join(dir, "taken")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nwhile printf '\\342\\235\\257 ' && IFS= read -r line; do printf '%s\\n' \"$line\" >> "+shellQuote(taken)+"; done\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, session := range []string{"two_b-more", "two_b"} {
+		out := taken
+		if session != "two_b" {
+			out = "/dev/null"
+		}
+		command := "/bin/sh " + shellQuote(script)
+		if out == "/dev/null" {
+			command = "sleep 600"
+		}
+		if b, err := exec.Command(binary, "-u", "-f", "/dev/null", "-S", pane.socket, "new-session", "-d", "-x", "120", "-y", "20", "-s", session, command).CombinedOutput(); err != nil {
+			t.Fatal(err, string(b))
+		}
+	}
+	t.Cleanup(func() { exec.Command(binary, "-S", pane.socket, "kill-server").Run() })
+	found := sessions(t.Context(), binary, []string{pane.socket, filepath.Join(dir, "absent")}, map[string][]string{})
+	if found[sessionName("two.b")] != pane.socket || len(found) != 2 {
+		t.Fatal(found)
+	}
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		screen, err := pane.tail(t.Context(), "two_b")
+		if err == nil && len(screen) > 0 && strings.HasPrefix(screen[len(screen)-1], "❯") {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("no prompt", screen, err)
+		}
+	}
+	pauseBefore, checks := typePause, submitChecks
+	typePause, submitChecks = 200*time.Millisecond, []time.Duration{500 * time.Millisecond, time.Second}
+	t.Cleanup(func() { typePause, submitChecks = pauseBefore, checks })
+	const notice = `1 new: ~/.local/bin/oai --seat two.b inbox; $HOME 'quoted' Enter`
+	for range 2 {
+		if detail, err := pane.wake(t.Context(), "two_b", notice); err != nil {
+			t.Fatal(detail, err)
+		}
+	}
+	if got, want := lines(taken), []string{noticePrefix + notice, noticePrefix + notice}; !slices.Equal(got, want) {
+		t.Fatalf("the session was given %q", got)
+	}
+	if _, err := pane.wake(t.Context(), "two", notice); err == nil {
+		t.Fatal("woke a session by a prefix of its name")
+	}
+}

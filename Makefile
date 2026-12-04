@@ -3,7 +3,7 @@ export CHROME_PATH
 
 PYTHON ?= python3
 
-.PHONY: verify verify-go verify-web verify-harness release release-check check-go-venue check-web-venue
+.PHONY: verify verify-go verify-web verify-harness release release-signed release-check check-go-venue check-web-venue
 
 # Full verification requires a receipt from each venue. Dispatch only the
 # portion eligible to run on the current machine.
@@ -35,6 +35,7 @@ verify-go: check-go-venue
 	bash tests/roster-apply.sh
 	bash tests/release-outdir.sh
 	bash tests/release-package.sh
+	bash tests/release-signed-client.sh
 	bash tests/release-source-time.sh
 	bash scripts/build-clients.sh dist/ui
 
@@ -66,6 +67,13 @@ COMMIT = $(shell git rev-parse --short=12 HEAD)
 release: check-web-venue
 	mkdir -p build
 	bash scripts/build-release.sh build/release-$(COMMIT)
+
+# The same release with a macOS client signed elsewhere (see scripts/use-signed-client.sh): run
+# `make release` first, have its darwin-arm64 client signed, then run this with the three variables.
+release-signed: check-web-venue
+	@test -n "$$INBOX_SIGNED_CLIENT" || { echo 'Set INBOX_SIGNED_CLIENT and its two digests.' >&2; exit 2; }
+	mkdir -p build
+	bash scripts/build-release.sh build/release-signed-$(COMMIT)
 
 release-check: check-web-venue
 	mkdir -p build build/release-check-tmp

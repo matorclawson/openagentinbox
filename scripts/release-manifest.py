@@ -58,6 +58,9 @@ def write(out, src, source_tar, stage):
         "files": files,
         "installer_payload": payload,
     }
+    if env.get("INBOX_SIGNED_CLIENT_SHA256"):
+        manifest["signed_darwin_client"] = {"sha256": env["INBOX_SIGNED_CLIENT_SHA256"],
+                                            "signed_from_sha256": env["INBOX_UNSIGNED_CLIENT_SHA256"]}
     with open(os.path.join(out, "MANIFEST.json"), "w") as f:
         json.dump(manifest, f, indent=2, sort_keys=True)
         f.write("\n")
