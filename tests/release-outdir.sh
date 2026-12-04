@@ -33,6 +33,14 @@ for name in $names; do
   [[ -d $repo/$name ]] || fail "the Makefile name $name was not created"
   bash "$guard" "$repo/${name}-abs" >/dev/null || fail "the guard refused the absolute form of $name"
 done
+# Neither claim may rest on the mkdir command. With one first on PATH that only records that it
+# ran and fails, a new name is still claimed.
+mkdir "$work/stub"
+printf '#!/bin/sh\n: > "%s/mkdir-ran"\nexit 1\n' "$work" > "$work/stub/mkdir"
+chmod +x "$work/stub/mkdir"
+PATH="$work/stub:$PATH" bash "$guard" "$repo/build/rel-stub" >/dev/null || fail 'the claim depends on the mkdir command'
+[[ -d $repo/build/rel-stub && ! -e $work/mkdir-ran ]] || fail 'the claim ran the mkdir command'
+! grep -Eq '(^|[(;&|])[[:space:]]*mkdir[^;&|]*"\$(work|out)"' scripts/build-release.sh scripts/release-outdir.sh || fail 'a build directory is claimed with the mkdir command'
 # Refused, and nothing is created or changed: compare the whole tree before and after.
 mkdir "$repo/build/empty" "$repo/build/full"; echo keep > "$repo/build/full/sentinel"; echo keep > "$repo/build/file"
 ln -s "$work/elsewhere" "$repo/build/link"; echo keep > "$work/elsewhere/sentinel"

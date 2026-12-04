@@ -26,12 +26,17 @@ out=$(bash scripts/release-outdir.sh "$out_arg")
 export TZ=UTC SOURCE_DATE_EPOCH=$epoch INBOX_BUILD_ID=${commit:0:12} NEXT_TELEMETRY_DISABLED=1
 export GOFLAGS=-mod=readonly GOTOOLCHAIN=local CGO_ENABLED=0
 # The build runs in a work directory whose path depends only on the commit, never on TMPDIR, so a
-# tool whose output depends on the build path gives the same bytes on every build. It is created
-# with mkdir, never reused: a leftover from a crashed build (or a name taken by another user) is
-# refused, and only this script's own directory is removed.
+# tool whose output depends on the build path gives the same bytes on every build. It is claimed
+# with one mkdir(2) call (see release-outdir.sh), never reused: a leftover from a crashed build (or
+# a name taken by another user) is refused, and only this script's own directory is removed.
 work=$(cd /tmp && pwd -P)/openagentinbox-release-${commit:0:12}
-if ! reason=$(mkdir -m 700 "$work" 2>&1); then
-  # Blame a leftover only when there is one; otherwise show why mkdir failed.
+if ! reason=$(python3 -I -c 'import os, sys
+try:
+    os.mkdir(sys.argv[1], 0o700)
+    os.chmod(sys.argv[1], 0o700)
+except OSError as error:
+    sys.exit(f"{sys.argv[1]}: {error.strerror}")' "$work" 2>&1); then
+  # Blame a leftover only when there is one; otherwise show why the claim failed.
   if [ -e "$work" ] || [ -L "$work" ]; then
     reason="$work exists (a build of this commit is running or crashed); remove it yourself."
   fi
