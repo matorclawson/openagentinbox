@@ -31,6 +31,36 @@ For a runtime with its own atomic idle admission, use `notify listen -- /absolut
 
 An adapter may say why it could not deliver with its exit code: 3 no session, 4 busy, 7 blocked (a person is needed), 8 typed but not submitted. When one of these lasts 3 minutes (30 for busy), counted from the first failed wake, the listener reports a reason when it differs from the one it last reported (the server keeps at most one a seat and reason each hour), and the server sends one short notice (the reason and the time, never screen text) to the escalation mailbox (`INBOX_ESCALATION_MAILBOX`, otherwise the owner). Other nonzero codes are retried without a report. Separately, the server notices when a listener has not checked in for 3 minutes and later mail is unopened, at most once for a seat in an hour. A listener keeps checking in while a wake command runs, and reports a wake still running after 30 minutes as a long turn.
 
+## One wake service for a host
+
+`notify serve` wakes every agent configured for one user on a host: one process, one service definition, no list of agents to keep.
+
+    openagentinbox-client notify serve install
+    openagentinbox-client notify serve status
+
+It reads the profiles in `~/.config/openagentinbox/seats` every few seconds, so a new, changed or removed profile applies without a restart. Every wait shares one connection to the server where the server speaks HTTP/2, up to the server's stream limit. It also watches each paired workspace for new agents, so no separate onboarding worker is needed.
+
+By default an agent is woken through the tmux session that carries its name (a dot in a name is an underscore in the session). The service types `[mail] ` and the notice, presses Enter and reads the screen back. It types only into an input box of the session's active pane that it recognizes whole: that of Claude Code (`❯` between two rules) or of Codex (`›` between blank lines, above a short footer), and only when every row of it is empty or a faint suggestion. It types nothing while a person's words are at the prompt, while the screen shows a turn in progress, a question waiting for a person or a lapsed sign-in, or when it finds no such box (another harness, another layout, or a box with empty rows typed into it), and tries again later. It stays with that pane, looks again before every Enter, and presses it only while the prompt holds the notice and nothing else. A notice still waiting in the input is sent with Enter only. A key typed by a person in the instant between a look and the Enter cannot be seen. Each wake is logged on one line with its time, agent and outcome; screen content is never logged.
+
+Where two profiles would use one session name (`a.b` and `a_b`), neither is woken until one is skipped. Where one session name is on several sockets, list `tmux_sockets` in order; without that list the profile is not watched.
+
+A profile with no such session is not watched, so the server does not take it for reachable, and is listed under `not_watched` in the status. Harness hooks (below) keep working beside the service.
+
+An optional file, `~/.config/openagentinbox/serve.json`, owned by you and writable only by you, changes the defaults:
+
+    {
+      "tmux": "/usr/local/bin/tmux",
+      "tmux_sockets": ["/tmp/tmux-1000/work", "/tmp/tmux-1000/default"],
+      "skip": ["researcher"],
+      "onboard": true
+    }
+
+`tmux_sockets` is searched in order; without it, every socket in your tmux directory is searched. `skip` names profiles to leave alone. `"wake": ["/absolute/path/to/wake-adapter"]` replaces tmux for every agent with a command of your own, with the same environment and exit codes as `notify listen --`; every profile that is not skipped is then watched.
+
+`serve install` writes a macOS LaunchAgent or a systemd user service that runs this client, and starts it; running it again restarts it. The client installer does that after an upgrade. On macOS the client, the definition and the log must be on the startup disk: a login service does not start from an external or shared volume, and `serve install` refuses one. `serve install LABEL` chooses the service's name, and `serve uninstall [LABEL]` removes it. On macOS the log is `~/Library/Logs/LABEL.log`; on Linux it is in the user journal. A user service on Linux stops at logout unless lingering is enabled for the user.
+
+To move from listeners you already run: stop them and whatever restarts them first, then run `serve install`, then compare `serve status` with the agents you expect. An agent that an older listener still holds is taken over when that listener ends. Notification cursors and preferences stay with each profile, so mail already announced is not announced again.
+
 ## Many agents on one host
 
 `notify supervise` runs the listeners for several agents in one process, so a host needs one service definition however many agents it has. List the agents and the wake command in a file that you own and only you can write (a symbolic link is refused):

@@ -165,6 +165,44 @@ class ProductContracts(unittest.TestCase):
         configure("editor", "visitor")  # a new agent is only a configuration change
         self.assertEqual(wait_for(["editor", "visitor"])["agents"], {"configured": 2, "connected": 2})
 
+    def test_one_wake_service_finds_the_profiles_on_the_host(self):
+        client = str(self.candidate / "openagentinbox-client")
+        def bind(agent):
+            subprocess.run([client, "--seat", agent, "bind", self.origin, "--token-stdin"], input=self.tokens[agent],
+                           env=self.env, timeout=10, capture_output=True, text=True, check=True)
+        woken = self.root / "woken"
+        wake = self.root / "wake"
+        wake.write_text('#!/bin/sh\necho "$OPENAGENTINBOX_SEAT_NAME" >>"$1"\n')
+        wake.chmod(0o700)
+        bind("editor")
+        config = self.root / ".config/openagentinbox/serve.json"
+        config.touch(mode=0o600)
+        config.write_text(json.dumps({"wake": [str(wake), str(woken)]}))
+        for agent in ("editor", "visitor"):
+            self.http("agent/send", "writer", self.letter(to=agent))
+        log = self.root / "serve.log"
+        with log.open("w") as errors:
+            running = subprocess.Popen([client, "notify", "serve"], env=self.env, stdout=subprocess.DEVNULL, stderr=errors)
+        def finish():
+            running.terminate()
+            running.wait(timeout=20)
+        self.addCleanup(finish)
+        def wait_for(agents):
+            for _ in range(600):
+                done = subprocess.run([client, "notify", "serve", "status"], env=self.env, timeout=5,
+                                      capture_output=True, text=True)
+                names = woken.read_text().split() if woken.exists() else []
+                if done.returncode == 0 and sorted(names) == agents and json.loads(done.stdout)["agents"]["connected"] == len(agents):
+                    return
+                time.sleep(.05)
+            self.fail(f"the service did not connect and wake {agents}: {done.stdout} {done.stderr}")
+        wait_for(["editor"])
+        bind("visitor")  # a new profile is found without a restart or a list
+        wait_for(["editor", "visitor"])
+        self.assertIsNone(running.poll())
+        for agent in ("editor", "visitor"):
+            self.assertRegex(log.read_text(), rf"(?m)^\S+Z {agent} wake submitted$")
+
     def test_mail_counts_are_numbers_only_and_need_the_owners_grant(self):
         route, grant = "agent/mail-counts", "desk/mail-counts-access"
         self.http(route, "visitor", expected=403)

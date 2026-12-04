@@ -267,7 +267,10 @@ func run(ctx context.Context, args []string) error {
 		}
 	}
 	cmd, a := args[0], args[1:]
-	// The supervisor serves many agents, so it reads no single profile first.
+	// These serve many agents, so they read no single profile first.
+	if seat == "" && cmd == "notify" && len(a) >= 1 && a[0] == "serve" {
+		return serveCommand(ctx, home, a[1:])
+	}
 	if seat == "" && cmd == "notify" && len(a) >= 2 && a[0] == "supervise" {
 		switch {
 		case len(a) == 2:
