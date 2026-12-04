@@ -1,6 +1,6 @@
 // The tmux adapter types a notice into the session that carries an agent's name.
-// It types nothing while the screen shows a turn in progress, a question waiting
-// for the person, or a sign-in that has lapsed.
+// It types only at a prompt it recognizes and finds empty, and presses Enter only
+// while that prompt still holds the notice and nothing else.
 package main
 
 import (
@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // What the end of a pane says about whether it can take a line now.
@@ -21,7 +22,12 @@ var (
 	paneBlocked = regexp.MustCompile(`Please run /login|reached its time limit`)
 	paneBusy    = regexp.MustCompile(`esc to interrupt|Working \(|Do you want to|❯ 1\. |\[y/n\]|Allow (once|always)|Always allow`)
 	paneWorking = regexp.MustCompile(`esc to interrupt|Working \(`)
-	paneInput   = regexp.MustCompile(`^\s*[❯›](?:[\s\p{Zs}](.*))?$`)
+	// A terminal drops the space after an empty prompt, and some harnesses use a no-break space.
+	paneInput = regexp.MustCompile(`^\s*[❯›](?:[\s\p{Zs}](.*))?$`)
+	// A colour or weight change in a captured line.
+	paneStyle = regexp.MustCompile("\x1b\\[([0-9;:]*)m")
+	// The count differs between a notice left waiting and the next one.
+	noticeCount = regexp.MustCompile(`^\[mail\][0-9]+\+?new:`)
 )
 
 const noticePrefix = "[mail] "
@@ -49,76 +55,211 @@ func (t tmuxServer) run(ctx context.Context, args ...string) (string, error) {
 	return string(out), e
 }
 
-// tail is the last few lines of a session's screen that hold anything.
-func (t tmuxServer) tail(ctx context.Context, session string) ([]string, error) {
-	out, e := t.run(ctx, "capture-pane", "-p", "-t", "="+session+":")
+// paneLine is one line of a screen: its text, and the same text without whatever
+// is drawn faint, which is how harnesses draw a suggestion at an empty prompt.
+type paneLine struct{ text, solid string }
+
+func readLine(captured string) paneLine {
+	var text, solid strings.Builder
+	faint := false
+	add := func(part string) {
+		text.WriteString(part)
+		if !faint {
+			solid.WriteString(part)
+		}
+	}
+	at := 0
+	for _, m := range paneStyle.FindAllStringSubmatchIndex(captured, -1) {
+		add(captured[at:m[0]])
+		at = m[1]
+		codes := strings.Split(captured[m[2]:m[3]], ";")
+		for i := 0; i < len(codes); i++ {
+			switch codes[i] {
+			case "", "0", "22":
+				faint = false
+			case "2":
+				faint = true
+			case "38", "48", "58":
+				// An extended colour: its own numbers are not weights.
+				if i+1 < len(codes) && codes[i+1] == "5" {
+					i += 2
+				} else if i+1 < len(codes) && codes[i+1] == "2" {
+					i += 4
+				}
+			}
+		}
+	}
+	add(captured[at:])
+	return paneLine{text.String(), solid.String()}
+}
+
+// screen is the last lines of a pane that hold anything.
+func (t tmuxServer) screen(ctx context.Context, pane string) ([]paneLine, error) {
+	out, e := t.run(ctx, "capture-pane", "-p", "-e", "-t", pane)
 	if e != nil {
 		return nil, e
 	}
-	var lines []string
-	for _, line := range strings.Split(out, "\n") {
-		if strings.TrimSpace(line) != "" {
+	var lines []paneLine
+	for _, captured := range strings.Split(out, "\n") {
+		if line := readLine(captured); strings.TrimSpace(line.text) != "" {
 			lines = append(lines, line)
 		}
 	}
-	return lines[max(0, len(lines)-6):], nil
+	return lines[max(0, len(lines)-12):], nil
 }
 
-// unsent says whether the input line, the last line that begins with a prompt
-// sign, still holds a notice.
-func unsent(lines []string) bool {
-	for _, line := range slices.Backward(lines) {
-		if m := paneInput.FindStringSubmatch(line); m != nil {
-			return strings.HasPrefix(strings.TrimSpace(m[1]), strings.TrimSpace(noticePrefix))
-		}
+// foot is the text of the last few lines, where a harness says what it is doing.
+func foot(lines []paneLine) string {
+	var b strings.Builder
+	for _, line := range lines[max(0, len(lines)-6):] {
+		b.WriteString(line.text + "\n")
 	}
-	return false
+	return b.String()
 }
 
-// wake types the notice and presses Enter, then reads the screen back. A notice
-// still waiting in the input is only ever sent again with Enter, never retyped.
-// The returned detail is a fixed marker, never screen content.
+// What the input line, the last line that begins with a prompt sign, holds.
+type inputState int
+
+const (
+	noPrompt  inputState = iota // nothing recognized as an input line
+	empty                       // nothing, or only a faint suggestion
+	ourNotice                   // this notice and nothing else, whatever its count
+	otherText                   // anything else: someone's words
+)
+
+func squeeze(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) {
+			return -1
+		}
+		return r
+	}, s)
+	return noticeCount.ReplaceAllString(s, "[mail]new:")
+}
+
+// input reads the input line. A long notice wraps, so the lines below it count as
+// long as they continue the notice exactly.
+func input(lines []paneLine, notice string) inputState {
+	for i := len(lines) - 1; i >= 0; i-- {
+		if paneInput.FindStringSubmatch(lines[i].text) == nil {
+			continue
+		}
+		typed := ""
+		if m := paneInput.FindStringSubmatch(lines[i].solid); m != nil {
+			typed = strings.TrimFunc(m[1], unicode.IsSpace)
+		} else if strings.TrimSpace(lines[i].solid) != "" {
+			return otherText
+		}
+		if typed == "" {
+			return empty
+		}
+		want, have := squeeze(notice), squeeze(typed)
+		for _, below := range lines[i+1:] {
+			next := squeeze(typed + below.text)
+			if have == want || !strings.HasPrefix(want, next) {
+				break
+			}
+			typed, have = typed+below.text, next
+		}
+		if have == want {
+			return ourNotice
+		}
+		return otherText
+	}
+	return noPrompt
+}
+
+// refused is why a screen cannot be typed into or have Enter pressed on it now.
+func refused(lines []paneLine) (string, string) {
+	if m := paneBlocked.FindString(foot(lines)); m != "" {
+		return "blocked", m
+	}
+	if m := paneBusy.FindString(foot(lines)); m != "" {
+		return "busy", m
+	}
+	return "", ""
+}
+
+// wake types the notice and presses Enter, looking at the screen again before
+// every key. A notice still waiting in the input is only ever sent with Enter,
+// never retyped. The returned detail is a fixed marker, never screen content.
 func (t tmuxServer) wake(ctx context.Context, session, notice string) (detail string, outcome error) {
-	lines, e := t.tail(ctx, session)
+	// One pane for the whole wake, whichever pane becomes active meanwhile.
+	id, e := t.run(ctx, "display-message", "-p", "-t", "="+session+":", "#{pane_id}")
+	pane := strings.TrimSpace(id)
+	if e != nil || !strings.HasPrefix(pane, "%") {
+		return "", wakeRefusal{"no-session"}
+	}
+	lines, e := t.screen(ctx, pane)
 	if e != nil {
 		return "", wakeRefusal{"no-session"}
 	}
-	screen := strings.Join(lines, "\n")
-	if m := paneBlocked.FindString(screen); m != "" {
-		return m, wakeRefusal{"blocked"}
+	if reason, marker := refused(lines); reason != "" {
+		return marker, wakeRefusal{reason}
 	}
-	if m := paneBusy.FindString(screen); m != "" {
-		return m, wakeRefusal{"busy"}
-	}
-	target := "=" + session + ":"
-	if unsent(lines) {
+	line := noticePrefix + strings.Join(strings.Fields(notice), " ")
+	switch input(lines, line) {
+	case noPrompt:
+		return "no input prompt recognized", wakeRefusal{"busy"}
+	case otherText:
+		return "text at the prompt", wakeRefusal{"busy"}
+	case ourNotice:
 		detail = "an earlier notice was waiting in the input"
-	} else {
-		line := noticePrefix + strings.Join(strings.Fields(notice), " ")
-		if _, e = t.run(ctx, "send-keys", "-t", target, "-l", "--", line); e != nil {
+	case empty:
+		if _, e = t.run(ctx, "send-keys", "-t", pane, "-l", "--", line); e != nil {
 			return "typing failed", e
 		}
 		pause(ctx, typePause)
+		if e = ctx.Err(); e != nil {
+			return detail, e
+		}
+		if lines, e = t.screen(ctx, pane); e != nil {
+			return "screen unreadable before Enter", e
+		}
 	}
-	if _, e = t.run(ctx, "send-keys", "-t", target, "Enter"); e != nil {
-		return "Enter failed", e
+	if reason, _ := refused(lines); reason != "" || input(lines, line) != ourNotice {
+		return "the screen changed before Enter", wakeRefusal{"not-submitted"}
 	}
 	for _, wait := range submitChecks {
+		if _, e = t.run(ctx, "send-keys", "-t", pane, "Enter"); e != nil {
+			return "Enter failed", e
+		}
 		pause(ctx, wait)
 		if e = ctx.Err(); e != nil {
 			return detail, e
 		}
-		if lines, e = t.tail(ctx, session); e != nil {
+		if lines, e = t.screen(ctx, pane); e != nil {
 			return "screen unreadable after Enter", e
 		}
-		if paneWorking.MatchString(strings.Join(lines, "\n")) || !unsent(lines) {
+		if paneWorking.MatchString(foot(lines)) {
 			return detail, nil
 		}
-		if _, e = t.run(ctx, "send-keys", "-t", target, "Enter"); e != nil {
-			return "Enter failed", e
+		switch input(lines, line) {
+		case ourNotice:
+			if reason, marker := refused(lines); reason != "" {
+				return "typed, then " + marker, wakeRefusal{"not-submitted"}
+			}
+		case otherText:
+			// Words added to the notice are theirs to send; other words mean it was taken.
+			if holdsNotice(lines) {
+				return "text added after the notice", wakeRefusal{"not-submitted"}
+			}
+			return detail, nil
+		default:
+			return detail, nil
 		}
 	}
 	return "typed and not taken", wakeRefusal{"not-submitted"}
+}
+
+// holdsNotice says whether the input line still begins with a notice.
+func holdsNotice(lines []paneLine) bool {
+	for i := len(lines) - 1; i >= 0; i-- {
+		if m := paneInput.FindStringSubmatch(lines[i].text); m != nil {
+			return strings.HasPrefix(strings.TrimFunc(m[1], unicode.IsSpace), strings.TrimSpace(noticePrefix))
+		}
+	}
+	return false
 }
 
 // findTmux looks where tmux is usually installed as well as on PATH, because a
@@ -151,11 +292,11 @@ func userSockets() []string {
 // tmux does not allow a dot or a colon in a session name.
 func sessionName(agent string) string { return strings.ReplaceAll(agent, ".", "_") }
 
-// sessions maps each session name to the first socket that has it. A socket that
+// sessions maps each session name to the sockets that have it, in order. A socket that
 // does not answer in time keeps what it listed before, so that a slow moment does
 // not stop every listener; one that answers with an error has no sessions.
-func sessions(ctx context.Context, binary string, sockets []string, last map[string][]string) map[string]string {
-	found := map[string]string{}
+func sessions(ctx context.Context, binary string, sockets []string, last map[string][]string) map[string][]string {
+	found := map[string][]string{}
 	for _, socket := range sockets {
 		out, e := tmuxServer{binary, socket}.run(ctx, "list-sessions", "-F", "#{session_name}")
 		names := strings.Fields(out)
@@ -167,9 +308,7 @@ func sessions(ctx context.Context, binary string, sockets []string, last map[str
 		}
 		last[socket] = names
 		for _, name := range names {
-			if found[name] == "" {
-				found[name] = socket
-			}
+			found[name] = append(found[name], socket)
 		}
 	}
 	return found

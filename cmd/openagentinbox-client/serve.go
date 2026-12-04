@@ -84,13 +84,23 @@ func discover(ctx context.Context, home string, c serveConfig, last map[string][
 	if binary == "" {
 		binary = findTmux()
 	}
-	var found map[string]string
+	var found map[string][]string
 	if len(c.Wake) == 0 && binary != "" {
 		sockets := c.TmuxSockets
 		if len(sockets) == 0 {
 			sockets = userSockets()
 		}
 		found = sessions(ctx, binary, sockets, last)
+	}
+	// Two profiles that would be woken through one session name: neither is, until
+	// one of them is skipped.
+	claimed := map[string]int{}
+	for _, entry := range entries {
+		if name, ok := strings.CutSuffix(entry.Name(), ".json"); ok && safeName.MatchString(name) && !slices.Contains(c.Skip, name) {
+			if p, e := readProfile(filepath.Join(dir, entry.Name())); e == nil && p.Name == name {
+				claimed[sessionName(name)]++
+			}
+		}
 	}
 	for _, entry := range entries {
 		name, ok := strings.CutSuffix(entry.Name(), ".json")
@@ -115,16 +125,22 @@ func discover(ctx context.Context, home string, c serveConfig, last map[string][
 		if len(c.Wake) > 0 {
 			spec = append(spec, c.Wake...)
 		} else {
-			socket := found[sessionName(name)]
-			if socket == "" {
-				// Watching it would tell the server that mail can reach it.
-				if binary == "" {
-					d.idle[name] = "tmux was not found and no wake command is configured"
-				} else {
-					d.idle[name] = "no tmux session with its name"
-				}
+			on := found[sessionName(name)]
+			// Watching it would tell the server that mail can reach it.
+			switch {
+			case binary == "":
+				d.idle[name] = "tmux was not found and no wake command is configured"
+			case claimed[sessionName(name)] > 1:
+				d.idle[name] = "another profile has the same tmux session name; skip one of them"
+			case len(on) == 0:
+				d.idle[name] = "no tmux session with its name"
+			case len(on) > 1 && len(c.TmuxSockets) == 0:
+				d.idle[name] = "a session with its name is on more than one socket; list tmux_sockets in order"
+			}
+			if d.idle[name] != "" {
 				continue
 			}
+			socket := on[0]
 			d.socket[name] = socket
 			spec = append(spec, binary, socket)
 		}

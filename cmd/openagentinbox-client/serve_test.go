@@ -16,17 +16,20 @@ import (
 
 // A stand-in for tmux. The "socket" is a directory that holds the session list,
 // the screen of the one pane and a record of what was typed and pressed. Enter
-// takes the line once the file "takes" exists.
+// takes the line once the file "takes" exists. A file "then" replaces the screen
+// as soon as something has been typed.
 const fakeTmux = `#!/bin/sh
 dir=$3
 shift 3
 case $1 in
 list-sessions) cat "$dir/sessions" 2>/dev/null || exit 1 ;;
+display-message) echo %0 ;;
 capture-pane) cat "$dir/screen" ;;
 send-keys)
 	if [ "$4" = -l ]; then
 		printf '%s\n' "$6" >> "$dir/typed"
 		printf '❯ %s\n' "$6" > "$dir/screen"
+		if [ -e "$dir/then" ]; then sed "s|NOTICE|$6|" "$dir/then" > "$dir/screen"; fi
 	else
 		echo "$4" >> "$dir/pressed"
 		if [ -e "$dir/takes" ]; then printf 'esc to interrupt\n❯ \n' > "$dir/screen"; fi
@@ -59,9 +62,15 @@ func lines(path string) []string {
 
 func TestTmuxWakeTypesNothingIntoAPaneThatCannotTakeIt(t *testing.T) {
 	for screen, reason := range map[string]string{
-		"✻ Working (3s · esc to interrupt)\n❯ \n": "busy",
-		"Do you want to proceed?\n❯ 1. Yes\n":     "busy",
-		"Please run /login\n❯ \n":                 "blocked",
+		"✻ Working (3s · esc to interrupt)\n❯ \n":         "busy",
+		"Do you want to proceed?\n❯ 1. Yes\n":             "busy",
+		"Please run /login\n❯ \n":                         "blocked",
+		"❯ half a sentence\nfooter\n":                     "busy",
+		"\x1b[1m›\x1b[0m \x1b[2msuggested\x1b[0m typed\n": "busy",
+		"\x1b[1;7m› an entry in a menu\x1b[0m\n":          "busy",
+		"❯ [mail] 1 new: client inbox and my own words\n": "busy",
+		"❯ [mail] a different line\n":                     "busy",
+		"$ a shell with no prompt sign\n":                 "busy",
 	} {
 		pane, dir := fakePane(t, screen)
 		_, e := pane.wake(t.Context(), "one", "1 new: client inbox")
@@ -70,6 +79,49 @@ func TestTmuxWakeTypesNothingIntoAPaneThatCannotTakeIt(t *testing.T) {
 		}
 		if got := append(lines(dir+"/typed"), lines(dir+"/pressed")...); len(got) != 0 {
 			t.Errorf("%q: sent %q", screen, got)
+		}
+	}
+}
+
+// A faint suggestion is how a harness draws an empty prompt.
+func TestTmuxWakeTypesAtAnEmptyPrompt(t *testing.T) {
+	for _, screen := range []string{
+		"❯\n",
+		"\x1b[39m❯\u00a0\nfooter\n",
+		"\x1b[1m›\x1b[0m \x1b[2mAsk for anything\x1b[0m\n  footer\n",
+		"\x1b[38;5;246m❯\u00a0\x1b[39m\n",
+		"\x1b[39m❯\u00a0\x1b[2mTry this\x1b[0m\n",
+		"❯ [mail] 9 new: sent before\nanswered\n❯\n",
+	} {
+		pane, dir := fakePane(t, screen)
+		if err := os.WriteFile(dir+"/takes", nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		detail, e := pane.wake(t.Context(), "one", "1 new: client inbox")
+		if e != nil || len(lines(dir+"/typed")) != 1 || len(lines(dir+"/pressed")) != 1 {
+			t.Errorf("%q: %q %v, typed %q pressed %q", screen, detail, e, lines(dir+"/typed"), lines(dir+"/pressed"))
+		}
+	}
+}
+
+func TestTmuxWakePressesNothingOnceTheScreenHasChanged(t *testing.T) {
+	for name, after := range map[string]string{
+		"a question":           "Do you want to proceed?\n❯ NOTICE\n",
+		"a turn":               "esc to interrupt\n❯ NOTICE\n",
+		"words after it":       "❯ NOTICE and mine\n",
+		"words below it":       "❯ mine\n",
+		"no prompt any longer": "something else\n",
+	} {
+		pane, dir := fakePane(t, "❯\n")
+		if err := os.WriteFile(dir+"/then", []byte(after), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, e := pane.wake(t.Context(), "one", "1 new: client inbox")
+		if r, ok := refusal(e); !ok || r.reason != "not-submitted" {
+			t.Errorf("%s: %v", name, e)
+		}
+		if got := lines(dir + "/pressed"); len(got) != 0 {
+			t.Errorf("%s: pressed %q", name, got)
 		}
 	}
 }
@@ -85,12 +137,14 @@ func TestTmuxWakeTypesOnceAndThenOnlyPressesEnter(t *testing.T) {
 		t.Fatalf("typed %q", got)
 	}
 	pressed := len(lines(dir + "/pressed"))
-	if pressed != 1+len(submitChecks) {
+	if pressed != len(submitChecks) {
 		t.Fatalf("pressed %d times", pressed)
 	}
-	// The next try finds the line still waiting.
-	if err := os.WriteFile(dir+"/takes", nil, 0o600); err != nil {
-		t.Fatal(err)
+	// The next try finds the line still waiting, wrapped by a narrow pane.
+	for name, body := range map[string]string{"takes": "", "screen": "❯ [mail] 2 new: cli\n  ent inbox\nfooter\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, e = pane.wake(t.Context(), "one", "3 new: client inbox"); e != nil {
 		t.Fatal(e)
@@ -103,17 +157,64 @@ func TestTmuxWakeTypesOnceAndThenOnlyPressesEnter(t *testing.T) {
 	}
 }
 
+// One session name for two profiles, or one name on two sockets, wakes neither.
+func TestServeWakesNothingThroughAnAmbiguousSession(t *testing.T) {
+	pane, first := fakePane(t, "❯\n")
+	_, second := fakePane(t, "❯\n")
+	home := t.TempDir()
+	profiles := filepath.Join(home, ".config/openagentinbox/seats")
+	if err := os.MkdirAll(profiles, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, letter := range map[string]string{"a.b": "a", "a_b": "b", "one": "c"} {
+		if err := installProfile(filepath.Join(profiles, name+".json"), profile{"https://inbox.example", name, strings.Repeat(letter, 43)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, dir := range []string{first, second} {
+		if err := os.WriteFile(dir+"/sessions", []byte("a_b\none\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	look := func(c serveConfig) discovered {
+		t.Helper()
+		c.Tmux = pane.binary
+		d, err := discover(t.Context(), home, c, map[string][]string{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(d.agents)
+		return d
+	}
+	listed := serveConfig{TmuxSockets: []string{second, first}}
+	d := look(listed)
+	if !slices.Equal(d.agents, []string{"one"}) || d.socket["one"] != second || d.idle["a.b"] == "" || d.idle["a_b"] == "" {
+		t.Fatal(d.agents, d.idle, d.socket)
+	}
+	listed.Skip = []string{"a_b"}
+	if d = look(listed); !slices.Equal(d.agents, []string{"a.b", "one"}) {
+		t.Fatal(d.agents, d.idle)
+	}
+	if found := sessions(t.Context(), pane.binary, []string{first, second}, map[string][]string{}); len(found["one"]) != 2 {
+		t.Fatal(found)
+	}
+}
+
 // An empty prompt is the input line, whatever the history above it holds.
 func TestTmuxWakeReadsTheLastPromptAsTheInput(t *testing.T) {
-	for screen, waiting := range map[string]bool{
-		"\u276f [mail] 1 new: x\nanswered\n\u276f":   false,
-		"\u276f [mail] 1 new: x\nanswered\n\u276f ":  false,
-		"answered\n\u276f\u00a0[mail] 1 new: x":      true,
-		"answered\n  \u203a [mail] 1 new: x\nfooter": true,
-		"\u276f half a sentence":                     false,
+	for screen, want := range map[string]inputState{
+		"\u276f [mail] 1 new: x\nanswered\n\u276f":    empty,
+		"answered\n\u276f\u00a0[mail] 7 new: x":       ourNotice,
+		"answered\n  \u203a [mail] 100+ new: x\nfoot": ourNotice,
+		"\u276f half a sentence":                      otherText,
+		"nothing here":                                noPrompt,
 	} {
-		if unsent(strings.Split(screen, "\n")) != waiting {
-			t.Errorf("%q: want %v", screen, waiting)
+		var read []paneLine
+		for _, line := range strings.Split(screen, "\n") {
+			read = append(read, readLine(line))
+		}
+		if got := input(read, "[mail] 1 new: x"); got != want {
+			t.Errorf("%q: %v, want %v", screen, got, want)
 		}
 	}
 }

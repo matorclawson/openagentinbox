@@ -48,12 +48,12 @@ func TestTmuxWakeAgainstARealServer(t *testing.T) {
 	}
 	t.Cleanup(func() { exec.Command(binary, "-S", pane.socket, "kill-server").Run() })
 	found := sessions(t.Context(), binary, []string{pane.socket, filepath.Join(dir, "absent")}, map[string][]string{})
-	if found[sessionName("two.b")] != pane.socket || len(found) != 2 {
+	if !slices.Equal(found[sessionName("two.b")], []string{pane.socket}) || len(found) != 2 {
 		t.Fatal(found)
 	}
 	for end := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
-		screen, err := pane.tail(t.Context(), "two_b")
-		if err == nil && len(screen) > 0 && strings.HasPrefix(screen[len(screen)-1], "❯") {
+		screen, err := pane.screen(t.Context(), "=two_b:")
+		if err == nil && len(screen) > 0 && strings.HasPrefix(screen[len(screen)-1].text, "❯") {
 			break
 		}
 		if time.Now().After(end) {
@@ -71,6 +71,17 @@ func TestTmuxWakeAgainstARealServer(t *testing.T) {
 	}
 	if got, want := lines(taken), []string{noticePrefix + notice, noticePrefix + notice}; !slices.Equal(got, want) {
 		t.Fatalf("the session was given %q", got)
+	}
+	// Words typed at the prompt and not sent are left alone.
+	if b, err := exec.Command(binary, "-S", pane.socket, "send-keys", "-t", "=two_b:", "-l", "half a sentence").CombinedOutput(); err != nil {
+		t.Fatal(err, string(b))
+	}
+	time.Sleep(200 * time.Millisecond)
+	if detail, err := pane.wake(t.Context(), "two_b", notice); detail != "text at the prompt" || err == nil {
+		t.Fatal(detail, err)
+	}
+	if len(lines(taken)) != 2 {
+		t.Fatalf("a draft was sent: %q", lines(taken))
 	}
 	if _, err := pane.wake(t.Context(), "two", notice); err == nil {
 		t.Fatal("woke a session by a prefix of its name")
