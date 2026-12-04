@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 # Rehearse going back AFTER a successful upgrade: upgrade, write mail, point `active` at the
 # previous release, restart, use that mail on the previous release, then upgrade again.
-# Only for a pair of releases with the same store schema: it stops before switching back if the
-# upgrade changed any schema SQL or user_version.
+# For a pair of releases with the same store schema, or one whose upgrade only adds objects you
+# name: INBOX_ADDED_SCHEMA="NAME NAME ...". It stops before switching back if the upgrade
+# changed or removed any schema object or user_version, added an object that is not named, or
+# did not add one that is. When count_readers is named, it also rehearses a mail count grant:
+# the grant must work on the candidate, stay unserved on the previous release, and work again
+# after the second upgrade; on a fresh store, a credential replaced on the previous release
+# must have ended its grant.
 #
 # Run as root on a DISPOSABLE Linux systemd host that has no OpenAgentInbox installation.
 #   sudo env INBOX_ROLLBACK_TEST_DISPOSABLE=yes bash tests/switch-back.sh PREVIOUS-INSTALLER CANDIDATE-INSTALLER
@@ -33,8 +38,8 @@
 #     marks may be filled in once and their list cursors may move. On a copy nobody acts on
 #     the original mail, so those stay byte for byte. No relay or delivery worker is
 #     configured, so queued email and delivery records are compared whole.
-# The schema must be unchanged at both boundaries. A startup backfill by either release would
-# show as a change and stop the rehearsal; it is not waived.
+# After the first upgrade the schema must stay as the candidate left it, at both boundaries. A
+# schema change by either release after that stops the rehearsal; it is not waived.
 # Rows may be added.
 set -euo pipefail
 exec 3>&2
@@ -48,6 +53,9 @@ for p in /opt/openagentinbox /var/lib/openagentinbox /etc/systemd/system/openage
   [[ ! -e $p ]] || die "$p exists; refusing to touch a host that already has an installation"
 done
 seed=${INBOX_SEED_STORE:-}
+added=${INBOX_ADDED_SCHEMA:-}
+[[ $added =~ ^[a-z0-9_\ ]*$ ]] || die 'INBOX_ADDED_SCHEMA must be a space-separated list of schema object names'
+grants=; [[ " $added " != *' count_readers '* ]] || grants=yes
 offline(){
   [[ -n $seed ]] || return 0
   local links others
@@ -85,6 +93,7 @@ wait_version(){ local i; for ((i=0;i<120;i++)); do [[ $(version_of 2>/dev/null |
 
 cat > "$work/mail.py" <<'PY'
 import json, sys, uuid
+from urllib.error import HTTPError
 from urllib.request import Request, ProxyHandler, build_opener
 state_path, phase = sys.argv[1], sys.argv[2]
 base, origin = "http://127.0.0.1:4310", "https://inbox.test"
@@ -106,6 +115,14 @@ def receipt(who, mid): return call("/api/agent/receipt/" + mid, token=s["tokens"
 def read(who, mid): return call("/api/agent/message/" + mid, token=s["tokens"][who])[0]
 def to(who): return s["names"][who]
 
+def counts_status(who):
+    try:
+        call("/api/agent/mail-counts", token=s["tokens"][who])
+    except HTTPError as e:
+        return e.code
+    return 200
+def owner(): return call("/api/login", {"username": "owner", "password": password})[1]["Set-Cookie"].split(";")[0]
+
 if phase == "create":
     # A fresh store: create the owner and the two agents through the API.
     code = open("/var/lib/openagentinbox/setup-code").read().strip()
@@ -123,6 +140,13 @@ elif phase == "candidate":
     s["opened1"] = read("editor", s["m1"])["opened"]
     s["l2"] = letter(to("editor"), "written by the candidate", intent="request")
     s["m2"] = send("writer", s["l2"])
+elif phase == "monitor":
+    # A third agent, made after the first rows were recorded, whose credential may be replaced.
+    s["tokens"]["monitor"] = call("/api/desk/agents", {"name": "monitor"}, cookie=owner())[0]["credential"]
+    s["names"]["monitor"] = "monitor"
+elif phase == "granted":
+    for who in ("editor", "monitor"):
+        if who in s["tokens"]: need(counts_status(who) == 200, "a granted agent could not read mail counts")
 elif phase == "previous":
     # No owner password is known for a copied store, so owner sign-in is only tried on a fresh one.
     if s["owner"]: call("/api/login", {"username": "owner", "password": password})
@@ -135,6 +159,10 @@ elif phase == "previous":
     need(receipt("writer", s["m2"])["state"] == "resolved", "request not resolved")
     s["m3"] = send("writer", letter(to("editor"), "new mail after switching back"))
     need(s["m3"] in inbox("editor"), "new mail not delivered")
+    if s.get("grants"):
+        need(counts_status("editor") != 200, "the previous release served mail counts")
+        if "monitor" in s["tokens"]:
+            s["tokens"]["monitor"] = call("/api/desk/rotate", {"name": "monitor"}, cookie=owner())[0]["credential"]
 elif phase == "again":
     need({s["m1"], s["m2"], s["m3"]} <= set(inbox("editor")), "mail missing after upgrading again")
     need(s["reply"] in inbox("writer"), "reply missing after upgrading again")
@@ -144,6 +172,10 @@ elif phase == "again":
     need(read("editor", s["m1"])["opened"] == s["opened1"], "first-open time changed")
     need(receipt("writer", s["m2"])["state"] == "resolved", "request no longer resolved")
     need(send("writer", s["l2"]) == s["m2"], "replayed operation key made another message")
+    if s.get("grants"):
+        need(counts_status("editor") == 200, "an untouched grant did not apply again")
+        if "monitor" in s["tokens"]:
+            need(counts_status("monitor") == 403, "a replaced credential kept its grant")
 json.dump(s, open(state_path, "w"))
 PY
 
@@ -189,7 +221,11 @@ c = sqlite3.connect("file:/var/lib/openagentinbox/console.sqlite?mode=ro", uri=T
 c.execute("begin")
 master = c.execute("select type,name,sql from sqlite_master order by type,name").fetchall()
 virtual = [n for t, n, q in master if t == "table" and (q or "").upper().startswith("CREATE VIRTUAL")]
-out = {"schema": digest((master, c.execute("pragma user_version").fetchone())), "tables": {}, "drift": {}}
+version = c.execute("pragma user_version").fetchone()
+out = {"schema": digest((master, version)), "user_version": version[0],
+       "objects": {kind + " " + name: digest((table, sql)) for kind, name, table, sql in
+                   c.execute("select type,name,tbl_name,sql from sqlite_master")},
+       "tables": {}, "drift": {}}
 for kind, table, _ in master:
     if kind == "table" and table in COUNTERS:
         out["drift"][table] = drift(table)
@@ -215,6 +251,19 @@ for kind, table, _ in master:
         rows.setdefault(identity, []).append([digest([row[n] for n in fixed]), marks])
     out["tables"][table] = rows
 print(json.dumps(out))
+PY
+cat > "$work/schema.py" <<'PY'
+import json, sys
+before, after = (json.load(open(p)) for p in sys.argv[1:3])
+named = set(sys.argv[3].split())
+old, new = before["objects"], after["objects"]
+problems = []
+if before["user_version"] != after["user_version"]: problems.append("user_version changed")
+problems += ["changed or removed: " + k for k in sorted(old) if new.get(k) != old[k]]
+extra = {k.split(" ", 1)[1] for k in set(new) - set(old)}
+problems += ["added but not named: " + n for n in sorted(extra - named)]
+problems += ["named but not added: " + n for n in sorted(named - extra)]
+sys.exit("; ".join(problems) if problems else 0)
 PY
 cat > "$work/compare.py" <<'PY'
 import json, sys
@@ -247,7 +296,7 @@ schema_of(){ python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))[
 preserved(){
   local problems
   snapshot "$1" || die 'could not read the store'
-  [[ $(schema_of "$1") == "$(schema_of "$work/rows.started")" ]] || die "the store schema changed $2"
+  [[ $(schema_of "$1") == "$(schema_of "$work/rows.upgraded")" ]] || die "the store schema changed $2"
   problems=$(python3 -I "$work/compare.py" "$work/rows.before" "$1" 2>&1) || { echo "$problems" >&2; die "rows not preserved $2"; }
 }
 
@@ -303,8 +352,26 @@ new=$(version_of); [[ -n $new && $new != "$old" ]] || die 'version did not chang
 printed=$(sed -n 's/.*Previous release retained at \([^ ]*\)\. Pre-upgrade copy.*/\1/p' "$work/upgrade.out")
 [[ $printed == "$before" ]] || die 'installer did not print the previous release path'
 snapshot "$work/rows.upgraded" || die 'could not read the upgraded store'
-[[ $(schema_of "$work/rows.upgraded") == "$(schema_of "$work/rows.started")" ]] || die 'the upgrade changed the store schema; switching back is not rehearsed across a schema change'
+schema_problems=$(python3 -I "$work/schema.py" "$work/rows.started" "$work/rows.upgraded" "$added" 2>&1) ||
+  { echo "$schema_problems" >&2; die 'the upgrade changed the store schema other than by the named additions'; }
 python3 -I "$work/mail.py" "$work/state.json" candidate
+if [[ -n $grants ]]; then
+  step 'granting mail counts on the candidate'
+  [[ -n $seed ]] || python3 -I "$work/mail.py" "$work/state.json" monitor
+  # Written straight into the disposable store: a copy has no owner password to grant with.
+  python3 -I -c 'import json,sys
+s=json.load(open(sys.argv[1])); s["grants"]=True
+json.dump(s,open(sys.argv[1],"w"))
+for who in ("editor","monitor"):
+    if who in s["names"]: print(s["names"][who])' "$work/state.json" > "$work/granted"
+  runuser -u openagentinbox -- python3 -I -c 'import sqlite3,sys
+c=sqlite3.connect("/var/lib/openagentinbox/console.sqlite",timeout=10)
+with c:
+    for line in sys.stdin:
+        c.execute("insert into count_readers(box,granted) values(?,0)", line.split())
+c.close()' < "$work/granted" || die 'could not grant mail counts to the test agents'
+  python3 -I "$work/mail.py" "$work/state.json" granted
+fi
 
 step "switching back to $old"
 ln -sfn "$printed" /opt/openagentinbox/active
@@ -326,8 +393,17 @@ if [[ -n $seed ]]; then
 else
   store_fields='"store":"synthetic","owner_sign_in":"passed"'
 fi
+schema_fields='"same_schema":true'
+if [[ -n $added ]]; then
+  schema_fields=$(python3 -I -c 'import json,sys; print(json.dumps({"same_schema":False,"added_schema":sorted(sys.argv[1].split())},separators=(",",":"))[1:-1])' "$added")
+fi
+if [[ -n $grants ]]; then
+  if [[ -n $seed ]]; then kept='unserved on the previous release, applied again'
+  else kept='unserved on the previous release, applied again; ended by a credential replaced there'; fi
+  schema_fields+=",\"mail_count_grant\":\"$kept\""
+fi
 permitted='deadline marks on mail receipts; alert notices'
 [[ -n $seed ]] || permitted+='; read and answer marks and list cursors on the test mail'
 phase='done'
-printf '{"schema":"openagentinbox.switch-back/v2","status":"pass",%s,"same_schema":true,"preserved":"rows present before the first upgrade, at both boundaries; see the script for excluded tables","permitted_changes":"%s","previous_version":"%s","candidate_version":"%s","previous_installer_sha256":"%s","candidate_installer_sha256":"%s","arch":"%s"}\n' \
-  "$store_fields" "$permitted" "$old" "$new" "$previous_sha" "$candidate_sha" "$(uname -m)"
+printf '{"schema":"openagentinbox.switch-back/v2","status":"pass",%s,%s,"preserved":"rows present before the first upgrade, at both boundaries; see the script for excluded tables","permitted_changes":"%s","previous_version":"%s","candidate_version":"%s","previous_installer_sha256":"%s","candidate_installer_sha256":"%s","arch":"%s"}\n' \
+  "$store_fields" "$schema_fields" "$permitted" "$old" "$new" "$previous_sha" "$candidate_sha" "$(uname -m)"
