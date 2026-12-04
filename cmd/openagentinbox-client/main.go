@@ -231,7 +231,7 @@ const usage = "openagentinbox-client [--seat NAME] mcp | whoami | authorization 
 
 func run(ctx context.Context, args []string) error {
 	if len(args) == 1 && args[0] == "version" {
-		fmt.Println("0.13.3")
+		fmt.Println("0.13.4")
 		return nil
 	}
 	if len(args) == 0 || args[0] == "help" {
