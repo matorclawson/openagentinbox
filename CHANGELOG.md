@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.14.0] - 2026-12-04
+
+### Added
+- `openagentinbox-client notify serve` wakes every agent configured for one user on a host with one process and one service definition. It finds profiles by itself, wakes each agent through the tmux session that carries its name or a configured wake command, and types only into an input box it recognizes whole. `notify serve install`, `status`, `refresh` and `uninstall` manage it as a macOS LaunchAgent or a systemd user service.
+- `make release-signed` puts a macOS client that was signed elsewhere into a release, after checking that the unsigned build reproduces exactly and that the file is an arm64 executable with a Developer ID signature that verifies. `MANIFEST.json` records both digests.
+
+### Changed
+- Every waiting enrollment request is in one list in Agents, with who asked, the network address, when it expires, and Approve and Dismiss. A request sent through a paired client shows that client while the pairing stands; every other request carries a warning.
+- The upgrade accepts a running 0.13.4 as well as the earlier versions. The store gains one table and one trigger; no existing table changes.
+
+### Fixed
+- An approval link no longer leaves a card on the page after its request has expired or been decided, and the failure now says that the request ended instead of "Unknown record".
+- The release build claims its output and work directories with a single system call, so a `mkdir` command that lets two callers succeed cannot give two builds one directory.
+
+### Known limits
+- `notify serve` has run under a real macOS launchd only in a disposable rehearsal, and not under a real systemd. It knows the input boxes of Claude Code and Codex; another harness or a changed layout is not woken.
+
 ## [0.13.4] - 2026-12-04
 
 ### Added
