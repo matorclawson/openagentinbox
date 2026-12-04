@@ -239,6 +239,12 @@ class ProductContracts(unittest.TestCase):
         self.assertTrue(rows["known"][0])
         self.assertTrue(rows["known"][1])
         self.assertEqual(rows["stranger"], ["claimed machine", ""])
+        # A pairing withdrawn while its request waits no longer vouches for it.
+        paired = [row[0] for row in self.http("desk/live")[0]["clients"] if row[3]]
+        self.http("desk/pair/revoke", data={"id": paired[0]})
+        rows = {row[0]: row[4:] for row in self.http("desk/live")[0]["pending"]}
+        self.assertTrue(rows["known"][0])
+        self.assertEqual(rows["known"][1], "")
 
     def test_an_ended_enrollment_request_says_so(self):
         token = "n" * 43

@@ -12,8 +12,9 @@ import (
 )
 
 // Who asked, kept beside each waiting request. The machine name is only the
-// client's own statement; paired is set when the request proved it came through a
-// client this workspace paired.
+// client's own statement; paired holds the identity of the paired client that the
+// request proved it came through. Whether that pairing still stands is decided each
+// time the request is shown.
 const enrollmentSchema = `
 CREATE TABLE IF NOT EXISTS enrollment_requesters(code TEXT PRIMARY KEY, machine TEXT NOT NULL, paired TEXT NOT NULL);
 CREATE TRIGGER IF NOT EXISTS forget_enrollment_requester AFTER DELETE ON enrollments BEGIN
@@ -168,7 +169,7 @@ func (s *server) enroll(_ http.ResponseWriter, r *http.Request) (any, error) {
 		}
 		var paired string
 		if proof := r.Header.Get(pairedHeader); bearerRE.MatchString(proof) {
-			if e = tx.QueryRow("SELECT label FROM paired_cli WHERE credential_hash=? AND paired_at IS NOT NULL", hash(proof)).Scan(&paired); e != nil && !errors.Is(e, sql.ErrNoRows) {
+			if e = tx.QueryRow("SELECT id FROM paired_cli WHERE credential_hash=? AND paired_at IS NOT NULL", hash(proof)).Scan(&paired); e != nil && !errors.Is(e, sql.ErrNoRows) {
 				return nil, e
 			}
 		}

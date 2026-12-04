@@ -32,7 +32,7 @@ async function freePort() {
   const dir = fs.mkdtempSync("/tmp/oai-enroll-");
   const env = { HOME: dir, TMPDIR: dir, PATH: "/usr/bin:/bin" };
   const data = path.join(dir, "data");
-  let proc, browser;
+  let proc, exited, browser;
   try {
     const port = await freePort(), url = "http://" + host + ":" + port, instance = randomUUID();
     proc = child.spawn(daemon, ["serve"], {
@@ -40,6 +40,7 @@ async function freePort() {
         INBOX_UI: path.resolve(__dirname, "../out"), INBOX_DATA: data, INBOX_DEPLOY_INSTANCE: instance },
       stdio: ["ignore", "inherit", "inherit"],
     });
+    exited = once(proc, "exit");
     for (let i = 0; ; i++) {
       const health = await fetch(url + "/api/health").then(r => r.json()).catch(() => null);
       if (health) {
@@ -92,6 +93,10 @@ async function freePort() {
     await row("stranger").getByText(/did not give a name/).waitFor();
     await row("stranger").getByText(/expires /).waitFor();
 
+    // A pairing withdrawn while its request waits no longer vouches for it.
+    if ((await join("orphaned")).status !== "pending") throw Error("no pending request");
+    await row("orphaned").getByText(/Asked through the paired client /).waitFor();
+
     // Approve and Dismiss.
     await page.getByRole("button", { name: "Approve known", exact: true }).click();
     await page.getByText("Access granted to known.", { exact: true }).waitFor();
@@ -100,6 +105,13 @@ async function freePort() {
     await page.getByRole("button", { name: "Dismiss stranger", exact: true }).click();
     await page.getByText("Request from stranger dismissed.", { exact: true }).waitFor();
     await row("stranger").waitFor({ state: "detached" });
+
+    await page.getByRole("button", { name: "Revoke CLI" }).click();
+    await page.getByText("CLI revoked.", { exact: true }).waitFor();
+    await row("orphaned").getByText("Not from a paired client.").waitFor();
+    if (await row("orphaned").getByText(/Asked through the paired client /).count()) throw Error("a revoked pairing still vouches");
+    await page.getByRole("button", { name: "Dismiss orphaned", exact: true }).click();
+    await row("orphaned").waitFor({ state: "detached" });
 
     // Two ask for one name: the second cannot be approved, says why, and can be dismissed.
     await stranger("twin");
@@ -152,7 +164,17 @@ async function freePort() {
     }
     console.log("PASS: Pair a CLI, requester and warning, approve, dismiss, name conflict, decided elsewhere, expiry and followed links");
   } finally {
-    if (browser) await browser.close();
-    if (proc) proc.kill();
+    // A browser that will not close must not leave the daemon or its store behind.
+    try {
+      if (browser) await browser.close();
+    } finally {
+      if (proc) {
+        if (proc.exitCode === null && proc.signalCode === null) proc.kill();
+        const forced = setTimeout(() => proc.kill("SIGKILL"), 10000);
+        await exited;
+        clearTimeout(forced);
+      }
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   }
 })().catch(error => { console.error(error); process.exit(1); });
