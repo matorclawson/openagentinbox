@@ -10,7 +10,8 @@ export type Live = {
   cursor: string;
   peerLimit: number;
   watching: Record<string,boolean>;
-  pending: [string,string,number,string][];
+  // name, code, expiry, network address, claimed machine, paired client
+  pending: [string,string,number,string,string,string][];
   agents: [string,number,string][];
   activity: [string,string,number][];
   counters?: [string][];
@@ -93,19 +94,53 @@ async function post(path:string,body:object){
  const r=await fetch("/api/desk/"+path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
  const v=await r.json();if(!r.ok)throw Error(v.error||"Request failed");return v;
 }
-export function EnrollmentQueue({data}:{data:Live}){
- const [review,setReview]=useState<Live["pending"]|null>(null),[msg,setMsg]=useState(""),[busy,setBusy]=useState(false);
+// Every waiting request is in this one list, with who asked and the two decisions.
+// A request that ends, however it ends, leaves the list by itself.
+export function EnrollmentQueue({data,linked,closeLinked,changed}:{data:Live;linked:string;closeLinked:()=>void;changed:()=>Promise<void>}){
+ const [review,setReview]=useState<Live["pending"]|null>(null),[msg,setMsg]=useState(""),[busy,setBusy]=useState(false),[ended,setEnded]=useState("");
  async function action(fn:()=>Promise<void>){setBusy(true);setMsg("");try{await fn()}catch(e){setMsg((e as Error).message)}finally{setBusy(false)}}
- const queue=review??data.pending;
+ const waiting=new Set(data.pending.map(v=>v[1]));
+ const reviewed=review?.filter(v=>waiting.has(v[1]))??null;
+ const queue=reviewed??data.pending;
+ const gone=review&&reviewed?review.length-reviewed.length:0;
+ const followed=Boolean(linked)&&waiting.has(linked);
+ useEffect(()=>{if(reviewed&&!reviewed.length)setReview(null)},[reviewed?.length]);
+ // A followed link may be newer than the list, so the server is asked before saying it ended.
+ useEffect(()=>{
+  if(!linked||followed)return;
+  let stopped=false;
+  void fetch("/api/desk/enrollment/"+encodeURIComponent(linked),{cache:"no-store"}).then(r=>{if(!stopped&&r.status===404){setEnded(linked);sessionStorage.removeItem("enrollment")}}).catch(()=>{});
+  return ()=>{stopped=true};
+ },[linked,followed,data.pending]);
+ const decide=(name:string,code:string,approve:boolean)=>void action(async()=>{
+  try{await post("enrollment",{name,code,approve})}catch(e){throw Error(name+": "+(e as Error).message)}
+  setMsg(approve?"Access granted to "+name+".":"Request from "+name+" dismissed.");
+  if(code===linked)closeLinked();
+  await changed();
+ });
  return <div className="queue">{data.onboarding?.length>0&&<OnboardingStatus rows={data.onboarding}/>}<section className="card detail">
  <h2>Enrollment queue <small>{queue.length}</small></h2>
- <p>Match the names and codes with the requests from your agents.</p>
- {queue.length>0&&<ul className="requests">{queue.map(([n,c,expires,peer])=><li key={c}><strong>{n}</strong><small>{peer}</small><code>{c}</code>{!review&&<button onClick={()=>setReview([[n,c,expires,peer]])}>Review</button>}</li>)}</ul>}
+ <p>Match each name and code with the agent that asked. Approval gives it the inbox and permission to message other inboxes here.</p>
+ {ended&&ended===linked&&<p role="status">The request you followed (code <code>{linked}</code>) has ended: it expired or was already handled, and there is nothing to decide. <button onClick={closeLinked}>Close</button></p>}
+ {queue.length>0&&<ul className="requests">{queue.map(([name,code,expires,peer,machine,paired])=><li key={code} aria-label={"Request from "+name} aria-current={code===linked||undefined}>
+  <div>
+   <strong>{name}</strong> <code>{code}</code>
+   <small>{paired?"Asked through the paired client "+paired:machine?"Asked by a machine calling itself "+machine+" (its own claim)":"The asking machine did not give a name"} · from {peer}</small>
+   <small>Asked {new Date(expires-600000).toLocaleTimeString()} · expires {new Date(expires).toLocaleTimeString()}</small>
+   {!paired&&<small className="warning"><strong>Not from a paired client.</strong> Approve only if you know who asked and the code matches theirs.</small>}
+  </div>
+  {!reviewed&&<span className="decide">
+   <button className="primary" disabled={busy} aria-label={"Approve "+name} onClick={()=>decide(name,code,true)}>Approve</button>
+   <button disabled={busy} aria-label={"Dismiss "+name} onClick={()=>decide(name,code,false)}>Dismiss</button>
+  </span>}
+ </li>)}</ul>}
  {!queue.length&&<p>No requests waiting.</p>}
- {review?<div className="actions">{[true,false].map(approve=><button key={String(approve)} disabled={busy} onClick={()=>void action(async()=>{await post("batch",{approve,requests:review.map(([name,code])=>({name,code}))});setReview(null);setMsg(approve?"Access granted.":"Requests dismissed.")})}>{approve?"Approve":"Dismiss"} {review.length}</button>)}<button onClick={()=>setReview(null)}>Cancel</button></div>:queue.length>0&&<button onClick={()=>setReview([...queue])}>Review all {queue.length} requests</button>}
+ {gone>0&&<p role="status">{gone} of the reviewed requests ended and left the list.</p>}
+ {reviewed?<div className="actions">{[true,false].map(approve=><button key={String(approve)} disabled={busy} onClick={()=>void action(async()=>{await post("batch",{approve,requests:reviewed.map(([name,code])=>({name,code}))});setReview(null);setMsg(approve?"Access granted.":"Requests dismissed.");await changed()})}>{approve?"Approve":"Dismiss"} {reviewed.length}</button>)}<button onClick={()=>setReview(null)}>Cancel</button></div>:queue.length>0&&<button onClick={()=>setReview([...queue])}>Review all {queue.length} requests</button>}
+ {msg&&<p role="status">{msg}</p>}
  </section><ClientPairing data={data}/>
  {data.roster.map(([label,count,expires,id])=><p key={id}>Earlier roster · {label} · {count} remaining · expires {new Date(expires).toLocaleString()} <button disabled={busy} onClick={()=>void action(async()=>{await post("roster/cancel",{id});setMsg("Unclaimed tickets canceled.")})}>Cancel remaining tickets</button></p>)}
- {msg&&<p role="status">{msg}</p>}</div>
+ </div>
 }
 
 function ClientPairing({data}:{data:Live}){

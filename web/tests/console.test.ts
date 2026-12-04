@@ -270,10 +270,12 @@ test("self enrollment needs owner consent, survives retries and cannot seize a s
       (await post(a, "/api/desk/enrollment", approve, s)).statusCode,
       200,
     );
-    assert.equal(
-      (await post(a, "/api/desk/enrollment", approve, s)).statusCode,
-      404,
-    );
+    const again = await post(a, "/api/desk/enrollment", approve, s);
+    assert.equal(again.statusCode, 404);
+    assert.equal(again.json().error, "This enrollment request has expired or was already handled");
+    const looked = await a.inject({ url: "/api/desk/enrollment/" + request.code, headers: { cookie: s } });
+    assert.equal(looked.statusCode, 404);
+    assert.equal(looked.json().error, "This enrollment request has expired or was already handled");
     assert.equal((await joinAgent(other)).statusCode, 409);
     assert.equal((await joinAgent(p)).json().status, "active");
     await post(a, "/api/desk/revoke", { name: "new-agent" }, s);

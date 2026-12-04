@@ -8,7 +8,38 @@ import (
 
 	"net/http"
 	"strings"
+	"unicode"
 )
+
+// Who asked, kept beside each waiting request. The machine name is only the
+// client's own statement; paired is set when the request proved it came through a
+// client this workspace paired.
+const enrollmentSchema = `
+CREATE TABLE IF NOT EXISTS enrollment_requesters(code TEXT PRIMARY KEY, machine TEXT NOT NULL, paired TEXT NOT NULL);
+CREATE TRIGGER IF NOT EXISTS forget_enrollment_requester AFTER DELETE ON enrollments BEGIN
+ DELETE FROM enrollment_requesters WHERE code=OLD.code; END;`
+
+// A paired client adds its own credential here when it asks for an inbox.
+const pairedHeader = "X-Inbox-Paired-Client"
+
+// claimedMachine keeps a short printable name and drops anything else.
+func claimedMachine(name string) string {
+	name = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if !unicode.IsGraphic(r) {
+			return -1
+		}
+		return r
+	}, name))
+	if runes := []rune(name); len(runes) > 64 {
+		name = string(runes[:64])
+	}
+	return name
+}
+
+// A request lives for ten minutes and is gone once decided.
+var enrollmentEnded = failure{404, "This enrollment request has expired or was already handled"}
+
+const nameTaken = "Inbox already assigned, or held for a paired client. Dismiss this request."
 
 func (s *server) enrollRoutes(add func(string, handler)) {
 	add("GET /.well-known/openagentinbox.json", func(http.ResponseWriter, *http.Request) (any, error) {
@@ -22,6 +53,9 @@ func (s *server) enrollRoutes(add func(string, handler)) {
 		var expiry int64
 		c := strings.ToUpper(r.PathValue("code"))
 		e := s.store.Reader().QueryRow("SELECT name,expires FROM enrollments WHERE code=? AND expires>?", c, now()).Scan(&name, &expiry)
+		if errors.Is(e, sql.ErrNoRows) {
+			return nil, enrollmentEnded
+		}
 		return object{"name": name, "code": c, "expires": expiry}, e
 	})
 }
@@ -129,7 +163,16 @@ func (s *server) enroll(_ http.ResponseWriter, r *http.Request) (any, error) {
 		rand.Read(raw)
 		code = strings.ToUpper(hex.EncodeToString(raw))
 		expiry = now() + 600000
-		_, e = tx.Exec("INSERT INTO enrollments VALUES(?,?,?,?,?)", code, key, q.Name, expiry, peer)
+		if _, e = tx.Exec("INSERT INTO enrollments VALUES(?,?,?,?,?)", code, key, q.Name, expiry, peer); e != nil {
+			return nil, e
+		}
+		var paired string
+		if proof := r.Header.Get(pairedHeader); bearerRE.MatchString(proof) {
+			if e = tx.QueryRow("SELECT label FROM paired_cli WHERE credential_hash=? AND paired_at IS NOT NULL", hash(proof)).Scan(&paired); e != nil && !errors.Is(e, sql.ErrNoRows) {
+				return nil, e
+			}
+		}
+		_, e = tx.Exec("INSERT OR REPLACE INTO enrollment_requesters VALUES(?,?,?)", code, claimedMachine(q.Host), paired)
 	} else if e == nil && name != q.Name {
 		return nil, failure{409, "Enrollment name mismatch"}
 	}
@@ -163,6 +206,9 @@ func (s *server) approve(_ http.ResponseWriter, r *http.Request) (any, error) {
 	defer tx.Rollback()
 	var key string
 	if e = tx.QueryRow("DELETE FROM enrollments WHERE code=? AND name=? AND expires>? RETURNING key", strings.ToUpper(q.Code), q.Name, now()).Scan(&key); e != nil {
+		if errors.Is(e, sql.ErrNoRows) {
+			return nil, enrollmentEnded
+		}
 		return nil, e
 	}
 	if *q.Approve {
@@ -175,7 +221,7 @@ func (s *server) approve(_ http.ResponseWriter, r *http.Request) (any, error) {
 			return nil, e
 		}
 		if n == 0 {
-			return nil, failure{409, "Inbox already assigned"}
+			return nil, failure{409, nameTaken}
 		}
 	}
 	if !*q.Approve {

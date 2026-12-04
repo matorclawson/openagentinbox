@@ -172,9 +172,7 @@ export default function Home() {
     [credential, key] = useState("");
   const [attachment,setAttachment]=useState<File|null>(null);
   const [draft, write] = useState({ to: "", subject: "", body: "", key: "",intent:"fyi",replyTo:"" });
-  const [pending, setPending] = useState<{ name: string; code: string } | null>(
-    null,
-  );
+  const [linked, setLinked] = useState("");
   const {data:live,connection}=useWorkspace(s?.name);
   const agentNames=live?.agents.map(([name])=>name)??acc?.agents??[];
   const newest=live?.cursor;
@@ -203,12 +201,7 @@ export default function Home() {
       const c = sessionStorage.getItem("enrollment");
       if (c) {
         navigate("/agents", true);
-        try {
-          setPending(await api("desk/enrollment/" + encodeURIComponent(c)));
-        } catch (e) {
-          sessionStorage.removeItem("enrollment");
-          throw e;
-        }
+        setLinked(c);
       }
     }
   }
@@ -645,46 +638,16 @@ export default function Home() {
               {acc.email_domain&&<p>Internet email addresses use <code>inbox-name@{acc.email_domain}</code>.</p>}
               <AddressEditor/>
               <RevokeList/>
-              {live&&<EnrollmentQueue data={live}/>}
-              {pending && (
-                <section className="card detail">
-                  <h2>Enroll {pending.name}?</h2>
-                  <p>
-                    Match this code to the one shown by your agent:{" "}
-                    <code>{pending.code}</code>. Approval gives it this inbox
-                    and permission to message other inboxes here.
-                  </p>
-                  <div>
-                    {[true, false].map((approve) => (
-                      <button
-                        key={String(approve)}
-                        disabled={busy}
-                        className={approve ? "primary" : ""}
-                        onClick={() =>
-                          void task(async () => {
-                            await api("desk/enrollment", {
-                              name: pending.name,
-                              code: pending.code,
-                              approve,
-                            });
-                            setPending(null);
-                            sessionStorage.removeItem("enrollment");
-                            history.replaceState(null, "", "/agents");
-                            accounts(await api("desk/accounts"));
-                            say(
-                              approve
-                                ? "Agent enrolled."
-                                : "Request dismissed.",
-                            );
-                          })
-                        }
-                      >
-                        {approve ? "Approve enrollment" : "Dismiss"}
-                      </button>
-                    ))}
-                  </div>
-                </section>
-              )}
+              {live&&<EnrollmentQueue
+                data={live}
+                linked={linked}
+                closeLinked={() => {
+                  setLinked("");
+                  sessionStorage.removeItem("enrollment");
+                  history.replaceState(null, "", "/agents");
+                }}
+                changed={async () => accounts(await api("desk/accounts"))}
+              />}
               <p>
                 Give a harness its own inbox and access token. A fresh agent can
                 follow the{" "}

@@ -8,7 +8,7 @@ import {
   stat,
 } from "node:fs/promises";
 import { createInterface } from "node:readline";
-import { homedir } from "node:os";
+import { homedir, hostname } from "node:os";
 import { join, dirname } from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
 const usage =
@@ -114,7 +114,7 @@ async function run() {
       );
     return r.json();
   }
-  if (cmd === "join") return api("enroll", { name: p.name });
+  if (cmd === "join") return api("enroll", { name: p.name, host: hostname() });
   if (cmd === "inbox" && args.length <= 1)
     return api(
       "inbox" + (args[0] ? "?before=" + encodeURIComponent(args[0]) : ""),

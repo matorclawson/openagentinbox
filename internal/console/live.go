@@ -178,7 +178,7 @@ func (s *server) workspace(_ http.ResponseWriter, r *http.Request) (any, error) 
 		"overdue":    "SELECT r.id,r.seat,r.due,r.state FROM mail_receipts r WHERE r.due IS NOT NULL AND r.escalated=r.due ORDER BY r.due LIMIT 100",
 		"onboarding": "SELECT o.name,c.label,o.owner,o.verified,o.expires,o.problem,o.host FROM onboarding o JOIN paired_cli c ON c.id=o.host ORDER BY o.issued DESC,o.name LIMIT 512",
 		"clients":    "SELECT id,label,deadline,coalesce(paired_at,0),(SELECT count(*) FROM roster WHERE host=paired_cli.id AND expires>?1) FROM paired_cli WHERE paired_at IS NOT NULL OR deadline>?1 ORDER BY rowid DESC",
-		"pending":    "SELECT name,code,expires,peer FROM enrollments WHERE expires>?1 ORDER BY expires,code",
+		"pending":    "SELECT e.name,e.code,e.expires,e.peer,coalesce(r.machine,''),coalesce(r.paired,'') FROM enrollments e LEFT JOIN enrollment_requesters r ON r.code=e.code WHERE e.expires>?1 ORDER BY e.expires,e.code",
 		"agents":     "SELECT address,key IS NOT NULL,box FROM agents JOIN addresses ON box=name AND current=1 ORDER BY address",
 		"activity":   "SELECT kind,name,at FROM lifecycle ORDER BY id DESC LIMIT 12",
 		"counters":   "SELECT a.address FROM count_readers c JOIN addresses a ON a.box=c.box AND a.current=1 ORDER BY a.address",
@@ -243,7 +243,7 @@ func (s *server) batch(_ http.ResponseWriter, r *http.Request) (any, error) {
 		var key string
 		if e = tx.QueryRow("DELETE FROM enrollments WHERE code=? AND name=? AND expires>? RETURNING key", item.Code, item.Name, now()).Scan(&key); e != nil {
 			if errors.Is(e, sql.ErrNoRows) {
-				return nil, failure{409, "Queue changed. Review the current requests."}
+				return nil, failure{409, item.Name + ": this enrollment request has expired or was already handled. Nothing was changed; review the current requests."}
 			}
 			return nil, e
 		}
@@ -257,7 +257,7 @@ func (s *server) batch(_ http.ResponseWriter, r *http.Request) (any, error) {
 				return nil, e
 			}
 			if n != 1 {
-				return nil, failure{409, "Name already in use. Review the queue."}
+				return nil, failure{409, item.Name + ": " + nameTaken + " Nothing was changed."}
 			}
 		} else {
 			if _, e = tx.Exec("INSERT INTO lifecycle(kind,name) VALUES('Request dismissed',?)", item.Name); e != nil {
