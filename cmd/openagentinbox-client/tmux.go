@@ -24,8 +24,10 @@ var (
 	paneWorking = regexp.MustCompile(`esc to interrupt|Working \(`)
 	// A terminal drops the space after an empty prompt, and some harnesses use a no-break space.
 	paneInput = regexp.MustCompile(`^\s*[❯›](?:[\s\p{Zs}](.*))?$`)
-	// The line that opens and closes a boxed editor.
-	paneRule = regexp.MustCompile(`^\s*[─━]{10,}`)
+	// A line that could be taken for the edge of a boxed editor, and one that is: a
+	// plain rule from the first column.
+	paneRuleLike = regexp.MustCompile(`^\s*[─━]{10,}`)
+	paneRule     = regexp.MustCompile(`^[─━]{10,}$`)
 	// A colour or weight change in a captured line.
 	paneStyle = regexp.MustCompile("\x1b\\[([0-9;:]*)m")
 	// The count differs between a notice left waiting and the next one.
@@ -138,24 +140,33 @@ func promptRow(lines []paneLine) int {
 }
 
 // editor returns every row of the input box that the last prompt line opens. Two
-// shapes are known, those of Claude Code and Codex. Anything else is not
-// recognized, because the end of what a person has typed cannot then be told.
+// shapes are known, those of Claude Code and Codex. Anything else, and anything
+// that could be read two ways, is not recognized, because the end of what a
+// person has typed cannot then be told.
 func editor(lines []paneLine) ([]paneLine, bool) {
 	i := promptRow(lines)
-	if i < 1 {
+	// Both draw the sign in the first column and indent what continues below it.
+	if i < 1 || strings.TrimLeftFunc(lines[i].text, unicode.IsSpace) != lines[i].text {
 		return nil, false
 	}
-	if strings.HasPrefix(strings.TrimLeftFunc(lines[i].text, unicode.IsSpace), "❯") {
-		// A box between two rules.
-		if !paneRule.MatchString(lines[i-1].text) {
-			return nil, false
-		}
+	if strings.HasPrefix(lines[i].text, "❯") {
+		// A box between two plain rules of one length. Only one line below the
+		// prompt may look like a rule at all: with another, one of them was typed.
+		above := strings.TrimRightFunc(lines[i-1].text, unicode.IsSpace)
+		end := -1
 		for j := i + 1; j < len(lines); j++ {
-			if paneRule.MatchString(lines[j].text) {
-				return lines[i:j], true
+			if paneRuleLike.MatchString(lines[j].text) {
+				if end >= 0 {
+					return nil, false
+				}
+				end = j
 			}
 		}
-		return nil, false
+		if !paneRule.MatchString(above) || end < 0 || len(lines)-end-1 > 4 ||
+			strings.TrimRightFunc(lines[end].text, unicode.IsSpace) != above {
+			return nil, false
+		}
+		return lines[i:end], true
 	}
 	// Rows from a blank line to the next one, then a footer of a few indented lines
 	// that ends the screen. A blank row typed into the box breaks that shape.
