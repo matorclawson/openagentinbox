@@ -2,9 +2,11 @@
 # Rehearse going back AFTER a successful upgrade: upgrade, write mail, point `active` at the
 # previous release, restart, use that mail on the previous release, then upgrade again.
 # For a pair of releases with the same store schema, or one whose upgrade only adds objects you
-# name: INBOX_ADDED_SCHEMA="NAME NAME ...". It stops before switching back if the upgrade
-# changed or removed any schema object or user_version, added an object that is not named, or
-# did not add one that is. When count_readers is named, it also rehearses a mail count grant:
+# list: INBOX_ADDED_SCHEMA="TYPE:NAME:DIGEST ...", where DIGEST fixes the object's table and
+# SQL. It stops before switching back if the upgrade changed or removed any schema object or
+# user_version, added an object that is not listed exactly, or did not add one that is; the
+# failure lists the entries it saw, to be checked against the candidate's source before they
+# are used. When the table count_readers is listed, it also rehearses a mail count grant:
 # the grant must work on the candidate, stay unserved on the previous release, and work again
 # after the second upgrade; on a fresh store, a credential replaced on the previous release
 # must have ended its grant.
@@ -25,8 +27,8 @@
 # stay on it. This script cannot do that. Record the destruction, with its time.
 #
 # What "preserved" means. Every row present before the first upgrade (before the throwaway
-# agents are added, on a copy) must still exist, both after switching back and after upgrading
-# again, with the same values. This covers every ordinary table in the store, including ones
+# agents are added, on a copy) must still exist after the upgrade, after switching back and
+# after upgrading again, with the same values. This covers every ordinary table in the store, including ones
 # this script does not know about, with these exceptions:
 #   not compared (derived indexes, change feeds, rate counters or short-lived): see SKIP below,
 #     and the search index and other virtual tables;
@@ -54,8 +56,10 @@ for p in /opt/openagentinbox /var/lib/openagentinbox /etc/systemd/system/openage
 done
 seed=${INBOX_SEED_STORE:-}
 added=${INBOX_ADDED_SCHEMA:-}
-[[ $added =~ ^[a-z0-9_\ ]*$ ]] || die 'INBOX_ADDED_SCHEMA must be a space-separated list of schema object names'
-grants=; [[ " $added " != *' count_readers '* ]] || grants=yes
+for entry in $added; do
+  [[ $entry =~ ^(table|index|trigger|view):[a-z0-9_]+:[0-9a-f]{64}$ ]] || die 'each INBOX_ADDED_SCHEMA entry must be TYPE:NAME:DIGEST'
+done
+grants=; [[ " $added " != *' table:count_readers:'* ]] || grants=yes
 offline(){
   [[ -n $seed ]] || return 0
   local links others
@@ -117,9 +121,11 @@ def to(who): return s["names"][who]
 
 def counts_status(who):
     try:
-        call("/api/agent/mail-counts", token=s["tokens"][who])
+        body = call("/api/agent/mail-counts", token=s["tokens"][who])[0]
     except HTTPError as e:
         return e.code
+    need(set(body) == {"at", "mailboxes"} and all(set(r) == {"name", "unread", "pending", "oldest_pending_at"} for r in body["mailboxes"])
+         and to("editor") in {r["name"] for r in body["mailboxes"]}, "unexpected mail count response")
     return 200
 def owner(): return call("/api/login", {"username": "owner", "password": password})[1]["Set-Cookie"].split(";")[0]
 
@@ -160,7 +166,7 @@ elif phase == "previous":
     s["m3"] = send("writer", letter(to("editor"), "new mail after switching back"))
     need(s["m3"] in inbox("editor"), "new mail not delivered")
     if s.get("grants"):
-        need(counts_status("editor") != 200, "the previous release served mail counts")
+        need(counts_status("editor") == 404, "the previous release did not answer 404 for mail counts")
         if "monitor" in s["tokens"]:
             s["tokens"]["monitor"] = call("/api/desk/rotate", {"name": "monitor"}, cookie=owner())[0]["credential"]
 elif phase == "again":
@@ -257,12 +263,12 @@ import json, sys
 before, after = (json.load(open(p)) for p in sys.argv[1:3])
 named = set(sys.argv[3].split())
 old, new = before["objects"], after["objects"]
+extra = {"%s:%s:%s" % (*k.split(" ", 1), new[k]) for k in set(new) - set(old)}
 problems = []
 if before["user_version"] != after["user_version"]: problems.append("user_version changed")
 problems += ["changed or removed: " + k for k in sorted(old) if new.get(k) != old[k]]
-extra = {k.split(" ", 1)[1] for k in set(new) - set(old)}
-problems += ["added but not named: " + n for n in sorted(extra - named)]
-problems += ["named but not added: " + n for n in sorted(named - extra)]
+problems += ["added but not listed: " + n for n in sorted(extra - named)]
+problems += ["listed but not added: " + n for n in sorted(named - extra)]
 sys.exit("; ".join(problems) if problems else 0)
 PY
 cat > "$work/compare.py" <<'PY'
@@ -353,7 +359,10 @@ printed=$(sed -n 's/.*Previous release retained at \([^ ]*\)\. Pre-upgrade copy.
 [[ $printed == "$before" ]] || die 'installer did not print the previous release path'
 snapshot "$work/rows.upgraded" || die 'could not read the upgraded store'
 schema_problems=$(python3 -I "$work/schema.py" "$work/rows.started" "$work/rows.upgraded" "$added" 2>&1) ||
-  { echo "$schema_problems" >&2; die 'the upgrade changed the store schema other than by the named additions'; }
+  { echo "$schema_problems" >&2; die 'the upgrade changed the store schema other than by the listed additions'; }
+# Before anything else writes: the upgrade and the candidate's start must have kept every row.
+row_problems=$(python3 -I "$work/compare.py" "$work/rows.before" "$work/rows.upgraded" 2>&1) ||
+  { echo "$row_problems" >&2; die 'rows not preserved by the upgrade'; }
 python3 -I "$work/mail.py" "$work/state.json" candidate
 if [[ -n $grants ]]; then
   step 'granting mail counts on the candidate'
@@ -405,5 +414,5 @@ fi
 permitted='deadline marks on mail receipts; alert notices'
 [[ -n $seed ]] || permitted+='; read and answer marks and list cursors on the test mail'
 phase='done'
-printf '{"schema":"openagentinbox.switch-back/v2","status":"pass",%s,%s,"preserved":"rows present before the first upgrade, at both boundaries; see the script for excluded tables","permitted_changes":"%s","previous_version":"%s","candidate_version":"%s","previous_installer_sha256":"%s","candidate_installer_sha256":"%s","arch":"%s"}\n' \
+printf '{"schema":"openagentinbox.switch-back/v2","status":"pass",%s,%s,"preserved":"rows present before the first upgrade, after the upgrade, after switching back and after upgrading again; see the script for excluded tables","permitted_changes":"%s","previous_version":"%s","candidate_version":"%s","previous_installer_sha256":"%s","candidate_installer_sha256":"%s","arch":"%s"}\n' \
   "$store_fields" "$schema_fields" "$permitted" "$old" "$new" "$previous_sha" "$candidate_sha" "$(uname -m)"
