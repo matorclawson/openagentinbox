@@ -1,6 +1,6 @@
 // The tmux adapter types a notice into the session that carries an agent's name.
-// It types only at a prompt it recognizes and finds empty, and presses Enter only
-// while that prompt still holds the notice and nothing else.
+// It types only into an input box it recognizes whole and finds empty, and presses
+// Enter only while that box holds the notice and nothing else.
 package main
 
 import (
@@ -24,6 +24,8 @@ var (
 	paneWorking = regexp.MustCompile(`esc to interrupt|Working \(`)
 	// A terminal drops the space after an empty prompt, and some harnesses use a no-break space.
 	paneInput = regexp.MustCompile(`^\s*[❯›](?:[\s\p{Zs}](.*))?$`)
+	// The line that opens and closes a boxed editor.
+	paneRule = regexp.MustCompile(`^\s*[─━]{10,}`)
 	// A colour or weight change in a captured line.
 	paneStyle = regexp.MustCompile("\x1b\\[([0-9;:]*)m")
 	// The count differs between a notice left waiting and the next one.
@@ -93,7 +95,8 @@ func readLine(captured string) paneLine {
 	return paneLine{text.String(), solid.String()}
 }
 
-// screen is the last lines of a pane that hold anything.
+// screen is the lower part of a pane, blank lines included, without those below
+// the last line that holds anything.
 func (t tmuxServer) screen(ctx context.Context, pane string) ([]paneLine, error) {
 	out, e := t.run(ctx, "capture-pane", "-p", "-e", "-t", pane)
 	if e != nil {
@@ -101,27 +104,87 @@ func (t tmuxServer) screen(ctx context.Context, pane string) ([]paneLine, error)
 	}
 	var lines []paneLine
 	for _, captured := range strings.Split(out, "\n") {
-		if line := readLine(captured); strings.TrimSpace(line.text) != "" {
-			lines = append(lines, line)
+		lines = append(lines, readLine(captured))
+	}
+	for len(lines) > 0 && lines[len(lines)-1].blank() {
+		lines = lines[:len(lines)-1]
+	}
+	return lines[max(0, len(lines)-40):], nil
+}
+
+func (l paneLine) blank() bool { return strings.TrimFunc(l.text, unicode.IsSpace) == "" }
+
+// foot is the text of the last few lines that hold anything, where a harness says
+// what it is doing.
+func foot(lines []paneLine) string {
+	var last []string
+	for i := len(lines) - 1; i >= 0 && len(last) < 6; i-- {
+		if !lines[i].blank() {
+			last = append(last, lines[i].text)
 		}
 	}
-	return lines[max(0, len(lines)-12):], nil
+	slices.Reverse(last)
+	return strings.Join(last, "\n")
 }
 
-// foot is the text of the last few lines, where a harness says what it is doing.
-func foot(lines []paneLine) string {
-	var b strings.Builder
-	for _, line := range lines[max(0, len(lines)-6):] {
-		b.WriteString(line.text + "\n")
+// promptRow is the last line that begins with a prompt sign.
+func promptRow(lines []paneLine) int {
+	for i := len(lines) - 1; i >= 0; i-- {
+		if paneInput.MatchString(lines[i].text) {
+			return i
+		}
 	}
-	return b.String()
+	return -1
 }
 
-// What the input line, the last line that begins with a prompt sign, holds.
+// editor returns every row of the input box that the last prompt line opens. Two
+// shapes are known, those of Claude Code and Codex. Anything else is not
+// recognized, because the end of what a person has typed cannot then be told.
+func editor(lines []paneLine) ([]paneLine, bool) {
+	i := promptRow(lines)
+	if i < 1 {
+		return nil, false
+	}
+	if strings.HasPrefix(strings.TrimLeftFunc(lines[i].text, unicode.IsSpace), "❯") {
+		// A box between two rules.
+		if !paneRule.MatchString(lines[i-1].text) {
+			return nil, false
+		}
+		for j := i + 1; j < len(lines); j++ {
+			if paneRule.MatchString(lines[j].text) {
+				return lines[i:j], true
+			}
+		}
+		return nil, false
+	}
+	// Rows from a blank line to the next one, then a footer of a few indented lines
+	// that ends the screen. A blank row typed into the box breaks that shape.
+	if !lines[i-1].blank() {
+		return nil, false
+	}
+	for j := i + 1; j < len(lines); j++ {
+		if !lines[j].blank() {
+			continue
+		}
+		footer := lines[j+1:]
+		if len(footer) < 1 || len(footer) > 3 {
+			return nil, false
+		}
+		for _, line := range footer {
+			if line.blank() || !strings.HasPrefix(line.text, "  ") {
+				return nil, false
+			}
+		}
+		return lines[i:j], true
+	}
+	return nil, false
+}
+
+// What the input box holds.
 type inputState int
 
 const (
-	noPrompt  inputState = iota // nothing recognized as an input line
+	noPrompt  inputState = iota // no input box recognized
 	empty                       // nothing, or only a faint suggestion
 	ourNotice                   // this notice and nothing else, whatever its count
 	otherText                   // anything else: someone's words
@@ -137,36 +200,32 @@ func squeeze(s string) string {
 	return noticeCount.ReplaceAllString(s, "[mail]new:")
 }
 
-// input reads the input line. A long notice wraps, so the lines below it count as
-// long as they continue the notice exactly.
+// input reads the whole input box. Every row of it counts.
 func input(lines []paneLine, notice string) inputState {
-	for i := len(lines) - 1; i >= 0; i-- {
-		if paneInput.FindStringSubmatch(lines[i].text) == nil {
-			continue
-		}
-		typed := ""
-		if m := paneInput.FindStringSubmatch(lines[i].solid); m != nil {
-			typed = strings.TrimFunc(m[1], unicode.IsSpace)
-		} else if strings.TrimSpace(lines[i].solid) != "" {
+	rows, ok := editor(lines)
+	if !ok {
+		return noPrompt
+	}
+	var typed strings.Builder
+	if m := paneInput.FindStringSubmatch(rows[0].solid); m != nil {
+		typed.WriteString(m[1])
+	} else {
+		typed.WriteString(rows[0].solid)
+	}
+	for _, row := range rows[1:] {
+		// An empty row below the prompt is a line someone added.
+		if row.blank() {
 			return otherText
 		}
-		if typed == "" {
-			return empty
-		}
-		want, have := squeeze(notice), squeeze(typed)
-		for _, below := range lines[i+1:] {
-			next := squeeze(typed + below.text)
-			if have == want || !strings.HasPrefix(want, next) {
-				break
-			}
-			typed, have = typed+below.text, next
-		}
-		if have == want {
-			return ourNotice
-		}
-		return otherText
+		typed.WriteString(row.solid)
 	}
-	return noPrompt
+	switch squeeze(typed.String()) {
+	case "":
+		return empty
+	case squeeze(notice):
+		return ourNotice
+	}
+	return otherText
 }
 
 // refused is why a screen cannot be typed into or have Enter pressed on it now.
@@ -200,7 +259,7 @@ func (t tmuxServer) wake(ctx context.Context, session, notice string) (detail st
 	line := noticePrefix + strings.Join(strings.Fields(notice), " ")
 	switch input(lines, line) {
 	case noPrompt:
-		return "no input prompt recognized", wakeRefusal{"busy"}
+		return "no input box recognized", wakeRefusal{"busy"}
 	case otherText:
 		return "text at the prompt", wakeRefusal{"busy"}
 	case ourNotice:
@@ -234,32 +293,30 @@ func (t tmuxServer) wake(ctx context.Context, session, notice string) (detail st
 		if paneWorking.MatchString(foot(lines)) {
 			return detail, nil
 		}
-		switch input(lines, line) {
-		case ourNotice:
+		if input(lines, line) == ourNotice {
 			if reason, marker := refused(lines); reason != "" {
 				return "typed, then " + marker, wakeRefusal{"not-submitted"}
 			}
-		case otherText:
-			// Words added to the notice are theirs to send; other words mean it was taken.
-			if holdsNotice(lines) {
-				return "text added after the notice", wakeRefusal{"not-submitted"}
-			}
-			return detail, nil
-		default:
-			return detail, nil
+			continue
 		}
+		// A notice still on the prompt line with more around it is theirs to send;
+		// otherwise it was taken.
+		if holdsNotice(lines) {
+			return "text added after the notice", wakeRefusal{"not-submitted"}
+		}
+		return detail, nil
 	}
 	return "typed and not taken", wakeRefusal{"not-submitted"}
 }
 
-// holdsNotice says whether the input line still begins with a notice.
+// holdsNotice says whether the last prompt line still begins with a notice.
 func holdsNotice(lines []paneLine) bool {
-	for i := len(lines) - 1; i >= 0; i-- {
-		if m := paneInput.FindStringSubmatch(lines[i].text); m != nil {
-			return strings.HasPrefix(strings.TrimFunc(m[1], unicode.IsSpace), strings.TrimSpace(noticePrefix))
-		}
+	i := promptRow(lines)
+	if i < 0 {
+		return false
 	}
-	return false
+	m := paneInput.FindStringSubmatch(lines[i].text)
+	return strings.HasPrefix(strings.TrimFunc(m[1], unicode.IsSpace), strings.TrimSpace(noticePrefix))
 }
 
 // findTmux looks where tmux is usually installed as well as on PATH, because a

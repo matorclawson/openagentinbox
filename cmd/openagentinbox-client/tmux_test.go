@@ -5,7 +5,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 )
@@ -30,7 +29,7 @@ func TestTmuxWakeAgainstARealServer(t *testing.T) {
 	pane := tmuxServer{binary, filepath.Join(dir, "s")}
 	script := filepath.Join(dir, "prompt")
 	taken := filepath.Join(dir, "taken")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\nwhile printf '\\342\\235\\257 ' && IFS= read -r line; do printf '%s\\n' \"$line\" >> "+shellQuote(taken)+"; done\n"), 0o700); err != nil {
+	if err := os.WriteFile(script, []byte(boxedPrompt(shellQuote(taken))), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	for _, session := range []string{"two_b-more", "two_b"} {
@@ -53,7 +52,7 @@ func TestTmuxWakeAgainstARealServer(t *testing.T) {
 	}
 	for end := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 		screen, err := pane.screen(t.Context(), "=two_b:")
-		if err == nil && len(screen) > 0 && strings.HasPrefix(screen[len(screen)-1].text, "❯") {
+		if _, ok := editor(screen); err == nil && ok {
 			break
 		}
 		if time.Now().After(end) {
@@ -86,4 +85,14 @@ func TestTmuxWakeAgainstARealServer(t *testing.T) {
 	if _, err := pane.wake(t.Context(), "two", notice); err == nil {
 		t.Fatal("woke a session by a prefix of its name")
 	}
+}
+
+// A shell prompt drawn as a box between two rules, with the cursor left inside it.
+func boxedPrompt(taken string) string {
+	return `#!/bin/sh
+rule='────────────────────'
+while printf '\033[H\033[2J%s\n\342\235\257 \n%s\n  footer\033[2;3H' "$rule" "$rule" && IFS= read -r line; do
+	printf '%s\n' "$line" >> ` + taken + `
+done
+`
 }
