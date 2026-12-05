@@ -56,6 +56,7 @@ verify-web: check-web-venue
 conformance:
 	mkdir -p build/conformance
 	go build -o build/conformance/ ./cmd/openagentinbox-client ./cmd/openagentinboxd
+	$(PYTHON) tests/conformance-runner.py
 	$(PYTHON) scripts/conformance.py --client go=build/conformance/openagentinbox-client --daemon build/conformance/openagentinboxd
 
 # The harness integration checks need the Python MCP SDK in $(PYTHON)'s environment:

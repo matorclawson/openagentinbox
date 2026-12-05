@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""The contract runner must fail a case it did not check. Standard library only."""
+import importlib.util
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parent.parent
+spec = importlib.util.spec_from_file_location("conformance", ROOT / "scripts" / "conformance.py")
+conformance = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(conformance)
+
+# A stand-in client: the first argument says how it misbehaves, the second is the server.
+CLIENT = """
+import socket, sys
+from http.client import HTTPConnection
+from urllib.parse import urlsplit
+mode, origin = sys.argv[1], sys.argv[2]
+server = urlsplit(origin)
+if mode in ("GET", "PUT", "DELETE", "HEAD", "BREW", "bytes-body"):
+    connection = HTTPConnection(server.hostname, server.port, timeout=10)
+    if mode == "bytes-body":
+        connection.request("POST", "/x", body=b'"\\xff"')
+    else:
+        connection.request(mode, "/x")
+    connection.getresponse().read()
+elif mode == "garbage":
+    with socket.create_connection((server.hostname, server.port)) as raw:
+        raw.sendall(b"not a request line at all\\r\\n\\r\\n")
+        raw.recv(1024)
+elif mode == "bytes-out":
+    sys.stdout.buffer.write(b"\\xff")
+elif mode == "unended-line":
+    sys.stdout.write("1")
+"""
+
+
+def run(behaviour, /, **more):
+    return {"run": [behaviour, "${origin}"], **more}
+
+
+class Runner(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.client = self.root / "client"
+        self.client.write_text(f"#!{sys.executable}\n{CLIENT}", encoding="utf-8")
+        self.client.chmod(0o700)
+
+    def case(self, text):
+        path = self.root / "case.json"
+        path.write_text(text if isinstance(text, str) else json.dumps(text), encoding="utf-8")
+        conformance.run_case(path, str(self.client), str(self.client), None)
+
+    def refused(self, reason, *steps, spec=None):
+        with self.assertRaisesRegex(conformance.Failed, reason):
+            self.case(spec if spec is not None else {"about": "x", "steps": list(steps)})
+
+    def test_a_correct_case_passes(self):
+        self.case({"about": "x", "steps": [run("quiet", stdout=""), run("GET", answers=[{"text": "{}"}],
+                  requests=[{"method": "GET", "target": "/x"}])]})
+
+    def test_a_case_that_checks_nothing(self):
+        self.refused("needs steps")
+        self.refused("needs steps", {"keep": ["a"]})
+        self.refused("missing fields", spec={"steps": [run("quiet")]})
+
+    def test_anything_that_would_be_ignored(self):
+        self.refused("unknown fields", run("quiet", stdot="x"))
+        self.refused("unknown fields", run("quiet", mode="0600"))
+        self.refused("exactly one kind", {**run("quiet"), "file": "a"})
+        self.refused("unknown fields", run("quiet"), {"file": "a", "absnet": True})
+        self.refused("stands alone", run("quiet"), {"file": "a", "absent": False})
+        self.refused("stands alone", run("quiet"), {"file": "a", "absent": True, "mode": "0600"})
+        self.refused("unknown fields", run("quiet", answers=[{"body": "x"}]))
+        self.refused("only one of", run("quiet", answers=[{"json": 1, "text": "1"}]))
+        self.refused("unknown fields", run("quiet", requests=[{"method": "GET", "target": "/x", "bearers": "t"}]))
+        self.refused("only one of", run("quiet", requests=[{"method": "GET", "target": "/x", "json": 1, "body": "1"}]))
+        self.refused("unknown fields", run("quiet", stdin=[{"fill": "a", "count": 1, "times": 2}]))
+        self.refused("never kept", run("quiet"), {"kept": ["a"]})
+        self.refused("needs a list", run("quiet"), {"keep": []})
+        self.refused("needs a value", run("quiet", stderr_has=""))
+        self.refused("api steps", run("quiet"), {"api": "health"})
+        self.refused("unknown action", run("quiet"), {"do": "swap"})
+        self.refused("matcher needs", run("quiet", stdout={"$save": "x"}))
+        self.refused("unknown matcher", run("quiet", stdout={"$mach": "x"}))
+        self.refused("appears twice", spec='{"about": "x", "steps": [{"run": [], "exit": 1, "exit": 0}]}')
+
+    def test_every_request_counts(self):
+        for method in ("GET", "PUT", "DELETE", "HEAD", "BREW"):
+            with self.subTest(method):
+                self.refused("sent 1 requests", run(method))
+        self.refused("sent 1 requests", run("garbage"))
+
+    def test_text_is_exact(self):
+        self.refused("not UTF-8", run("bytes-out", stdout="�"))
+        self.refused("not UTF-8", run("bytes-body", answers=[{"text": "{}"}],
+                     requests=[{"method": "POST", "target": "/x", "body": '"�"'}]))
+        self.refused("not ended", run("unended-line", stdout_lines=[1]))
+
+
+if __name__ == "__main__":
+    unittest.main()

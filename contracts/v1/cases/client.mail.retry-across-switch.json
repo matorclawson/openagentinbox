@@ -10,6 +10,7 @@
    "json": {
     "$has": {
      "credential": {
+      "$any": true,
       "$save": "writer_token"
      }
     }
@@ -23,6 +24,7 @@
    "json": {
     "$has": {
      "credential": {
+      "$any": true,
       "$save": "editor_token"
      }
     }
@@ -61,6 +63,7 @@
    "stdout_json": {
     "$has": {
      "id": {
+      "$any": true,
       "$save": "id"
      }
     }

@@ -47,6 +47,11 @@ names no body must have none. `stdin` and a written `text` may be a list of stri
 Values compare exactly, with their JSON types. The matchers are `{"$match": REGEX}` (the whole string), `{"$any": true}`,
 `{"$has": {...}}` (these fields at least) and `"$save": NAME` beside any of them.
 
+A case is checked whole before it runs: it needs steps that run the client, and an unknown or misplaced field, an
+expectation that would be ignored or a repeated name fails it. The scripted server records a request of any method, and
+a malformed one, so "no request" means none. Compared text must be UTF-8. `tests/conformance-runner.py` holds the
+runner to this.
+
 ## Cases
 
 | area | covers |

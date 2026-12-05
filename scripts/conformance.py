@@ -52,6 +52,8 @@ def match(expected, actual, names, where):
         unknown = set(expected) - {"$any", "$match", "$save", "$has"}
         if unknown:
             raise Failed(f"{where}: unknown matcher {sorted(unknown)}")
+        if not set(expected) & {"$any", "$match", "$has"}:
+            raise Failed(f"{where}: a matcher needs $any, $match or $has")
         if "$match" in expected:
             if not isinstance(actual, str) or not re.fullmatch(substitute(expected["$match"], names), actual):
                 raise Failed(f"{where}: {actual!r} does not match {expected['$match']!r}")
@@ -90,6 +92,94 @@ def parse_json(text, where):
         raise Failed(f"{where}: not JSON: {text[:200]!r}") from None
 
 
+def utf8(data, where):
+    """Exact comparisons are on text, so bytes that are not UTF-8 fail rather than turn into replacement characters."""
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise Failed(f"{where}: not UTF-8: {data[:200]!r}") from None
+
+
+# Step kind: the fields it may carry beside its own.
+STEPS = {"run": {"env", "stdin", "exit", "answers", "requests", "stdout", "stdout_json", "stdout_lines", "stderr_has"},
+         "write": {"json", "text", "mode"}, "file": {"absent", "mode", "json", "text"}, "dir": {"mode", "entries"},
+         "keep": set(), "kept": set(), "do": set(), "api": {"token", "data", "status", "json"}}
+ANSWER = {"status", "json", "text", "headers"}
+REQUEST = {"method", "target", "bearer", "paired", "headers", "json", "body"}
+
+
+def fields(value, allowed, required, where):
+    if not isinstance(value, dict):
+        raise Failed(f"{where}: expected an object")
+    if set(value) - allowed:
+        raise Failed(f"{where}: unknown fields {sorted(set(value) - allowed)}")
+    if required - set(value):
+        raise Failed(f"{where}: missing fields {sorted(required - set(value))}")
+
+
+def at_most_one(value, names, where):
+    if len(set(value) & names) > 1:
+        raise Failed(f"{where}: only one of {sorted(names)}")
+
+
+def check_text(value, where):
+    for part in value if isinstance(value, list) else [value]:
+        if not isinstance(part, str):
+            fields(part, {"fill", "count"}, {"fill", "count"}, where)
+            if not isinstance(part["fill"], str) or type(part["count"]) is not int:
+                raise Failed(f"{where}: fill is text and count a whole number")
+
+
+def validate(spec):
+    """Refuse a case before running it if any part of it would be ignored."""
+    fields(spec, {"about", "server", "steps"}, {"about", "steps"}, "case")
+    if spec.get("server", "script") not in ("script", "daemon"):
+        raise Failed("case: unknown server")
+    steps = spec["steps"]
+    if not isinstance(steps, list) or not any(isinstance(s, dict) and "run" in s for s in steps):
+        raise Failed("case: needs steps, at least one of which runs the client")
+    kept = set()
+    for number, step in enumerate(steps, 1):
+        where = f"step {number}"
+        kinds = [k for k in STEPS if isinstance(step, dict) and k in step]
+        if len(kinds) != 1:
+            raise Failed(f"{where}: needs exactly one kind, found {kinds}")
+        kind = kinds[0]
+        fields(step, STEPS[kind] | {kind}, {kind}, where)
+        if kind == "run":
+            if not isinstance(step["run"], list) or not all(isinstance(a, str) for a in step["run"]):
+                raise Failed(f"{where}: run is a list of arguments")
+            if type(step.get("exit", 0)) is not int:
+                raise Failed(f"{where}: exit is a whole number")
+            if "stderr_has" in step and not (isinstance(step["stderr_has"], str) and step["stderr_has"]):
+                raise Failed(f"{where}: stderr_has needs a value")
+            check_text(step.get("stdin", ""), where)
+            for answer in step.get("answers", []):
+                fields(answer, ANSWER, set(), where + " answer")
+                at_most_one(answer, {"json", "text"}, where + " answer")
+            for request in step.get("requests", []):
+                fields(request, REQUEST, {"method", "target"}, where + " request")
+                at_most_one(request, {"json", "body"}, where + " request")
+        elif kind == "write":
+            if len(set(step) & {"json", "text"}) != 1:
+                raise Failed(f"{where}: write needs json or text")
+            if "text" in step:
+                check_text(step["text"], where)
+        elif kind == "file" and "absent" in step and (step["absent"] is not True or len(step) != 2):
+            raise Failed(f"{where}: absent is true and stands alone")
+        elif kind in ("keep", "kept"):
+            if not isinstance(step[kind], list) or not step[kind]:
+                raise Failed(f"{where}: {kind} needs a list of files")
+            if kind == "keep":
+                kept.update(step[kind])
+            elif set(step[kind]) - kept:
+                raise Failed(f"{where}: {sorted(set(step[kind]) - kept)} were never kept")
+        elif kind == "do" and step["do"] != "switch":
+            raise Failed(f"{where}: unknown action {step['do']!r}")
+        elif kind == "api" and spec.get("server") != "daemon":
+            raise Failed(f"{where}: api steps need a daemon case")
+
+
 def build_text(spec, names):
     """A text is a string, or a list of strings and {"fill": CHARACTER, "count": N} parts."""
     parts = spec if isinstance(spec, list) else [spec]
@@ -101,11 +191,21 @@ class Stub:
 
     def __init__(self):
         self.answers, self.seen = [], []
+        self.accepted, self.active, self.changed = set(), 0, threading.Condition()
         stub = self
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *args):
                 pass
+
+            def __getattr__(self, name):
+                if name.startswith("do_"):
+                    return self.answer
+                raise AttributeError(name)
+
+            def send_error(self, code, message=None, explain=None):
+                stub.seen.append(("malformed", self.requestline, {}, b""))
+                super().send_error(code, message, explain)
 
             def answer(self):
                 length = int(self.headers.get("Content-Length") or 0)
@@ -124,11 +224,33 @@ class Stub:
                     self.end_headers()
                     self.wfile.write(body)
 
-            do_GET = do_POST = answer
+        class Server(ThreadingHTTPServer):
+            def process_request(self, request, address):
+                with stub.changed:
+                    stub.accepted.add(address[1])
+                    stub.active += 1
+                    stub.changed.notify_all()
+                super().process_request(request, address)
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+            def process_request_thread(self, request, address):
+                try:
+                    super().process_request_thread(request, address)
+                finally:
+                    with stub.changed:
+                        stub.active -= 1
+                        stub.changed.notify_all()
+
+        self.server = Server(("127.0.0.1", 0), Handler)
         self.origin = f"http://127.0.0.1:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def settle(self):
+        """Wait until every connection made so far has been served. Connections are accepted in order."""
+        with socket.create_connection(self.server.server_address) as sentinel:
+            port = sentinel.getsockname()[1]
+        with self.changed:
+            if not self.changed.wait_for(lambda: port in self.accepted and not self.active, TIMEOUT):
+                raise Failed("a request to the scripted server never finished")
 
     def close(self):
         self.server.shutdown()
@@ -219,7 +341,7 @@ class Case:
             origin = self.stub.origin
         self.names = {"origin": origin, "home": str(self.home), "hostname": socket.gethostname(),
                       "origin_id": hashlib.sha256(origin.encode()).hexdigest(),
-                      "version": (ROOT / "VERSION").read_text().strip()}
+                      "version": (ROOT / "VERSION").read_text(encoding="utf-8").strip()}
 
     def close(self):
         (self.daemon or self.stub).close()
@@ -231,23 +353,18 @@ class Case:
         return found
 
     def step(self, step):
-        kinds = [k for k in ("run", "write", "file", "dir", "keep", "kept", "do", "api") if k in step]
-        if len(kinds) != 1:
-            raise Failed(f"a step needs exactly one kind, found {kinds}")
-        getattr(self, "step_" + kinds[0])(step)
+        getattr(self, "step_" + next(k for k in STEPS if k in step))(step)
 
     def step_do(self, step):
-        if step["do"] != "switch":
-            raise Failed(f"unknown action {step['do']!r}")
         self.client = self.reader
 
     def step_write(self, step):
         path = self.path(step["write"])
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         if "json" in step:
-            path.write_text(json.dumps(substitute(step["json"], self.names)) + "\n")
+            path.write_bytes((json.dumps(substitute(step["json"], self.names)) + "\n").encode())
         else:
-            path.write_text(build_text(step["text"], self.names))
+            path.write_bytes(build_text(step["text"], self.names).encode())
         path.chmod(int(step.get("mode", "0600"), 8))
 
     def step_file(self, step):
@@ -261,9 +378,9 @@ class Case:
         if "mode" in step and stat.S_IMODE(path.stat().st_mode) != int(step["mode"], 8):
             raise Failed(f"{step['file']} has mode {stat.S_IMODE(path.stat().st_mode):04o}, expected {step['mode']}")
         if "json" in step:
-            match(step["json"], parse_json(path.read_text(), step["file"]), self.names, step["file"])
+            match(step["json"], parse_json(utf8(path.read_bytes(), step["file"]), step["file"]), self.names, step["file"])
         if "text" in step:
-            match(step["text"], path.read_text(), self.names, step["file"])
+            match(step["text"], utf8(path.read_bytes(), step["file"]), self.names, step["file"])
 
     def step_dir(self, step):
         path = self.path(step["dir"])
@@ -295,7 +412,7 @@ class Case:
     def step_run(self, step):
         if self.stub:
             self.stub.answers = substitute(step.get("answers", []), self.names)
-            self.stub.seen = []
+            self.stub.seen, self.stub.accepted = [], set()
         elif "answers" in step or "requests" in step:
             raise Failed("a daemon case cannot script or inspect requests")
         args = substitute(step["run"], self.names)
@@ -307,7 +424,7 @@ class Case:
         except subprocess.TimeoutExpired:
             raise Failed(f"{args[:2]} did not exit within {TIMEOUT}s") from None
         label = " ".join(args[:3])
-        stdout = done.stdout.decode("utf-8", "replace")
+        stdout = utf8(done.stdout, f"{label} stdout")
         stderr = done.stderr.decode("utf-8", "replace")
         if done.returncode != step.get("exit", 0):
             raise Failed(f"{label}: exit {done.returncode}, expected {step.get('exit', 0)}; stderr {stderr[-400:]!r}")
@@ -317,9 +434,12 @@ class Case:
         if "stdout_json" in step:
             match(step["stdout_json"], parse_json(stdout, f"{label} stdout"), self.names, f"{label} stdout")
         if "stdout_lines" in step:
-            lines = [parse_json(line, f"{label} stdout") for line in stdout.splitlines()]
+            if stdout and not stdout.endswith("\n"):
+                raise Failed(f"{label} stdout: the last line is not ended")
+            lines = [parse_json(line, f"{label} stdout") for line in stdout.split("\n")[:-1]]
             match(step["stdout_lines"], lines, self.names, f"{label} stdout")
         if self.stub:
+            self.stub.settle()
             self.check_requests(step.get("requests", []), label)
         # Standard error is text for people. A case may require a value inside it, never a sentence.
         if "stderr_has" in step:
@@ -355,18 +475,25 @@ class Case:
             for header, value in want.get("headers", {}).items():
                 match(value, headers.get(header), self.names, f"{where} {header}")
             if "json" in want:
-                match(want["json"], parse_json(body.decode("utf-8", "replace"), where), self.names, where + " body")
+                match(want["json"], parse_json(utf8(body, where), where), self.names, where + " body")
             elif "body" in want:
-                match(want["body"], body.decode("utf-8", "replace"), self.names, where + " body")
+                match(want["body"], utf8(body, where), self.names, where + " body")
             elif body:
                 raise Failed(f"{where}: unexpected body {body[:200]!r}")
 
 
+def load(path):
+    def once(pairs):
+        if len({k for k, _ in pairs}) != len(pairs):
+            raise Failed(f"{path.name}: a name appears twice in one object")
+        return dict(pairs)
+
+    return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=once)
+
+
 def run_case(path, writer, reader, daemon):
-    spec = json.loads(path.read_text())
-    unknown = set(spec) - {"about", "server", "steps"}
-    if unknown or spec.get("server", "script") not in ("script", "daemon"):
-        raise Failed(f"unknown case fields {sorted(unknown)} or server")
+    spec = load(path)
+    validate(spec)
     with tempfile.TemporaryDirectory(prefix="oai-conform-") as temp:
         case = Case(spec, writer, reader, daemon, Path(temp))
         try:
@@ -401,7 +528,10 @@ def main():
         parser.error("no cases")
     failures = total = 0
     for path in cases:
-        switches = any(s.get("do") == "switch" for s in json.loads(path.read_text())["steps"])
+        try:
+            switches = any(s.get("do") == "switch" for s in load(path)["steps"])
+        except Exception:  # the run below reports what is wrong with the case
+            switches = False
         for writer in clients:
             # Without a switch step the reader never runs, so each writer runs the case once.
             for reader in clients if switches else [writer]:
