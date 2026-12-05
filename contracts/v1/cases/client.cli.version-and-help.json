@@ -1,0 +1,25 @@
+{
+ "about": "The version is the release's. Help and no arguments succeed without a profile or a request.",
+ "steps": [
+  {
+   "run": [
+    "version"
+   ],
+   "stdout": "${version}\n"
+  },
+  {
+   "run": [
+    "help"
+   ],
+   "stdout": {
+    "$match": "(?s).+"
+   }
+  },
+  {
+   "run": [],
+   "stdout": {
+    "$match": "(?s).+"
+   }
+  }
+ ]
+}

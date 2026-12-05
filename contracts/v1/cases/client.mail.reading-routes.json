@@ -1,0 +1,385 @@
+{
+ "about": "Each reading command sends one authenticated GET with this exact target and prints the answer's bytes.",
+ "steps": [
+  {
+   "write": ".config/openagentinbox/agent.json",
+   "json": {
+    "origin": "${origin}",
+    "name": "writer",
+    "token": "ttttttttttttttttttttttttttttttttttttttttttt"
+   },
+   "mode": "0600"
+  },
+  {
+   "run": [
+    "whoami"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "text": "{\"x\": \"<a&b>\", \"n\": 1.50}"
+    }
+   ],
+   "stdout": "{\"x\": \"<a&b>\", \"n\": 1.50}",
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/whoami",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "run": [
+    "authorization"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "text": "{\"x\": \"<a&b>\", \"n\": 1.50}"
+    }
+   ],
+   "stdout": "{\"x\": \"<a&b>\", \"n\": 1.50}",
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/authorization",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "run": [
+    "inbox"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "text": "{\"x\": \"<a&b>\", \"n\": 1.50}"
+    }
+   ],
+   "stdout": "{\"x\": \"<a&b>\", \"n\": 1.50}",
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/inbox?folder=inbox",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "run": [
+    "inbox",
+    "42"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "text": "{\"x\": \"<a&b>\", \"n\": 1.50}"
+    }
+   ],
+   "stdout": "{\"x\": \"<a&b>\", \"n\": 1.50}",
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/inbox?folder=inbox&before=42",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "run": [
+    "sent"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "text": "{\"x\": \"<a&b>\", \"n\": 1.50}"
+    }
+   ],
+   "stdout": "{\"x\": \"<a&b>\", \"n\": 1.50}",
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/inbox?folder=sent",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "run": [
+    "sent",
+    "1 2&x=/"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "text": "{\"x\": \"<a&b>\", \"n\": 1.50}"
+    }
+   ],
+   "stdout": "{\"x\": \"<a&b>\", \"n\": 1.50}",
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/inbox?folder=sent&before=1+2%26x%3D%2F",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "run": [
+    "threads",
+    "inbox"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "text": "{\"x\": \"<a&b>\", \"n\": 1.50}"
+    }
+   ],
+   "stdout": "{\"x\": \"<a&b>\", \"n\": 1.50}",
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/threads?folder=inbox",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "run": [
+    "threads",
+    "sent",
+    "7"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "text": "{\"x\": \"<a&b>\", \"n\": 1.50}"
+    }
+   ],
+   "stdout": "{\"x\": \"<a&b>\", \"n\": 1.50}",
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/threads?folder=sent&before=7",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "run": [
+    "thread",
+    "root"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "text": "{\"x\": \"<a&b>\", \"n\": 1.50}"
+    }
+   ],
+   "stdout": "{\"x\": \"<a&b>\", \"n\": 1.50}",
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/threads/root",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "run": [
+    "thread",
+    "a b/c?d",
+    "9"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "text": "{\"x\": \"<a&b>\", \"n\": 1.50}"
+    }
+   ],
+   "stdout": "{\"x\": \"<a&b>\", \"n\": 1.50}",
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/threads/a%20b%2Fc%3Fd?before=9",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "run": [
+    "read",
+    "id-1"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "text": "{\"x\": \"<a&b>\", \"n\": 1.50}"
+    }
+   ],
+   "stdout": "{\"x\": \"<a&b>\", \"n\": 1.50}",
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/message/id-1",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "run": [
+    "read",
+    "a:b@c&d=e+f$g,h;i"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "text": "{\"x\": \"<a&b>\", \"n\": 1.50}"
+    }
+   ],
+   "stdout": "{\"x\": \"<a&b>\", \"n\": 1.50}",
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/message/a:b@c&d=e+f$g%2Ch%3Bi",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "run": [
+    "email-original",
+    "id-1"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "text": "{\"x\": \"<a&b>\", \"n\": 1.50}"
+    }
+   ],
+   "stdout": "{\"x\": \"<a&b>\", \"n\": 1.50}",
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/email-original/id-1",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "run": [
+    "receipt",
+    "key 1"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "text": "{\"x\": \"<a&b>\", \"n\": 1.50}"
+    }
+   ],
+   "stdout": "{\"x\": \"<a&b>\", \"n\": 1.50}",
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/receipt/key%201",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "run": [
+    "alerts"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "text": "{\"x\": \"<a&b>\", \"n\": 1.50}"
+    }
+   ],
+   "stdout": "{\"x\": \"<a&b>\", \"n\": 1.50}",
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/alerts",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "run": [
+    "mail-counts"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "text": "{\"x\": \"<a&b>\", \"n\": 1.50}"
+    }
+   ],
+   "stdout": "{\"x\": \"<a&b>\", \"n\": 1.50}",
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/mail-counts",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "run": [
+    "threads",
+    "drafts"
+   ],
+   "exit": 1
+  }
+ ]
+}

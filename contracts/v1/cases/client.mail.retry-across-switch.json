@@ -1,0 +1,132 @@
+{
+ "about": "The same command and retry key, repeated by the other implementation, answers again and adds no second message. A different message under the key is refused.",
+ "server": "daemon",
+ "steps": [
+  {
+   "api": "desk/agents",
+   "data": {
+    "name": "writer"
+   },
+   "json": {
+    "$has": {
+     "credential": {
+      "$save": "writer_token"
+     }
+    }
+   }
+  },
+  {
+   "api": "desk/agents",
+   "data": {
+    "name": "editor"
+   },
+   "json": {
+    "$has": {
+     "credential": {
+      "$save": "editor_token"
+     }
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "bind",
+    "${origin}",
+    "--token-stdin"
+   ],
+   "stdin": "${writer_token}"
+  },
+  {
+   "run": [
+    "--seat",
+    "editor",
+    "bind",
+    "${origin}",
+    "--token-stdin"
+   ],
+   "stdin": "${editor_token}"
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "send",
+    "editor",
+    "Révision",
+    "Private draft λ",
+    "11111111-2222-4333-8444-555555555555"
+   ],
+   "stdout_json": {
+    "$has": {
+     "id": {
+      "$save": "id"
+     }
+    }
+   }
+  },
+  {
+   "do": "switch"
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "send",
+    "editor",
+    "Révision",
+    "Private draft λ",
+    "11111111-2222-4333-8444-555555555555"
+   ],
+   "stdout_json": {
+    "$has": {
+     "id": "${id}"
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "send",
+    "editor",
+    "Révision",
+    "Changed",
+    "11111111-2222-4333-8444-555555555555"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "--seat",
+    "editor",
+    "inbox"
+   ],
+   "stdout_json": {
+    "$has": {
+     "rows": [
+      {
+       "$has": {
+        "id": "${id}"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "editor",
+    "read",
+    "${id}"
+   ],
+   "stdout_json": {
+    "$has": {
+     "body": "Private draft λ"
+    }
+   }
+  }
+ ]
+}

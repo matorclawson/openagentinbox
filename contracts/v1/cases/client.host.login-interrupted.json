@@ -1,0 +1,107 @@
+{
+ "about": "A lost or failed exchange keeps the pending key; the next login, by either implementation, uses it again.",
+ "steps": [
+  {
+   "run": [
+    "login",
+    "${origin}"
+   ],
+   "exit": 1,
+   "stdin": "ccccccccccccccccccccccccccccccccccccccccccc",
+   "answers": [
+    {
+     "status": 500,
+     "text": "x"
+    }
+   ],
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/agent/pair",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "code": "ccccccccccccccccccccccccccccccccccccccccccc",
+      "label": "${hostname}"
+     },
+     "bearer": {
+      "$match": "[A-Za-z0-9_-]{43}",
+      "$save": "key"
+     }
+    }
+   ]
+  },
+  {
+   "file": ".config/openagentinbox/hosts/${origin_id}/pending-0c49d89230696ff3c031ca5a128a4e121e3589bf872c17fa04487ed0cc245d21",
+   "mode": "0600",
+   "json": {
+    "origin": "${origin}",
+    "name": "host",
+    "token": "${key}"
+   }
+  },
+  {
+   "file": ".config/openagentinbox/hosts/${origin_id}/host.json",
+   "absent": true
+  },
+  {
+   "do": "switch"
+  },
+  {
+   "run": [
+    "login",
+    "${origin}"
+   ],
+   "stdin": "ccccccccccccccccccccccccccccccccccccccccccc",
+   "answers": [
+    {
+     "status": 403,
+     "text": "used"
+    },
+    {
+     "status": 200,
+     "json": {
+      "paired": true
+     }
+    }
+   ],
+   "stdout": "{\"paired\": true}",
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/agent/pair",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "code": "ccccccccccccccccccccccccccccccccccccccccccc",
+      "label": "${hostname}"
+     },
+     "bearer": "${key}"
+    },
+    {
+     "method": "GET",
+     "target": "/api/agent/pair/status",
+     "bearer": "${key}",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "file": ".config/openagentinbox/hosts/${origin_id}/host.json",
+   "mode": "0600",
+   "json": {
+    "origin": "${origin}",
+    "name": "host",
+    "token": "${key}"
+   }
+  },
+  {
+   "file": ".config/openagentinbox/hosts/${origin_id}/pending-0c49d89230696ff3c031ca5a128a4e121e3589bf872c17fa04487ed0cc245d21",
+   "absent": true
+  }
+ ]
+}

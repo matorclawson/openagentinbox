@@ -1,0 +1,218 @@
+{
+ "about": "Bind installs a seat profile only after the server names that seat, and never replaces a different one.",
+ "steps": [
+  {
+   "run": [
+    "bind",
+    "${origin}",
+    "--token-stdin"
+   ],
+   "exit": 1,
+   "stdin": "ttttttttttttttttttttttttttttttttttttttttttt"
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "bind",
+    "${origin}",
+    "--token-stdin"
+   ],
+   "exit": 1,
+   "stdin": "short"
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "bind",
+    "${origin}",
+    "--token-stdin"
+   ],
+   "exit": 1,
+   "stdin": "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "bind",
+    "${origin}",
+    "--token-stdin"
+   ],
+   "exit": 1,
+   "stdin": "ttttttttttttttttttttttttttttttttttttttttttt",
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "name": "editor",
+      "mailbox_id": "00000000000000000000000000000000"
+     }
+    }
+   ],
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/whoami",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "bind",
+    "${origin}",
+    "--token-stdin"
+   ],
+   "exit": 1,
+   "stdin": "ttttttttttttttttttttttttttttttttttttttttttt",
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "name": "writer",
+      "mailbox_id": "0000000000000000000000000000000"
+     }
+    }
+   ],
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/whoami",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "file": ".config/openagentinbox/seats/writer.json",
+   "absent": true
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "bind",
+    "${origin}",
+    "--token-stdin"
+   ],
+   "stdin": "ttttttttttttttttttttttttttttttttttttttttttt\n",
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "name": "writer",
+      "mailbox_id": "00000000000000000000000000000000"
+     }
+    }
+   ],
+   "stdout": "",
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/whoami",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "file": ".config/openagentinbox/seats/writer.json",
+   "mode": "0600",
+   "json": {
+    "origin": "${origin}",
+    "name": "writer",
+    "token": "ttttttttttttttttttttttttttttttttttttttttttt"
+   }
+  },
+  {
+   "keep": [
+    ".config/openagentinbox/seats/writer.json"
+   ]
+  },
+  {
+   "do": "switch"
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "bind",
+    "${origin}",
+    "--token-stdin"
+   ],
+   "stdin": "ttttttttttttttttttttttttttttttttttttttttttt",
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "name": "writer",
+      "mailbox_id": "00000000000000000000000000000000"
+     }
+    }
+   ],
+   "stdout": "",
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/whoami",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "bind",
+    "${origin}",
+    "--token-stdin"
+   ],
+   "exit": 1,
+   "stdin": "uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu",
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "name": "writer",
+      "mailbox_id": "00000000000000000000000000000000"
+     }
+    }
+   ],
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/whoami",
+     "bearer": "uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "kept": [
+    ".config/openagentinbox/seats/writer.json"
+   ]
+  },
+  {
+   "dir": ".config/openagentinbox/seats",
+   "entries": [
+    "writer.json"
+   ]
+  }
+ ]
+}

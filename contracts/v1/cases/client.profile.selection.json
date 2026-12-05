@@ -1,0 +1,137 @@
+{
+ "about": "The default profile, the environment override and a seat profile are separate; a seat profile must carry its seat's name.",
+ "steps": [
+  {
+   "run": [
+    "whoami"
+   ],
+   "exit": 1
+  },
+  {
+   "write": ".config/openagentinbox/agent.json",
+   "json": {
+    "origin": "${origin}",
+    "name": "writer",
+    "token": "ttttttttttttttttttttttttttttttttttttttttttt"
+   },
+   "mode": "0600"
+  },
+  {
+   "write": "other.json",
+   "json": {
+    "origin": "${origin}",
+    "name": "editor",
+    "token": "uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu"
+   },
+   "mode": "0600"
+  },
+  {
+   "write": ".config/openagentinbox/seats/visitor.json",
+   "json": {
+    "origin": "${origin}",
+    "name": "visitor",
+    "token": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"
+   },
+   "mode": "0600"
+  },
+  {
+   "write": ".config/openagentinbox/seats/wrong.json",
+   "json": {
+    "origin": "${origin}",
+    "name": "visitor",
+    "token": "ttttttttttttttttttttttttttttttttttttttttttt"
+   },
+   "mode": "0600"
+  },
+  {
+   "run": [
+    "whoami"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "json": 1
+    }
+   ],
+   "stdout": "1",
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/whoami",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "run": [
+    "whoami"
+   ],
+   "env": {
+    "OPENAGENTINBOX_PROFILE": "${home}/other.json"
+   },
+   "answers": [
+    {
+     "status": 200,
+     "json": 2
+    }
+   ],
+   "stdout": "2",
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/whoami",
+     "bearer": "uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "run": [
+    "--seat",
+    "visitor",
+    "whoami"
+   ],
+   "env": {
+    "OPENAGENTINBOX_PROFILE": "${home}/other.json"
+   },
+   "answers": [
+    {
+     "status": 200,
+     "json": 3
+    }
+   ],
+   "stdout": "3",
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/whoami",
+     "bearer": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "run": [
+    "--seat",
+    "wrong",
+    "whoami"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "--seat",
+    "absent",
+    "whoami"
+   ],
+   "exit": 1
+  }
+ ]
+}

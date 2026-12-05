@@ -1,0 +1,85 @@
+{
+ "about": "Unknown commands, a bad seat name and host commands under a seat fail with no request.",
+ "steps": [
+  {
+   "write": ".config/openagentinbox/agent.json",
+   "json": {
+    "origin": "${origin}",
+    "name": "writer",
+    "token": "ttttttttttttttttttttttttttttttttttttttttttt"
+   },
+   "mode": "0600"
+  },
+  {
+   "run": [
+    "nonsense"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "whoami",
+    "extra"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "inbox",
+    "1",
+    "2"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "send",
+    "editor",
+    "subject"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "--seat",
+    "writer"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "--seat",
+    "Writer",
+    "whoami"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "--seat",
+    "../writer",
+    "whoami"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "login",
+    "${origin}"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "tickets",
+    "${origin}",
+    "tickets"
+   ],
+   "exit": 1
+  }
+ ]
+}

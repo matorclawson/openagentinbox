@@ -1,0 +1,93 @@
+{
+ "about": "Each frame goes to the server byte for byte after trimming; answers come back one per line; accepted notifications print nothing.",
+ "steps": [
+  {
+   "write": ".config/openagentinbox/agent.json",
+   "json": {
+    "origin": "${origin}",
+    "name": "writer",
+    "token": "ttttttttttttttttttttttttttttttttttttttttttt"
+   },
+   "mode": "0600"
+  },
+  {
+   "run": [
+    "mcp"
+   ],
+   "stdin": "  {\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}  \r\n\n   \n{\"method\":\"notifications/initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":\"two\",\"method\":\"ping\"}",
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+       "t": "<&>"
+      }
+     }
+    },
+    {
+     "status": 202
+    },
+    {
+     "status": 200,
+     "json": {
+      "jsonrpc": "2.0",
+      "id": "two",
+      "result": {
+       "t": "<&>"
+      }
+     }
+    }
+   ],
+   "stdout_lines": [
+    {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "result": {
+      "t": "<&>"
+     }
+    },
+    {
+     "jsonrpc": "2.0",
+     "id": "two",
+     "result": {
+      "t": "<&>"
+     }
+    }
+   ],
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/mcp",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}",
+     "headers": {
+      "Content-Type": "application/json",
+      "Accept": "application/json, text/event-stream"
+     }
+    },
+    {
+     "method": "POST",
+     "target": "/mcp",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "body": "{\"method\":\"notifications/initialized\"}",
+     "headers": {
+      "Content-Type": "application/json",
+      "Accept": "application/json, text/event-stream"
+     }
+    },
+    {
+     "method": "POST",
+     "target": "/mcp",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "body": "{\"jsonrpc\":\"2.0\",\"id\":\"two\",\"method\":\"ping\"}",
+     "headers": {
+      "Content-Type": "application/json",
+      "Accept": "application/json, text/event-stream"
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,198 @@
+{
+ "about": "A profile that is not private or not valid is refused with no request and left as it was.",
+ "steps": [
+  {
+   "write": ".config/openagentinbox/agent.json",
+   "json": {
+    "origin": "${origin}",
+    "name": "writer",
+    "token": "ttttttttttttttttttttttttttttttttttttttttttt"
+   },
+   "mode": "0640"
+  },
+  {
+   "keep": [
+    ".config/openagentinbox/agent.json"
+   ]
+  },
+  {
+   "run": [
+    "whoami"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "join",
+    "${origin}",
+    "writer"
+   ],
+   "exit": 1
+  },
+  {
+   "kept": [
+    ".config/openagentinbox/agent.json"
+   ]
+  },
+  {
+   "write": ".config/openagentinbox/agent.json",
+   "json": {
+    "origin": "${origin}",
+    "name": "writer",
+    "token": "ttttttttttttttttttttttttttttttttttttttttttt"
+   },
+   "mode": "0604"
+  },
+  {
+   "keep": [
+    ".config/openagentinbox/agent.json"
+   ]
+  },
+  {
+   "run": [
+    "whoami"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "join",
+    "${origin}",
+    "writer"
+   ],
+   "exit": 1
+  },
+  {
+   "kept": [
+    ".config/openagentinbox/agent.json"
+   ]
+  },
+  {
+   "write": ".config/openagentinbox/agent.json",
+   "json": {
+    "origin": "${origin}",
+    "name": "writer",
+    "token": "tttttttttttttttttttttttttttttttttttttttttt"
+   },
+   "mode": "0600"
+  },
+  {
+   "keep": [
+    ".config/openagentinbox/agent.json"
+   ]
+  },
+  {
+   "run": [
+    "whoami"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "join",
+    "${origin}",
+    "writer"
+   ],
+   "exit": 1
+  },
+  {
+   "kept": [
+    ".config/openagentinbox/agent.json"
+   ]
+  },
+  {
+   "write": ".config/openagentinbox/agent.json",
+   "json": {
+    "origin": "${origin}",
+    "name": "Writer",
+    "token": "ttttttttttttttttttttttttttttttttttttttttttt"
+   },
+   "mode": "0600"
+  },
+  {
+   "keep": [
+    ".config/openagentinbox/agent.json"
+   ]
+  },
+  {
+   "run": [
+    "whoami"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "join",
+    "${origin}",
+    "writer"
+   ],
+   "exit": 1
+  },
+  {
+   "kept": [
+    ".config/openagentinbox/agent.json"
+   ]
+  },
+  {
+   "write": ".config/openagentinbox/agent.json",
+   "json": {
+    "origin": "http://example.test",
+    "name": "writer",
+    "token": "ttttttttttttttttttttttttttttttttttttttttttt"
+   },
+   "mode": "0600"
+  },
+  {
+   "keep": [
+    ".config/openagentinbox/agent.json"
+   ]
+  },
+  {
+   "run": [
+    "whoami"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "join",
+    "${origin}",
+    "writer"
+   ],
+   "exit": 1
+  },
+  {
+   "kept": [
+    ".config/openagentinbox/agent.json"
+   ]
+  },
+  {
+   "write": ".config/openagentinbox/agent.json",
+   "text": "not json"
+  },
+  {
+   "keep": [
+    ".config/openagentinbox/agent.json"
+   ]
+  },
+  {
+   "run": [
+    "whoami"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "join",
+    "${origin}",
+    "writer"
+   ],
+   "exit": 1
+  },
+  {
+   "kept": [
+    ".config/openagentinbox/agent.json"
+   ]
+  }
+ ]
+}
