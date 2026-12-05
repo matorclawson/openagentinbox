@@ -30,6 +30,14 @@ elif mode == "garbage":
     with socket.create_connection((server.hostname, server.port)) as raw:
         raw.sendall(b"not a request line at all\\r\\n\\r\\n")
         raw.recv(1024)
+elif mode in ("bad-length", "short-body", "chunked"):
+    framing = {"bad-length": b"Content-Length: nope", "short-body": b"Content-Length: 10",
+               "chunked": b"Transfer-Encoding: chunked"}[mode]
+    with socket.create_connection((server.hostname, server.port)) as raw:
+        raw.sendall(b"POST /x HTTP/1.1\\r\\nHost: a\\r\\n" + framing + b"\\r\\n\\r\\nab")
+        raw.shutdown(socket.SHUT_WR)
+        while raw.recv(1024):
+            pass
 elif mode == "bytes-out":
     sys.stdout.buffer.write(b"\\xff")
 elif mode == "unended-line":
@@ -94,6 +102,27 @@ class Runner(unittest.TestCase):
             with self.subTest(method):
                 self.refused("sent 1 requests", run(method))
         self.refused("sent 1 requests", run("garbage"))
+
+    def test_broken_framing_counts_and_fails(self):
+        for mode in ("bad-length", "short-body", "chunked"):
+            with self.subTest(mode):
+                self.refused("body", run(mode))
+                self.refused("body", run(mode, answers=[{"text": "{}"}],
+                             requests=[{"method": "POST", "target": "/x", "body": "ab"}]))
+
+    def test_the_whole_case_is_checked_before_it_runs(self):
+        # The first step would fail if it ran; the fault reported is the later one.
+        first = run("quiet", exit=9)
+        for reason, later in (("expected list", run("quiet", answers={})), ("expected list", run("quiet", requests="")),
+                              ("matcher needs", run("quiet", stdout={"$save": "x"})),
+                              ("unknown matcher", run("quiet", stdout_json=[{"$has": {"a": {"$no": 1}}}])),
+                              ("regular expression", run("quiet", stdout={"$match": "("})),
+                              ("has needs", run("quiet", stdout_json={"$has": {}})),
+                              ("octal", {"file": "a", "mode": "600"})):
+            with self.subTest(reason):
+                self.refused(reason, first, later)
+        for extra in ({"answers": []}, {"requests": []}):
+            self.refused("daemon case", spec={"about": "x", "server": "daemon", "steps": [first, run("quiet", **extra)]})
 
     def test_text_is_exact(self):
         self.refused("not UTF-8", run("bytes-out", stdout="�"))

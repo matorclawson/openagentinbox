@@ -130,6 +130,56 @@ def check_text(value, where):
                 raise Failed(f"{where}: fill is text and count a whole number")
 
 
+def need(value, kind, where):
+    if type(value) is not kind:
+        raise Failed(f"{where}: expected {kind.__name__}")
+
+
+def check_expected(value, where):
+    """An expectation, with any matcher in it, must be well formed."""
+    if isinstance(value, list):
+        for item in value:
+            check_expected(item, where)
+        return
+    if not isinstance(value, dict):
+        return
+    if not any(k.startswith("$") for k in value):
+        for item in value.values():
+            check_expected(item, where)
+        return
+    if set(value) - {"$any", "$match", "$save", "$has"}:
+        raise Failed(f"{where}: unknown matcher {sorted(set(value) - {'$any', '$match', '$save', '$has'})}")
+    if not set(value) & {"$any", "$match", "$has"}:
+        raise Failed(f"{where}: a matcher needs $any, $match or $has")
+    if "$any" in value and value["$any"] is not True:
+        raise Failed(f"{where}: $any is true")
+    if "$save" in value:
+        need(value["$save"], str, where + " $save")
+    if "$match" in value:
+        need(value["$match"], str, where + " $match")
+        try:
+            re.compile(VARIABLE.sub("x", value["$match"]))
+        except re.error:
+            raise Failed(f"{where}: $match is not a regular expression") from None
+    if "$has" in value:
+        need(value["$has"], dict, where + " $has")
+        if not value["$has"]:
+            raise Failed(f"{where}: $has needs fields")
+        for item in value["$has"].values():
+            check_expected(item, where)
+
+
+def check_mode(step, where):
+    if "mode" in step and not (isinstance(step["mode"], str) and re.fullmatch("0[0-7]{3}", step["mode"])):
+        raise Failed(f"{where}: mode is four octal digits")
+
+
+def check_strings(value, where):
+    need(value, dict, where)
+    for item in value.values():
+        need(item, str, where)
+
+
 def validate(spec):
     """Refuse a case before running it if any part of it would be ignored."""
     fields(spec, {"about", "server", "steps"}, {"about", "steps"}, "case")
@@ -154,13 +204,41 @@ def validate(spec):
             if "stderr_has" in step and not (isinstance(step["stderr_has"], str) and step["stderr_has"]):
                 raise Failed(f"{where}: stderr_has needs a value")
             check_text(step.get("stdin", ""), where)
+            check_strings(step.get("env", {}), where + " env")
+            if spec.get("server") == "daemon" and set(step) & {"answers", "requests"}:
+                raise Failed(f"{where}: a daemon case cannot script or inspect requests")
+            for key in ("answers", "requests"):
+                need(step.get(key, []), list, f"{where} {key}")
             for answer in step.get("answers", []):
                 fields(answer, ANSWER, set(), where + " answer")
                 at_most_one(answer, {"json", "text"}, where + " answer")
+                need(answer.get("status", 200), int, where + " answer status")
+                need(answer.get("text", ""), str, where + " answer text")
+                check_strings(answer.get("headers", {}), where + " answer headers")
             for request in step.get("requests", []):
                 fields(request, REQUEST, {"method", "target"}, where + " request")
                 at_most_one(request, {"json", "body"}, where + " request")
-        elif kind == "write":
+                need(request.get("headers", {}), dict, where + " request headers")
+                for value in request.values():
+                    check_expected(value, where + " request")
+            for key in ("stdout", "stdout_json", "stdout_lines"):
+                if key in step:
+                    check_expected(step[key], f"{where} {key}")
+        if kind in ("write", "file", "dir"):
+            need(step[kind], str, where)
+            check_mode(step, where)
+        if kind == "file":
+            for key in ("json", "text"):
+                if key in step:
+                    check_expected(step[key], f"{where} {key}")
+        if kind == "dir" and "entries" in step:
+            check_expected(step["entries"], where + " entries")
+        if kind == "api":
+            need(step["api"], str, where)
+            need(step.get("status", 200), int, where + " status")
+            if "json" in step:
+                check_expected(step["json"], where + " json")
+        if kind == "write":
             if len(set(step) & {"json", "text"}) != 1:
                 raise Failed(f"{where}: write needs json or text")
             if "text" in step:
@@ -190,7 +268,7 @@ class Stub:
     """A server that answers from the case's script and records every request."""
 
     def __init__(self):
-        self.answers, self.seen = [], []
+        self.answers, self.seen, self.broken = [], [], []
         self.accepted, self.active, self.changed = set(), 0, threading.Condition()
         stub = self
 
@@ -208,8 +286,18 @@ class Stub:
                 super().send_error(code, message, explain)
 
             def answer(self):
-                length = int(self.headers.get("Content-Length") or 0)
-                stub.seen.append((self.command, self.path, self.headers, self.rfile.read(length)))
+                entry = [self.command, self.path, self.headers, b""]
+                stub.seen.append(entry)
+                lengths = self.headers.get_all("Content-Length") or ["0"]
+                if self.headers.get("Transfer-Encoding") or len(lengths) != 1 or not re.fullmatch("[0-9]{1,9}", lengths[0]):
+                    stub.broken.append(f"{self.requestline}: unusable body framing")
+                    self.close_connection = True
+                    return
+                entry[3] = self.rfile.read(int(lengths[0]))
+                if len(entry[3]) != int(lengths[0]):
+                    stub.broken.append(f"{self.requestline}: body shorter than its length")
+                    self.close_connection = True
+                    return
                 reply = stub.answers.pop(0) if stub.answers else {"status": 599, "text": "unscripted request"}
                 if "json" in reply:
                     body = json.dumps(reply["json"]).encode()
@@ -225,6 +313,9 @@ class Stub:
                     self.wfile.write(body)
 
         class Server(ThreadingHTTPServer):
+            def handle_error(self, request, address):
+                stub.broken.append(f"the scripted server failed: {sys.exc_info()[1]!r}")
+
             def process_request(self, request, address):
                 with stub.changed:
                     stub.accepted.add(address[1])
@@ -412,7 +503,7 @@ class Case:
     def step_run(self, step):
         if self.stub:
             self.stub.answers = substitute(step.get("answers", []), self.names)
-            self.stub.seen, self.stub.accepted = [], set()
+            self.stub.seen, self.stub.broken, self.stub.accepted = [], [], set()
         elif "answers" in step or "requests" in step:
             raise Failed("a daemon case cannot script or inspect requests")
         args = substitute(step["run"], self.names)
@@ -449,6 +540,8 @@ class Case:
 
     def check_requests(self, expected, label):
         seen = self.stub.seen
+        if self.stub.broken:
+            raise Failed(f"{label}: {self.stub.broken[0]}")
         if len(seen) != len(expected):
             raise Failed(f"{label}: sent {len(seen)} requests {[s[:2] for s in seen]}, expected {len(expected)}")
         if self.stub.answers:
