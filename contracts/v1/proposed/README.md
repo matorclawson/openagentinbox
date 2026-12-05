@@ -13,3 +13,5 @@ checked by status and closed `code` in `api` steps; client runs check only the e
 | `client.mail.clear` | [clearing a backlog](../../../docs/design/bulk-clear.md): the request, the key, default intents, senders, urgent only when named |
 | `client.mail.clear-refused` | a count mismatch from the server; a missing or non-numeric count and a bound that is not a whole number, refused before any request |
 | `client.mail.clear-daemon` | against a real store: refusal codes with nothing written; cleared is not opened; unread drops and pending stays in mail-counts; requests keep state and deadline; urgent untouched; replay across implementations; a changed request under the key refused; a later read still opens |
+| `client.mail.read-peek` | [reading without opening](../../../docs/design/read-without-opening.md): the peek route, path escaping, a 404 exits 1 with no fallback to read, an unknown option refused before any request |
+| `client.mail.read-peek-daemon` | against a real store: a peek changes no receipt and no count, across implementations; an unknown id is refused with its code; a later read opens |

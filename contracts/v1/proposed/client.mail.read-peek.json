@@ -1,0 +1,93 @@
+{
+ "about": "read --peek asks the peek route and prints the answer. A 404, which a server without the route answers, exits 1 with no second request: the client never falls back to read. An unknown option is refused before any request.",
+ "steps": [
+  {
+   "write": ".config/openagentinbox/agent.json",
+   "json": {
+    "origin": "${origin}",
+    "name": "writer",
+    "token": "ttttttttttttttttttttttttttttttttttttttttttt"
+   },
+   "mode": "0600"
+  },
+  {
+   "run": [
+    "read",
+    "id-1",
+    "--peek"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "id": "id-1",
+      "body": "b",
+      "opened": 0
+     }
+    }
+   ],
+   "stdout_json": {
+    "id": "id-1",
+    "body": "b",
+    "opened": 0
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/peek/id-1",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt"
+    }
+   ]
+  },
+  {
+   "run": [
+    "read",
+    "a b/c",
+    "--peek"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "json": {}
+    }
+   ],
+   "stdout_json": {},
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/peek/a%20b%2Fc",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt"
+    }
+   ]
+  },
+  {
+   "run": [
+    "read",
+    "id-1",
+    "--peek"
+   ],
+   "exit": 1,
+   "answers": [
+    {
+     "status": 404,
+     "text": "404 page not found"
+    }
+   ],
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/peek/id-1",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt"
+    }
+   ]
+  },
+  {
+   "run": [
+    "read",
+    "id-1",
+    "--peak"
+   ],
+   "exit": 1
+  }
+ ]
+}
