@@ -42,6 +42,8 @@ elif mode == "bytes-out":
     sys.stdout.buffer.write(b"\\xff")
 elif mode == "unended-line":
     sys.stdout.write("1")
+elif mode == "true":
+    sys.stdout.write("true")
 """
 
 
@@ -118,6 +120,9 @@ class Runner(unittest.TestCase):
                               ("unknown matcher", run("quiet", stdout_json=[{"$has": {"a": {"$no": 1}}}])),
                               ("regular expression", run("quiet", stdout={"$match": "("})),
                               ("has needs", run("quiet", stdout_json={"$has": {}})),
+                              ("min is a finite number", run("quiet", stdout_json={"$min": "1"})),
+                              ("min is a finite number", run("quiet", stdout_json={"$min": True})),
+                              ("min is a finite number", run("quiet", stdout_json={"$min": float("nan")})),
                               ("octal", {"file": "a", "mode": "600"})):
             with self.subTest(reason):
                 self.refused(reason, first, later)
@@ -129,6 +134,14 @@ class Runner(unittest.TestCase):
         self.refused("not UTF-8", run("bytes-body", answers=[{"text": "{}"}],
                      requests=[{"method": "POST", "target": "/x", "body": '"�"'}]))
         self.refused("not ended", run("unended-line", stdout_lines=[1]))
+
+    def test_min_is_a_number_at_least(self):
+        # unended-line prints 1, which parses as the number 1.
+        self.case({"about": "x", "steps": [run("unended-line", stdout_json={"$min": 1}),
+                                           run("unended-line", stdout_json={"$min": 0.5})]})
+        self.refused("at least", run("unended-line", stdout_json={"$min": 2}))
+        self.refused("at least", run("unended-line", stdout={"$min": 0}))
+        self.refused("at least", run("true", stdout_json={"$min": 0}))
 
 
 if __name__ == "__main__":

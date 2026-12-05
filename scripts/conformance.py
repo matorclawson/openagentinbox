@@ -4,6 +4,7 @@ import argparse
 import contextlib
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -46,18 +47,31 @@ def substitute(value, names):
     return VARIABLE.sub(lookup, value)
 
 
+# The matchers that test a value. "$save" only records it, so it needs one of these beside it.
+TESTS = {"$any", "$match", "$min", "$has"}
+MATCHERS = TESTS | {"$save"}
+
+
+def number(value):
+    """A JSON number. true and false are not numbers, although Python counts them as ints."""
+    return type(value) in (int, float)
+
+
 def match(expected, actual, names, where):
     """Objects and lists compare exactly, with JSON types. An object with a "$" key is a matcher."""
     if isinstance(expected, dict) and any(k.startswith("$") for k in expected):
-        unknown = set(expected) - {"$any", "$match", "$save", "$has"}
+        unknown = set(expected) - MATCHERS
         if unknown:
             raise Failed(f"{where}: unknown matcher {sorted(unknown)}")
-        if not set(expected) & {"$any", "$match", "$has"}:
-            raise Failed(f"{where}: a matcher needs $any, $match or $has")
+        if not set(expected) & TESTS:
+            raise Failed(f"{where}: a matcher needs $any, $match, $min or $has")
         if "$match" in expected:
             quoted = {k: re.escape(str(v)) for k, v in names.items()}
             if not isinstance(actual, str) or not re.fullmatch(substitute(expected["$match"], quoted), actual):
                 raise Failed(f"{where}: {actual!r} does not match {expected['$match']!r}")
+        if "$min" in expected:
+            if not number(actual) or actual < expected["$min"]:
+                raise Failed(f"{where}: {actual!r} is not a number of at least {expected['$min']!r}")
         if "$has" in expected:
             if not isinstance(actual, dict):
                 raise Failed(f"{where}: expected an object, got {actual!r}")
@@ -148,12 +162,14 @@ def check_expected(value, where):
         for item in value.values():
             check_expected(item, where)
         return
-    if set(value) - {"$any", "$match", "$save", "$has"}:
-        raise Failed(f"{where}: unknown matcher {sorted(set(value) - {'$any', '$match', '$save', '$has'})}")
-    if not set(value) & {"$any", "$match", "$has"}:
-        raise Failed(f"{where}: a matcher needs $any, $match or $has")
+    if set(value) - MATCHERS:
+        raise Failed(f"{where}: unknown matcher {sorted(set(value) - MATCHERS)}")
+    if not set(value) & TESTS:
+        raise Failed(f"{where}: a matcher needs $any, $match, $min or $has")
     if "$any" in value and value["$any"] is not True:
         raise Failed(f"{where}: $any is true")
+    if "$min" in value and not (number(value["$min"]) and math.isfinite(value["$min"])):
+        raise Failed(f"{where}: $min is a finite number")
     if "$save" in value:
         need(value["$save"], str, where + " $save")
     if "$match" in value:
