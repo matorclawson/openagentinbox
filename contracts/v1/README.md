@@ -45,8 +45,8 @@ header), `headers`, and `json` or `body`. A request that names no `bearer` or `p
 names no body must have none. `stdin` and a written `text` may be a list of strings and `{"fill": CHARACTER, "count": N}`.
 
 Values compare exactly, with their JSON types. The matchers are `{"$match": REGEX}` (the whole string),
-`{"$min": N}` (a number, at least N), `{"$any": true}`, `{"$has": {...}}` (these fields at least) and `"$save": NAME`
-beside any of them.
+`{"$min": N}` (a number, at least N), `{"$same": NAME}` (exactly the value saved as NAME, with its JSON type),
+`{"$any": true}`, `{"$has": {...}}` (these fields at least) and `"$save": NAME` beside any of them.
 
 A refusal case gives the command everything it would need to reach the server if that refusal were missing, such as
 an invalid form of the server's own origin, so that an unrelated failure cannot pass it. Inside `$match` a saved value

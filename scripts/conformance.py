@@ -48,8 +48,17 @@ def substitute(value, names):
 
 
 # The matchers that test a value. "$save" only records it, so it needs one of these beside it.
-TESTS = {"$any", "$match", "$min", "$has"}
+TESTS = {"$any", "$match", "$min", "$same", "$has"}
 MATCHERS = TESTS | {"$save"}
+
+
+def canonical(value, where):
+    """A saved value and a later one are the same when their JSON is: types count, so true is not 1, and key order
+    does not. NaN and Infinity are not JSON, so they are never the same as anything."""
+    try:
+        return json.dumps(value, sort_keys=True, allow_nan=False)
+    except ValueError:
+        raise Failed(f"{where}: {value!r} is not JSON") from None
 
 
 def number(value):
@@ -66,11 +75,16 @@ def match(expected, actual, names, where):
         if unknown:
             raise Failed(f"{where}: unknown matcher {sorted(unknown)}")
         if not set(expected) & TESTS:
-            raise Failed(f"{where}: a matcher needs $any, $match, $min or $has")
+            raise Failed(f"{where}: a matcher needs $any, $match, $min, $same or $has")
         if "$match" in expected:
             quoted = {k: re.escape(str(v)) for k, v in names.items()}
             if not isinstance(actual, str) or not re.fullmatch(substitute(expected["$match"], quoted), actual):
                 raise Failed(f"{where}: {actual!r} does not match {expected['$match']!r}")
+        if "$same" in expected:
+            if expected["$same"] not in names:
+                raise Failed(f"{where}: $same names unknown variable {expected['$same']}")
+            if canonical(actual, where) != canonical(names[expected["$same"]], where):
+                raise Failed(f"{where}: {actual!r} is not the saved {expected['$same']} {names[expected['$same']]!r}")
         if "$min" in expected:
             if not number(actual) or actual < expected["$min"]:
                 raise Failed(f"{where}: {actual!r} is not a number of at least {expected['$min']!r}")
@@ -167,11 +181,13 @@ def check_expected(value, where):
     if set(value) - MATCHERS:
         raise Failed(f"{where}: unknown matcher {sorted(set(value) - MATCHERS)}")
     if not set(value) & TESTS:
-        raise Failed(f"{where}: a matcher needs $any, $match, $min or $has")
+        raise Failed(f"{where}: a matcher needs $any, $match, $min, $same or $has")
     if "$any" in value and value["$any"] is not True:
         raise Failed(f"{where}: $any is true")
     if "$min" in value and not number(value["$min"]):
         raise Failed(f"{where}: $min is a finite number")
+    if "$same" in value and not (isinstance(value["$same"], str) and value["$same"]):
+        raise Failed(f"{where}: $same names a saved value")
     if "$save" in value:
         need(value["$save"], str, where + " $save")
     if "$match" in value:

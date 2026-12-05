@@ -126,6 +126,8 @@ class Runner(unittest.TestCase):
                               ("min is a finite number", run("quiet", stdout_json={"$min": True})),
                               ("min is a finite number", run("quiet", stdout_json={"$min": float("nan")})),
                               ("min is a finite number", run("quiet", stdout_json={"$min": float("inf")})),
+                              ("names a saved value", run("quiet", stdout_json={"$same": ""})),
+                              ("names a saved value", run("quiet", stdout_json={"$same": 1})),
                               ("octal", {"file": "a", "mode": "600"})):
             with self.subTest(reason):
                 self.refused(reason, first, later)
@@ -161,6 +163,20 @@ class Runner(unittest.TestCase):
                                            run(f"print={10 ** 400}", stdout_json={"$min": 10 ** 399})]})
         self.refused("at least", run(f"print={big}", stdout_json={"$min": big + 1}))
         self.refused("at least", run(f"print={int(bound) - 1}", stdout_json={"$min": bound}))
+
+    def test_same_is_exactly_a_saved_value(self):
+        def pair(first, later, expected):
+            return [run("print=" + first, stdout_json={"$any": True, "$save": "v"}),
+                    run("print=" + later, stdout_json=expected)]
+
+        self.case({"about": "x", "steps": pair("5", "5", {"$same": "v"})})
+        self.case({"about": "x", "steps": pair('{"a": 1, "b": [true]}', '{"b": [true], "a": 1}', {"$same": "v"})})
+        self.case({"about": "x", "steps": pair("5", "5", {"$same": "v", "$min": 5})})
+        for later in ("6", "true", "1.0", '"1"'):
+            with self.subTest(later):
+                self.refused("not the saved", *pair("1", later, {"$same": "v"}))
+        self.refused("not JSON", *pair("NaN", "NaN", {"$same": "v"}))
+        self.refused("unknown variable", run("print=1", stdout_json={"$same": "never_saved"}))
 
 
 if __name__ == "__main__":
