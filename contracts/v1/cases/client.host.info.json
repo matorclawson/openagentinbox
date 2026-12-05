@@ -35,6 +35,33 @@
   {
    "run": [
     "host-info",
+    "${dot_origin}"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "handshake",
+    "${dot_origin}",
+    "${home}/tickets"
+   ],
+   "exit": 1,
+   "stdin": "ttttttttttttttttttttttttttttttttttttttttttt\n"
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "bind",
+    "${dot_origin}",
+    "--token-stdin"
+   ],
+   "exit": 1,
+   "stdin": "ttttttttttttttttttttttttttttttttttttttttttt"
+  },
+  {
+   "run": [
+    "host-info",
     "${origin}/"
    ],
    "exit": 1

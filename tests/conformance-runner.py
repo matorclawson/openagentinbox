@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("conformance", ROOT / "scripts" / "conformance.py")
@@ -14,7 +15,7 @@ spec.loader.exec_module(conformance)
 
 # A stand-in client: the first argument says how it misbehaves, the second is the server.
 CLIENT = """
-import socket, sys
+import socket, sys, time
 from http.client import HTTPConnection
 from urllib.parse import urlsplit
 mode, origin = sys.argv[1], sys.argv[2]
@@ -42,6 +43,10 @@ elif mode == "bytes-out":
     sys.stdout.buffer.write(b"\\xff")
 elif mode == "unended-line":
     sys.stdout.write("1")
+elif mode == "clock":
+    print(int(time.time()))
+elif mode == "clock-text":
+    print('"%d"' % time.time())
 """
 
 
@@ -129,6 +134,19 @@ class Runner(unittest.TestCase):
         self.refused("not UTF-8", run("bytes-body", answers=[{"text": "{}"}],
                      requests=[{"method": "POST", "target": "/x", "body": '"�"'}]))
         self.refused("not ended", run("unended-line", stdout_lines=[1]))
+
+    def test_a_time_is_a_second_of_the_case_plus_its_offset(self):
+        self.case({"about": "x", "steps": [run("clock", stdout_json={"$clock": 0})]})
+        for offset in (60, -60):
+            self.refused("not a second", run("clock", stdout_json={"$clock": offset}))
+        self.refused("not a second", run("clock-text", stdout_json={"$clock": 0}))
+        first = run("quiet", exit=9)
+        self.refused("expected int", first, run("quiet", stdout_json={"$clock": "0"}))
+        self.refused("stands alone", first, run("quiet", stdout_json={"$clock": 0, "$any": True}))
+
+    def test_a_dot_origin_that_reaches_nothing_fails(self):
+        with mock.patch.object(conformance.socket, "getaddrinfo", side_effect=OSError):
+            self.refused("does not resolve", run("quiet", env={"AT": "${dot_origin}"}))
 
 
 if __name__ == "__main__":

@@ -46,18 +46,25 @@ def substitute(value, names):
     return VARIABLE.sub(lookup, value)
 
 
+MATCHERS = {"$any", "$match", "$has", "$clock", "$save"}
+
+
 def match(expected, actual, names, where):
     """Objects and lists compare exactly, with JSON types. An object with a "$" key is a matcher."""
     if isinstance(expected, dict) and any(k.startswith("$") for k in expected):
-        unknown = set(expected) - {"$any", "$match", "$save", "$has"}
+        unknown = set(expected) - MATCHERS
         if unknown:
             raise Failed(f"{where}: unknown matcher {sorted(unknown)}")
-        if not set(expected) & {"$any", "$match", "$has"}:
-            raise Failed(f"{where}: a matcher needs $any, $match or $has")
+        if not set(expected) & (MATCHERS - {"$save"}):
+            raise Failed(f"{where}: a matcher needs one of {sorted(MATCHERS - {'$save'})}")
         if "$match" in expected:
             quoted = {k: re.escape(str(v)) for k, v in names.items()}
             if not isinstance(actual, str) or not re.fullmatch(substitute(expected["$match"], quoted), actual):
                 raise Failed(f"{where}: {actual!r} does not match {expected['$match']!r}")
+        if "$clock" in expected:
+            offset = expected["$clock"]
+            if type(actual) is not int or not names["_started"] + offset <= actual <= int(time.time()) + offset:
+                raise Failed(f"{where}: {actual!r} is not a second of this case plus {offset}")
         if "$has" in expected:
             if not isinstance(actual, dict):
                 raise Failed(f"{where}: expected an object, got {actual!r}")
@@ -148,10 +155,14 @@ def check_expected(value, where):
         for item in value.values():
             check_expected(item, where)
         return
-    if set(value) - {"$any", "$match", "$save", "$has"}:
-        raise Failed(f"{where}: unknown matcher {sorted(set(value) - {'$any', '$match', '$save', '$has'})}")
-    if not set(value) & {"$any", "$match", "$has"}:
-        raise Failed(f"{where}: a matcher needs $any, $match or $has")
+    if set(value) - MATCHERS:
+        raise Failed(f"{where}: unknown matcher {sorted(set(value) - MATCHERS)}")
+    if not set(value) & (MATCHERS - {"$save"}):
+        raise Failed(f"{where}: a matcher needs one of {sorted(MATCHERS - {'$save'})}")
+    if "$clock" in value:
+        need(value["$clock"], int, where + " $clock")
+        if set(value) - {"$clock", "$save"}:
+            raise Failed(f"{where}: $clock stands alone or with $save")
     if "$any" in value and value["$any"] is not True:
         raise Failed(f"{where}: $any is true")
     if "$save" in value:
@@ -432,9 +443,19 @@ class Case:
             self.stub, self.daemon = Stub(), None
             origin = self.stub.origin
         self.names = {"origin": origin, "alias_origin": origin.replace("//127.0.0.1:", "//localhost:"),
+                      "dot_origin": origin.replace("//127.0.0.1:", "//localhost.:"), "_started": int(time.time()),
                       "home": str(self.home), "hostname": socket.gethostname(),
                       "origin_id": hashlib.sha256(origin.encode()).hexdigest(),
                       "version": (ROOT / "VERSION").read_text(encoding="utf-8").strip()}
+
+    def require_dot_origin(self):
+        """A refusal of this origin proves nothing unless it would otherwise reach the server."""
+        try:
+            found = socket.getaddrinfo("localhost.", None, socket.AF_INET)
+        except OSError:
+            found = []
+        if "127.0.0.1" not in [entry[4][0] for entry in found]:
+            raise Failed("localhost. does not resolve to 127.0.0.1 on this host")
 
     def close(self):
         (self.daemon or self.stub).close()
@@ -592,6 +613,8 @@ def run_case(path, writer, reader, daemon):
     with tempfile.TemporaryDirectory(prefix="oai-conform-") as temp:
         case = Case(spec, writer, reader, daemon, Path(temp))
         try:
+            if "${dot_origin}" in json.dumps(spec):
+                case.require_dot_origin()
             for number, step in enumerate(spec["steps"], 1):
                 try:
                     case.step(step)
