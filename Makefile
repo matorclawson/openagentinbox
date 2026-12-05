@@ -3,7 +3,7 @@ export CHROME_PATH
 
 PYTHON ?= python3
 
-.PHONY: verify verify-go verify-web verify-harness release release-signed release-check check-go-venue check-web-venue
+.PHONY: conformance verify verify-go verify-web verify-harness release release-signed release-check check-go-venue check-web-venue
 
 # Full verification requires a receipt from each venue. Dispatch only the
 # portion eligible to run on the current machine.
@@ -33,6 +33,7 @@ verify-go: check-go-venue
 	go test ./...
 	go vet ./...
 	bash tests/roster-apply.sh
+	$(MAKE) conformance
 	bash tests/release-outdir.sh
 	bash tests/release-package.sh
 	bash tests/release-signed-client.sh
@@ -50,6 +51,13 @@ verify-web: check-web-venue
 	  node tests/browser.cjs "$(CURDIR)/build/openagentinboxd"
 	cd web && env -i PATH="$$PATH" CHROME_PATH="$$CHROME_PATH" \
 	  node tests/enrollment-browser.cjs "$(CURDIR)/build/openagentinboxd"
+
+# contracts/v1: black-box client cases as data. A second implementation joins with another --client.
+conformance:
+	mkdir -p build/conformance
+	go build -o build/conformance/ ./cmd/openagentinbox-client ./cmd/openagentinboxd
+	$(PYTHON) tests/conformance-runner.py
+	$(PYTHON) scripts/conformance.py --client go=build/conformance/openagentinbox-client --daemon build/conformance/openagentinboxd
 
 # The harness integration checks need the Python MCP SDK in $(PYTHON)'s environment:
 #   python3 -m venv .venv && .venv/bin/pip install 'mcp>=1.29,<2' && make verify-harness PYTHON=.venv/bin/python

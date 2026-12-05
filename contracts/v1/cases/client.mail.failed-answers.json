@@ -1,0 +1,232 @@
+{
+ "about": "Only a 200 with JSON succeeds. Redirects are not followed, so the credential goes nowhere else, and nothing is printed.",
+ "steps": [
+  {
+   "write": ".config/openagentinbox/agent.json",
+   "json": {
+    "origin": "${origin}",
+    "name": "writer",
+    "token": "ttttttttttttttttttttttttttttttttttttttttttt"
+   },
+   "mode": "0600"
+  },
+  {
+   "run": [
+    "whoami"
+   ],
+   "exit": 1,
+   "answers": [
+    {
+     "status": 401,
+     "text": "no"
+    }
+   ],
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/whoami",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "run": [
+    "whoami"
+   ],
+   "exit": 1,
+   "answers": [
+    {
+     "status": 404,
+     "json": {
+      "error": "x"
+     }
+    }
+   ],
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/whoami",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "run": [
+    "whoami"
+   ],
+   "exit": 1,
+   "answers": [
+    {
+     "status": 500,
+     "text": "x"
+    }
+   ],
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/whoami",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "run": [
+    "whoami"
+   ],
+   "exit": 1,
+   "answers": [
+    {
+     "status": 201,
+     "json": {}
+    }
+   ],
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/whoami",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "run": [
+    "whoami"
+   ],
+   "exit": 1,
+   "answers": [
+    {
+     "status": 200,
+     "text": "<html>"
+    }
+   ],
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/whoami",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "run": [
+    "whoami"
+   ],
+   "exit": 1,
+   "answers": [
+    {
+     "status": 200,
+     "text": ""
+    }
+   ],
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/whoami",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "run": [
+    "whoami"
+   ],
+   "exit": 1,
+   "answers": [
+    {
+     "status": 302,
+     "headers": {
+      "Location": "${origin}/api/agent/elsewhere"
+     }
+    }
+   ],
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/whoami",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "run": [
+    "whoami"
+   ],
+   "exit": 1,
+   "answers": [
+    {
+     "status": 307,
+     "headers": {
+      "Location": "${origin}/api/agent/elsewhere"
+     }
+    }
+   ],
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/whoami",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "run": [
+    "send",
+    "editor",
+    "s",
+    "b",
+    "key-1"
+   ],
+   "exit": 1,
+   "answers": [
+    {
+     "status": 307,
+     "headers": {
+      "Location": "${origin}/api/agent/elsewhere"
+     }
+    }
+   ],
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/agent/send",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "to": "editor",
+      "subject": "s",
+      "body": "b",
+      "key": "key-1",
+      "intent": "fyi",
+      "replyTo": ""
+     },
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt"
+    }
+   ]
+  }
+ ]
+}

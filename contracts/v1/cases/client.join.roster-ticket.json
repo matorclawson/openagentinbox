@@ -1,0 +1,60 @@
+{
+ "about": "A roster ticket arrives on standard input. A ticket of the wrong length is refused without a request, after the profile exists.",
+ "steps": [
+  {
+   "run": [
+    "join",
+    "${origin}",
+    "writer",
+    "--ticket-stdin"
+   ],
+   "exit": 1,
+   "stdin": "short\n"
+  },
+  {
+   "file": ".config/openagentinbox/agent.json",
+   "mode": "0600",
+   "json": {
+    "origin": "${origin}",
+    "name": "writer",
+    "token": {
+     "$match": "[A-Za-z0-9_-]{43}",
+     "$save": "token"
+    }
+   }
+  },
+  {
+   "run": [
+    "join",
+    "${origin}",
+    "writer",
+    "--ticket-stdin"
+   ],
+   "stdin": "uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu\n",
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "status": "joined"
+     }
+    }
+   ],
+   "stdout": "{\"status\": \"joined\"}",
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/agent/enroll",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "name": "writer",
+      "host": "${hostname}",
+      "ticket": "uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu"
+     },
+     "bearer": "${token}"
+    }
+   ]
+  }
+ ]
+}

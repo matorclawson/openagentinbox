@@ -1,0 +1,98 @@
+{
+ "about": "A request action posts its verb, the message and the deadline in milliseconds, or zero.",
+ "steps": [
+  {
+   "write": ".config/openagentinbox/agent.json",
+   "json": {
+    "origin": "${origin}",
+    "name": "writer",
+    "token": "ttttttttttttttttttttttttttttttttttttttttttt"
+   },
+   "mode": "0600"
+  },
+  {
+   "run": [
+    "request-action",
+    "accept",
+    "id-1"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "json": {}
+    }
+   ],
+   "stdout": "{}",
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/agent/request",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "action": "accept",
+      "id": "id-1",
+      "until": 0
+     },
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt"
+    }
+   ]
+  },
+  {
+   "run": [
+    "request-action",
+    "defer",
+    "id-1",
+    "2026-12-06T10:00:00.250+02:00"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "json": {}
+    }
+   ],
+   "stdout": "{}",
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/agent/request",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "action": "defer",
+      "id": "id-1",
+      "until": 1796544000250
+     },
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt"
+    }
+   ]
+  },
+  {
+   "run": [
+    "request-action",
+    "defer",
+    "id-1",
+    "tomorrow"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "request-action",
+    "defer",
+    "id-1",
+    "2026-12-06 10:00:00Z"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "request-action",
+    "defer"
+   ],
+   "exit": 1
+  }
+ ]
+}

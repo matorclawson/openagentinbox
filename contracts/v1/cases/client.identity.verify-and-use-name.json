@@ -1,0 +1,245 @@
+{
+ "about": "Verify checks the authenticated name and mailbox. Use-name adds a profile under a new name and keeps the old one.",
+ "steps": [
+  {
+   "write": ".config/openagentinbox/seats/old.json",
+   "json": {
+    "origin": "${origin}",
+    "name": "old",
+    "token": "ttttttttttttttttttttttttttttttttttttttttttt"
+   },
+   "mode": "0600"
+  },
+  {
+   "run": [
+    "--seat",
+    "old",
+    "verify",
+    "${origin}",
+    "new"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "name": "new",
+      "mailbox_id": "0123456789abcdef0123456789abcdef"
+     }
+    }
+   ],
+   "stdout": "{\"name\": \"new\", \"mailbox_id\": \"0123456789abcdef0123456789abcdef\"}",
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/whoami",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "run": [
+    "--seat",
+    "old",
+    "verify",
+    "${origin}",
+    "new",
+    "ffffffffffffffffffffffffffffffff"
+   ],
+   "exit": 1,
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "name": "new",
+      "mailbox_id": "0123456789abcdef0123456789abcdef"
+     }
+    }
+   ],
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/whoami",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "run": [
+    "--seat",
+    "old",
+    "verify",
+    "${origin}",
+    "other"
+   ],
+   "exit": 1,
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "name": "new",
+      "mailbox_id": "0123456789abcdef0123456789abcdef"
+     }
+    }
+   ],
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/whoami",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "run": [
+    "--seat",
+    "old",
+    "verify",
+    "${alias_origin}",
+    "new"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "--seat",
+    "old",
+    "use-name",
+    "${origin}",
+    "new",
+    "short"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "use-name",
+    "${origin}",
+    "new",
+    "0123456789abcdef0123456789abcdef"
+   ],
+   "exit": 1,
+   "env": {
+    "OPENAGENTINBOX_PROFILE": "${home}/.config/openagentinbox/seats/old.json"
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "old",
+    "use-name",
+    "${origin}",
+    "new",
+    "ffffffffffffffffffffffffffffffff"
+   ],
+   "exit": 1,
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "name": "new",
+      "mailbox_id": "0123456789abcdef0123456789abcdef"
+     }
+    }
+   ],
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/whoami",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "file": ".config/openagentinbox/seats/new.json",
+   "absent": true
+  },
+  {
+   "keep": [
+    ".config/openagentinbox/seats/old.json"
+   ]
+  },
+  {
+   "run": [
+    "--seat",
+    "old",
+    "use-name",
+    "${origin}",
+    "new",
+    "0123456789abcdef0123456789abcdef"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "name": "new",
+      "mailbox_id": "0123456789abcdef0123456789abcdef"
+     }
+    }
+   ],
+   "stdout": "",
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/whoami",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  },
+  {
+   "kept": [
+    ".config/openagentinbox/seats/old.json"
+   ]
+  },
+  {
+   "file": ".config/openagentinbox/seats/new.json",
+   "mode": "0600",
+   "json": {
+    "origin": "${origin}",
+    "name": "new",
+    "token": "ttttttttttttttttttttttttttttttttttttttttttt"
+   }
+  },
+  {
+   "do": "switch"
+  },
+  {
+   "run": [
+    "--seat",
+    "new",
+    "whoami"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "json": 1
+    }
+   ],
+   "stdout": "1",
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/whoami",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,49 @@
+{
+ "about": "A line that is not JSON, or is an array, a string or two values, ends the session without forwarding it or anything after it.",
+ "steps": [
+  {
+   "write": ".config/openagentinbox/agent.json",
+   "json": {
+    "origin": "${origin}",
+    "name": "writer",
+    "token": "ttttttttttttttttttttttttttttttttttttttttttt"
+   },
+   "mode": "0600"
+  },
+  {
+   "run": [
+    "mcp"
+   ],
+   "exit": 1,
+   "stdin": "not json\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n"
+  },
+  {
+   "run": [
+    "mcp"
+   ],
+   "exit": 1,
+   "stdin": "[1]\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n"
+  },
+  {
+   "run": [
+    "mcp"
+   ],
+   "exit": 1,
+   "stdin": "\"text\"\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n"
+  },
+  {
+   "run": [
+    "mcp"
+   ],
+   "exit": 1,
+   "stdin": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n"
+  },
+  {
+   "run": [
+    "mcp"
+   ],
+   "exit": 1,
+   "stdin": "{\"id\":1\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n"
+  }
+ ]
+}

@@ -1,0 +1,117 @@
+{
+ "about": "Login saves a private key before exchanging the token and keeps it as the host profile.",
+ "steps": [
+  {
+   "run": [
+    "login",
+    "http://example.test"
+   ],
+   "exit": 1,
+   "stdin": "ccccccccccccccccccccccccccccccccccccccccccc\n"
+  },
+  {
+   "run": [
+    "login",
+    "${origin}/"
+   ],
+   "exit": 1,
+   "stdin": "ccccccccccccccccccccccccccccccccccccccccccc\n"
+  },
+  {
+   "file": ".config/openagentinbox/hosts",
+   "absent": true
+  },
+  {
+   "run": [
+    "login",
+    "${origin}"
+   ],
+   "exit": 1,
+   "stdin": "short\n"
+  },
+  {
+   "run": [
+    "status",
+    "${origin}"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "login",
+    "${origin}"
+   ],
+   "stdin": "ccccccccccccccccccccccccccccccccccccccccccc\n",
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "paired": true
+     }
+    }
+   ],
+   "stdout": "{\"paired\": true}",
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/agent/pair",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "code": "ccccccccccccccccccccccccccccccccccccccccccc",
+      "label": "${hostname}"
+     },
+     "bearer": {
+      "$match": "[A-Za-z0-9_-]{43}",
+      "$save": "key"
+     }
+    }
+   ]
+  },
+  {
+   "file": ".config/openagentinbox/hosts/${origin_id}/host.json",
+   "mode": "0600",
+   "json": {
+    "origin": "${origin}",
+    "name": "host",
+    "token": "${key}"
+   }
+  },
+  {
+   "dir": ".config/openagentinbox/hosts/${origin_id}",
+   "mode": "0700",
+   "entries": [
+    "host.json"
+   ]
+  },
+  {
+   "do": "switch"
+  },
+  {
+   "run": [
+    "status",
+    "${origin}"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "ok": 1
+     }
+    }
+   ],
+   "stdout": "{\"ok\": 1}",
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/pair/status",
+     "bearer": "${key}",
+     "headers": {
+      "Content-Type": "application/json"
+     }
+    }
+   ]
+  }
+ ]
+}

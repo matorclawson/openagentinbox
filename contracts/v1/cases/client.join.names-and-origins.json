@@ -1,0 +1,177 @@
+{
+ "about": "Only HTTPS or loopback HTTP origins without path or user, and lowercase mailbox names of 64 characters at most.",
+ "steps": [
+  {
+   "run": [
+    "join",
+    "http://example.test",
+    "writer"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "join",
+    "https://example.test/",
+    "writer"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "join",
+    "https://example.test/path",
+    "writer"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "join",
+    "https://user@example.test",
+    "writer"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "join",
+    "ftp://example.test",
+    "writer"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "join",
+    "example.test",
+    "writer"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "join",
+    "http://127.0.0.2:1",
+    "writer"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "join",
+    "",
+    "writer"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "join",
+    "${origin}/",
+    "writer"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "join",
+    "${origin}/path",
+    "writer"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "join",
+    "${origin}?q=1",
+    "writer"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "join",
+    "${origin}",
+    "Writer"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "join",
+    "${origin}",
+    "-writer"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "join",
+    "${origin}",
+    ".writer"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "join",
+    "${origin}",
+    "wri ter"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "join",
+    "${origin}",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "join",
+    "${origin}",
+    ""
+   ],
+   "exit": 1
+  },
+  {
+   "file": ".config/openagentinbox/agent.json",
+   "absent": true
+  },
+  {
+   "run": [
+    "join",
+    "${origin}",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "status": "pending"
+     }
+    }
+   ],
+   "stdout": "{\"status\": \"pending\"}",
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/agent/enroll",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "host": "${hostname}"
+     },
+     "bearer": {
+      "$match": "[A-Za-z0-9_-]{43}"
+     }
+    }
+   ]
+  }
+ ]
+}

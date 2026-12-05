@@ -1,0 +1,97 @@
+{
+ "about": "A join from a paired client carries that client's credential for the same origin only.",
+ "steps": [
+  {
+   "write": ".config/openagentinbox/hosts/${origin_id}/host.json",
+   "json": {
+    "origin": "${origin}",
+    "name": "host",
+    "token": "uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu"
+   },
+   "mode": "0600"
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "join",
+    "${origin}",
+    "writer"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "json": {}
+    }
+   ],
+   "stdout": "{}",
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/agent/enroll",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "name": "writer",
+      "host": "${hostname}"
+     },
+     "paired": "uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu",
+     "bearer": {
+      "$match": "[A-Za-z0-9_-]{43}"
+     }
+    }
+   ]
+  },
+  {
+   "write": ".config/openagentinbox/hosts/${origin_id}/host.json",
+   "json": {
+    "origin": "https://example.test",
+    "name": "host",
+    "token": "uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu"
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "editor",
+    "join",
+    "${origin}",
+    "editor"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "json": {}
+    }
+   ],
+   "stdout": "{}",
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/agent/enroll",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "name": "editor",
+      "host": "${hostname}"
+     },
+     "bearer": {
+      "$match": "[A-Za-z0-9_-]{43}"
+     }
+    }
+   ]
+  },
+  {
+   "run": [
+    "--seat",
+    "editor",
+    "join",
+    "${origin}",
+    "writer"
+   ],
+   "exit": 1
+  }
+ ]
+}

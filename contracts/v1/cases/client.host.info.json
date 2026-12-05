@@ -1,0 +1,71 @@
+{
+ "about": "host-info asks without a credential and reports this host's name and the address the server saw.",
+ "steps": [
+  {
+   "run": [
+    "host-info",
+    "${origin}"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "ip": "192.0.2.7"
+     }
+    }
+   ],
+   "stdout_json": {
+    "hostname": "${hostname}",
+    "ip": "192.0.2.7"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/peer"
+    }
+   ]
+  },
+  {
+   "run": [
+    "host-info",
+    "http://example.test"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "host-info",
+    "${origin}/"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "handshake",
+    "${origin}/",
+    "${home}/tickets"
+   ],
+   "exit": 1,
+   "stdin": "ttttttttttttttttttttttttttttttttttttttttttt\n"
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "bind",
+    "${origin}/",
+    "--token-stdin"
+   ],
+   "exit": 1,
+   "stdin": "ttttttttttttttttttttttttttttttttttttttttttt"
+  },
+  {
+   "file": "tickets",
+   "absent": true
+  },
+  {
+   "file": ".config/openagentinbox",
+   "absent": true
+  }
+ ]
+}

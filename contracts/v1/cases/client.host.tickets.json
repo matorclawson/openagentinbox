@@ -1,0 +1,191 @@
+{
+ "about": "A host key on standard input, or the paired profile, yields one private ticket file per roster name; both derive the same bytes.",
+ "steps": [
+  {
+   "run": [
+    "handshake",
+    "${origin}",
+    "${home}/tickets"
+   ],
+   "stdin": "ttttttttttttttttttttttttttttttttttttttttttt\n",
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "names": [
+       "alpha",
+       "beta.two"
+      ]
+     }
+    }
+   ],
+   "stdout": {
+    "$match": "(?s).+"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/agent/handshake",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "host": "${hostname}"
+     },
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt"
+    }
+   ]
+  },
+  {
+   "dir": "tickets",
+   "mode": "0700",
+   "entries": [
+    "alpha.ticket",
+    "beta.two.ticket"
+   ]
+  },
+  {
+   "file": "tickets/alpha.ticket",
+   "mode": "0600",
+   "text": "t06pZSrTWcSzfiTW2YrccFPNIMkOg457A2J_Pgveo8w\n"
+  },
+  {
+   "file": "tickets/beta.two.ticket",
+   "mode": "0600",
+   "text": "d0r2__jm88d5PvRk8XvrtsXFef-kbhxfwTD8T-iaoPM\n"
+  },
+  {
+   "keep": [
+    "tickets/alpha.ticket",
+    "tickets/beta.two.ticket"
+   ]
+  },
+  {
+   "do": "switch"
+  },
+  {
+   "write": ".config/openagentinbox/hosts/${origin_id}/host.json",
+   "json": {
+    "origin": "${origin}",
+    "name": "host",
+    "token": "ttttttttttttttttttttttttttttttttttttttttttt"
+   },
+   "mode": "0600"
+  },
+  {
+   "run": [
+    "tickets",
+    "${origin}",
+    "${home}/tickets"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "names": [
+       "alpha",
+       "beta.two"
+      ]
+     }
+    }
+   ],
+   "stdout": {
+    "$match": "(?s).+"
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/agent/pair/tickets",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {},
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt"
+    }
+   ]
+  },
+  {
+   "kept": [
+    "tickets/alpha.ticket",
+    "tickets/beta.two.ticket"
+   ]
+  },
+  {
+   "write": "tickets/alpha.ticket",
+   "text": "other\n"
+  },
+  {
+   "keep": [
+    "tickets/alpha.ticket"
+   ]
+  },
+  {
+   "run": [
+    "tickets",
+    "${origin}",
+    "${home}/tickets"
+   ],
+   "exit": 1,
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "names": [
+       "alpha",
+       "beta.two"
+      ]
+     }
+    }
+   ],
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/agent/pair/tickets",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {},
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt"
+    }
+   ]
+  },
+  {
+   "kept": [
+    "tickets/alpha.ticket"
+   ]
+  },
+  {
+   "run": [
+    "tickets",
+    "${origin}",
+    "${home}/more"
+   ],
+   "exit": 1,
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "names": [
+       "../escape"
+      ]
+     }
+    }
+   ],
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/agent/pair/tickets",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {},
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt"
+    }
+   ]
+  },
+  {
+   "dir": "more",
+   "entries": []
+  }
+ ]
+}

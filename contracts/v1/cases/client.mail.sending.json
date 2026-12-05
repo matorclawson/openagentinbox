@@ -1,0 +1,180 @@
+{
+ "about": "Send, request, urgent and reply post one message with the caller's retry key.",
+ "steps": [
+  {
+   "write": ".config/openagentinbox/agent.json",
+   "json": {
+    "origin": "${origin}",
+    "name": "writer",
+    "token": "ttttttttttttttttttttttttttttttttttttttttttt"
+   },
+   "mode": "0600"
+  },
+  {
+   "run": [
+    "send",
+    "editor",
+    "Révision",
+    "λ <b> & \"q\"\nline",
+    "key-1"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "id": "m"
+     }
+    }
+   ],
+   "stdout": "{\"id\": \"m\"}",
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/agent/send",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "to": "editor",
+      "subject": "Révision",
+      "body": "λ <b> & \"q\"\nline",
+      "key": "key-1",
+      "intent": "fyi",
+      "replyTo": ""
+     },
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt"
+    }
+   ],
+   "stderr_has": "key-1"
+  },
+  {
+   "run": [
+    "request",
+    "editor",
+    "Révision",
+    "λ <b> & \"q\"\nline",
+    "key-1"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "id": "m"
+     }
+    }
+   ],
+   "stdout": "{\"id\": \"m\"}",
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/agent/send",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "to": "editor",
+      "subject": "Révision",
+      "body": "λ <b> & \"q\"\nline",
+      "key": "key-1",
+      "intent": "request",
+      "replyTo": ""
+     },
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt"
+    }
+   ]
+  },
+  {
+   "run": [
+    "urgent",
+    "editor",
+    "Révision",
+    "λ <b> & \"q\"\nline",
+    "key-1"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "id": "m"
+     }
+    }
+   ],
+   "stdout": "{\"id\": \"m\"}",
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/agent/send",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "to": "editor",
+      "subject": "Révision",
+      "body": "λ <b> & \"q\"\nline",
+      "key": "key-1",
+      "intent": "urgent",
+      "replyTo": ""
+     },
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt"
+    }
+   ]
+  },
+  {
+   "run": [
+    "reply",
+    "parent-1",
+    "editor",
+    "Révision",
+    "λ <b> & \"q\"\nline",
+    "key-1"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "id": "m"
+     }
+    }
+   ],
+   "stdout": "{\"id\": \"m\"}",
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/agent/send",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "to": "editor",
+      "subject": "Révision",
+      "body": "λ <b> & \"q\"\nline",
+      "key": "key-1",
+      "intent": "fyi",
+      "replyTo": "parent-1"
+     },
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt"
+    }
+   ]
+  },
+  {
+   "run": [
+    "reply",
+    "parent-1",
+    "editor",
+    "Révision"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "send",
+    "editor",
+    "Révision",
+    "λ <b> & \"q\"\nline",
+    "key-1",
+    "extra"
+   ],
+   "exit": 1
+  }
+ ]
+}

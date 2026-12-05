@@ -1,0 +1,116 @@
+{
+ "about": "Join writes a private profile before asking, reuses its credential, and never overwrites it for another name or origin.",
+ "steps": [
+  {
+   "run": [
+    "join",
+    "${origin}",
+    "writer"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "status": "pending"
+     }
+    }
+   ],
+   "stdout": "{\"status\": \"pending\"}",
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/agent/enroll",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "name": "writer",
+      "host": "${hostname}"
+     },
+     "bearer": {
+      "$match": "[A-Za-z0-9_-]{43}",
+      "$save": "token"
+     }
+    }
+   ]
+  },
+  {
+   "dir": ".config/openagentinbox",
+   "mode": "0700"
+  },
+  {
+   "dir": ".config/openagentinbox",
+   "entries": [
+    "agent.json"
+   ]
+  },
+  {
+   "file": ".config/openagentinbox/agent.json",
+   "mode": "0600",
+   "json": {
+    "origin": "${origin}",
+    "name": "writer",
+    "token": "${token}"
+   }
+  },
+  {
+   "keep": [
+    ".config/openagentinbox/agent.json"
+   ]
+  },
+  {
+   "do": "switch"
+  },
+  {
+   "run": [
+    "join",
+    "${origin}",
+    "writer"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "status": "pending"
+     }
+    }
+   ],
+   "stdout": "{\"status\": \"pending\"}",
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/agent/enroll",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "name": "writer",
+      "host": "${hostname}"
+     },
+     "bearer": "${token}"
+    }
+   ]
+  },
+  {
+   "run": [
+    "join",
+    "${origin}",
+    "editor"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "join",
+    "${alias_origin}",
+    "writer"
+   ],
+   "exit": 1
+  },
+  {
+   "kept": [
+    ".config/openagentinbox/agent.json"
+   ]
+  }
+ ]
+}

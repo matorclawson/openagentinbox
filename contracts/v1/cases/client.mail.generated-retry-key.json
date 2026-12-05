@@ -1,0 +1,127 @@
+{
+ "about": "Without a key the client makes a version 4 UUID, shows it before the outcome is known, and a new command makes a new one.",
+ "steps": [
+  {
+   "write": ".config/openagentinbox/agent.json",
+   "json": {
+    "origin": "${origin}",
+    "name": "writer",
+    "token": "ttttttttttttttttttttttttttttttttttttttttttt"
+   },
+   "mode": "0600"
+  },
+  {
+   "run": [
+    "send",
+    "editor",
+    "s",
+    "b"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "json": {}
+    }
+   ],
+   "stdout": "{}",
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/agent/send",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "to": "editor",
+      "subject": "s",
+      "body": "b",
+      "key": {
+       "$match": "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+       "$save": "first"
+      },
+      "intent": "fyi",
+      "replyTo": ""
+     },
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt"
+    }
+   ],
+   "stderr_has": "${first}"
+  },
+  {
+   "run": [
+    "send",
+    "editor",
+    "s",
+    "b"
+   ],
+   "exit": 1,
+   "answers": [
+    {
+     "status": 503,
+     "text": "busy"
+    }
+   ],
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/agent/send",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "to": "editor",
+      "subject": "s",
+      "body": "b",
+      "key": {
+       "$match": "(?!${first}$)[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+       "$save": "second"
+      },
+      "intent": "fyi",
+      "replyTo": ""
+     },
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt"
+    }
+   ],
+   "stderr_has": "${second}"
+  },
+  {
+   "do": "switch"
+  },
+  {
+   "run": [
+    "send",
+    "editor",
+    "s",
+    "b",
+    "${second}"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "id": "m"
+     }
+    }
+   ],
+   "stdout": "{\"id\": \"m\"}",
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/agent/send",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "to": "editor",
+      "subject": "s",
+      "body": "b",
+      "key": "${second}",
+      "intent": "fyi",
+      "replyTo": ""
+     },
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt"
+    }
+   ]
+  }
+ ]
+}
