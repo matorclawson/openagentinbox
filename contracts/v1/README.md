@@ -27,7 +27,8 @@ searched only for a value a caller needs, such as the retry key. MCP errors are 
 answers with what the step lists, in order, and records what it received. A daemon case uses a real server with a fresh
 store and a signed-in owner.
 
-`${name}` stands for a value: `origin`, `alias_origin` (the same server as `localhost`), `home` (the temporary home, also the working directory), `hostname`, `version`
+`${name}` stands for a value: `origin`, `alias_origin` (the same server as `localhost`), `dot_origin` (the same server
+as `localhost.`, which is not a loopback name the client accepts over plain HTTP), `home` (the temporary home, also the working directory), `hostname`, `version`
 (from `VERSION`), `origin_id` (SHA-256 of the origin, hex) or a saved one.
 
 | step | fields |
@@ -46,7 +47,8 @@ names no body must have none. `stdin` and a written `text` may be a list of stri
 
 Values compare exactly, with their JSON types. The matchers are `{"$match": REGEX}` (the whole string),
 `{"$min": N}` (a number, at least N), `{"$same": NAME}` (exactly the value saved as NAME, with its JSON type),
-`{"$any": true}`, `{"$has": {...}}` (these fields at least) and `"$save": NAME` beside any of them.
+`{"$clock": SECONDS}` (a whole Unix time: some second of this case plus that many), `{"$any": true}`,
+`{"$has": {...}}` (these fields at least) and `"$save": NAME` beside any of them.
 
 A refusal case gives the command everything it would need to reach the server if that refusal were missing, such as
 an invalid form of the server's own origin, so that an unrelated failure cannot pass it. Inside `$match` a saved value
@@ -68,12 +70,14 @@ runner to this.
 | `client.host` | login and its recovery, status, host-info, handshake and tickets |
 | `client.mail` | every mail command's request, retry keys, attachments, failed answers and redirects, retry across a switch |
 | `client.watch` | the saved cursor, resumed by either implementation |
+| `client.notify` | mute, focus and digest preferences and their timers, the start and stop hooks, start-now, run and hook wiring |
 | `client.mcp` | framing: forwarding, failure codes, invalid and oversized frames |
 
 Behaviour a replacement keeps that no case measures yet: `watch` waits one second after a failed request and doubles
 the wait up to 30 seconds; a request is abandoned after 60 seconds; reading commands print the server's bytes unchanged;
-and each MCP answer is one compact JSON value ended by a newline.
+each MCP answer is one compact JSON value ended by a newline; a hook gives the server two seconds; and notices are
+spaced at least 60 seconds apart (cases show only that a second one at once is held and a long-past one does not hold).
 
 Not yet covered, and required before a replacement client ships: onboarding and background worker definitions,
-notification focus and mute timers, probe confirmation, and the listener, `notify supervise` and `notify serve`
-restart and handover.
+probe confirmation, the delivery lock between concurrent notices, and the listener, `notify supervise` and
+`notify serve` restart and handover.

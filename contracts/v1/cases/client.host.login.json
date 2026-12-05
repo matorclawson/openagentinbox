@@ -12,6 +12,14 @@
   {
    "run": [
     "login",
+    "${dot_origin}"
+   ],
+   "exit": 1,
+   "stdin": "ccccccccccccccccccccccccccccccccccccccccccc\n"
+  },
+  {
+   "run": [
+    "login",
     "${origin}/"
    ],
    "exit": 1,
