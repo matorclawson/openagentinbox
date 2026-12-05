@@ -102,7 +102,7 @@
   {
    "run": [
     "join",
-    "https://example.test",
+    "${alias_origin}",
     "writer"
    ],
    "exit": 1

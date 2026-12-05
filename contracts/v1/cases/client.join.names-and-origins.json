@@ -68,6 +68,30 @@
   {
    "run": [
     "join",
+    "${origin}/",
+    "writer"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "join",
+    "${origin}/path",
+    "writer"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "join",
+    "${origin}?q=1",
+    "writer"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "join",
     "${origin}",
     "Writer"
    ],

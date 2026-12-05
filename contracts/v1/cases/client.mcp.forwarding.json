@@ -1,5 +1,5 @@
 {
- "about": "Each frame goes to the server byte for byte after trimming; answers come back one per line; accepted notifications print nothing.",
+ "about": "Each frame goes to the server byte for byte after trimming; answers come back one per line; accepted notifications print nothing. The line null is forwarded too.",
  "steps": [
   {
    "write": ".config/openagentinbox/agent.json",
@@ -9,6 +9,30 @@
     "token": "ttttttttttttttttttttttttttttttttttttttttttt"
    },
    "mode": "0600"
+  },
+  {
+   "run": [
+    "mcp"
+   ],
+   "stdin": "null\n",
+   "answers": [
+    {
+     "status": 202
+    }
+   ],
+   "stdout": "",
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/mcp",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt",
+     "body": "null",
+     "headers": {
+      "Content-Type": "application/json",
+      "Accept": "application/json, text/event-stream"
+     }
+    }
+   ]
   },
   {
    "run": [

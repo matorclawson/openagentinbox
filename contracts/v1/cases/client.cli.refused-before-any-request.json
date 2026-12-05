@@ -1,8 +1,26 @@
 {
- "about": "Unknown commands, a bad seat name and host commands under a seat fail with no request.",
+ "about": "Unknown commands, a bad seat name and host commands under a seat fail with no request. Each has what it would need to reach the server without that refusal.",
  "steps": [
   {
    "write": ".config/openagentinbox/agent.json",
+   "json": {
+    "origin": "${origin}",
+    "name": "writer",
+    "token": "ttttttttttttttttttttttttttttttttttttttttttt"
+   },
+   "mode": "0600"
+  },
+  {
+   "write": ".config/openagentinbox/hosts/${origin_id}/host.json",
+   "json": {
+    "origin": "${origin}",
+    "name": "host",
+    "token": "uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu"
+   },
+   "mode": "0600"
+  },
+  {
+   "write": ".config/openagentinbox/seats/writer.json",
    "json": {
     "origin": "${origin}",
     "name": "writer",
@@ -49,18 +67,32 @@
   {
    "run": [
     "--seat",
-    "Writer",
-    "whoami"
+    "Editor",
+    "bind",
+    "${origin}",
+    "--token-stdin"
    ],
-   "exit": 1
+   "exit": 1,
+   "stdin": "ttttttttttttttttttttttttttttttttttttttttttt"
   },
   {
    "run": [
     "--seat",
     "../writer",
-    "whoami"
+    "bind",
+    "${origin}",
+    "--token-stdin"
    ],
-   "exit": 1
+   "exit": 1,
+   "stdin": "ttttttttttttttttttttttttttttttttttttttttttt"
+  },
+  {
+   "file": ".config/openagentinbox/seats/Editor.json",
+   "absent": true
+  },
+  {
+   "file": ".config/openagentinbox/writer.json",
+   "absent": true
   },
   {
    "run": [
@@ -69,7 +101,8 @@
     "login",
     "${origin}"
    ],
-   "exit": 1
+   "exit": 1,
+   "stdin": "ccccccccccccccccccccccccccccccccccccccccccc\n"
   },
   {
    "run": [
@@ -80,6 +113,45 @@
     "tickets"
    ],
    "exit": 1
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "handshake",
+    "${origin}",
+    "tickets"
+   ],
+   "exit": 1,
+   "stdin": "ttttttttttttttttttttttttttttttttttttttttttt\n"
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "status",
+    "${origin}"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "host-info",
+    "${origin}"
+   ],
+   "exit": 1
+  },
+  {
+   "file": "tickets",
+   "absent": true
+  },
+  {
+   "dir": ".config/openagentinbox/hosts/${origin_id}",
+   "entries": [
+    "host.json"
+   ]
   }
  ]
 }

@@ -1,5 +1,5 @@
 {
- "about": "A line that is not a JSON object ends the session without forwarding it or anything after it.",
+ "about": "A line that is not JSON, or is an array, a string or two values, ends the session without forwarding it or anything after it.",
  "steps": [
   {
    "write": ".config/openagentinbox/agent.json",

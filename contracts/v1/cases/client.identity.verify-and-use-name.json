@@ -103,7 +103,7 @@
     "--seat",
     "old",
     "verify",
-    "https://example.test",
+    "${alias_origin}",
     "new"
    ],
    "exit": 1

@@ -27,7 +27,7 @@ searched only for a value a caller needs, such as the retry key. MCP errors are 
 answers with what the step lists, in order, and records what it received. A daemon case uses a real server with a fresh
 store and a signed-in owner.
 
-`${name}` stands for a value: `origin`, `home` (the temporary home, also the working directory), `hostname`, `version`
+`${name}` stands for a value: `origin`, `alias_origin` (the same server as `localhost`), `home` (the temporary home, also the working directory), `hostname`, `version`
 (from `VERSION`), `origin_id` (SHA-256 of the origin, hex) or a saved one.
 
 | step | fields |
@@ -47,6 +47,10 @@ names no body must have none. `stdin` and a written `text` may be a list of stri
 Values compare exactly, with their JSON types. The matchers are `{"$match": REGEX}` (the whole string), `{"$any": true}`,
 `{"$has": {...}}` (these fields at least) and `"$save": NAME` beside any of them.
 
+A refusal case gives the command everything it would need to reach the server if that refusal were missing, such as
+an invalid form of the server's own origin, so that an unrelated failure cannot pass it. Inside `$match` a saved value
+stands for its own characters.
+
 A case is checked whole before it runs: it needs steps that run the client, and an unknown or misplaced field, an
 expectation that would be ignored or a repeated name fails it. The scripted server records a request of any method, and
 a malformed one, so "no request" means none. Compared text must be UTF-8. `tests/conformance-runner.py` holds the
@@ -64,6 +68,10 @@ runner to this.
 | `client.mail` | every mail command's request, retry keys, attachments, failed answers and redirects, retry across a switch |
 | `client.watch` | the saved cursor, resumed by either implementation |
 | `client.mcp` | framing: forwarding, failure codes, invalid and oversized frames |
+
+Behaviour a replacement keeps that no case measures yet: `watch` waits one second after a failed request and doubles
+the wait up to 30 seconds; a request is abandoned after 60 seconds; reading commands print the server's bytes unchanged;
+and each MCP answer is one compact JSON value ended by a newline.
 
 Not yet covered, and required before a replacement client ships: onboarding and background worker definitions,
 notification focus and mute timers, probe confirmation, and the listener, `notify supervise` and `notify serve`

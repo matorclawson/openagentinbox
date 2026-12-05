@@ -12,6 +12,18 @@
   {
    "run": [
     "login",
+    "${origin}/"
+   ],
+   "exit": 1,
+   "stdin": "ccccccccccccccccccccccccccccccccccccccccccc\n"
+  },
+  {
+   "file": ".config/openagentinbox/hosts",
+   "absent": true
+  },
+  {
+   "run": [
+    "login",
     "${origin}"
    ],
    "exit": 1,

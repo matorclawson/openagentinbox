@@ -55,7 +55,8 @@ def match(expected, actual, names, where):
         if not set(expected) & {"$any", "$match", "$has"}:
             raise Failed(f"{where}: a matcher needs $any, $match or $has")
         if "$match" in expected:
-            if not isinstance(actual, str) or not re.fullmatch(substitute(expected["$match"], names), actual):
+            quoted = {k: re.escape(str(v)) for k, v in names.items()}
+            if not isinstance(actual, str) or not re.fullmatch(substitute(expected["$match"], quoted), actual):
                 raise Failed(f"{where}: {actual!r} does not match {expected['$match']!r}")
         if "$has" in expected:
             if not isinstance(actual, dict):
@@ -430,7 +431,8 @@ class Case:
         else:
             self.stub, self.daemon = Stub(), None
             origin = self.stub.origin
-        self.names = {"origin": origin, "home": str(self.home), "hostname": socket.gethostname(),
+        self.names = {"origin": origin, "alias_origin": origin.replace("//127.0.0.1:", "//localhost:"),
+                      "home": str(self.home), "hostname": socket.gethostname(),
                       "origin_id": hashlib.sha256(origin.encode()).hexdigest(),
                       "version": (ROOT / "VERSION").read_text(encoding="utf-8").strip()}
 
