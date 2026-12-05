@@ -166,6 +166,40 @@
    }
   },
   {
+   "run": [
+    "--seat",
+    "writer",
+    "receipt",
+    "${req}"
+   ],
+   "stdout_json": {
+    "$has": {
+     "state": "pending",
+     "due": {
+      "$min": 1,
+      "$save": "req_due"
+     }
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "receipt",
+    "${urg}"
+   ],
+   "stdout_json": {
+    "$has": {
+     "state": "pending",
+     "due": {
+      "$min": 1,
+      "$save": "urg_due"
+     }
+    }
+   }
+  },
+  {
    "api": "agent/clear",
    "token": "${a_token}",
    "data": {
@@ -431,7 +465,7 @@
      "replied": 0,
      "state": "pending",
      "due": {
-      "$min": 1
+      "$same": "req_due"
      }
     }
    }
@@ -449,7 +483,7 @@
      "cleared": 0,
      "state": "pending",
      "due": {
-      "$min": 1
+      "$same": "urg_due"
      }
     }
    }
