@@ -1,6 +1,10 @@
-use openagentinbox_telegram::{decode, Page};
+use openagentinbox_telegram::{decode, Page, MAX_RESPONSE_BYTES};
 use serde::{Deserialize, Serialize};
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, Read, Write};
+
+// Every byte of a legal body can take up to six bytes as a JSON string escape.
+// Reserve space for the operation, request fields, and framing whitespace.
+const MAX_FRAME_BYTES: usize = 6 * MAX_RESPONSE_BYTES + 256;
 
 #[derive(Deserialize)]
 struct Request {
@@ -20,14 +24,22 @@ struct Reply {
     error: Option<&'static str>,
 }
 
-fn handle(line: &str) -> Reply {
-    let invalid = Reply {
-        ok: false,
-        result: None,
-        error: Some("invalid"),
-    };
-    let Ok(request) = serde_json::from_str::<Request>(line) else {
-        return invalid;
+impl Reply {
+    fn refused(code: &'static str) -> Self {
+        Self {
+            ok: false,
+            result: None,
+            error: Some(code),
+        }
+    }
+}
+
+fn handle(frame: &[u8]) -> Reply {
+    let request = std::str::from_utf8(frame)
+        .ok()
+        .and_then(|line| serde_json::from_str::<Request>(line).ok());
+    let Some(request) = request else {
+        return Reply::refused("invalid");
     };
     let result = match (request.op.as_str(), request.status, request.body) {
         ("close", _, _) => None,
@@ -37,7 +49,7 @@ fn handle(line: &str) -> Reply {
             request.limit.unwrap_or(100),
             request.offset,
         )),
-        _ => return invalid,
+        _ => return Reply::refused("invalid"),
     };
     Reply {
         ok: true,
@@ -47,11 +59,27 @@ fn handle(line: &str) -> Reply {
 }
 
 fn main() -> io::Result<()> {
+    let mut input = io::stdin().lock();
     let mut output = io::BufWriter::new(io::stdout().lock());
-    for line in io::stdin().lock().lines() {
-        serde_json::to_writer(&mut output, &handle(&line?))?;
+    let mut frame = Vec::with_capacity(MAX_FRAME_BYTES + 1);
+    loop {
+        frame.clear();
+        if (&mut input)
+            .take((MAX_FRAME_BYTES + 1) as u64)
+            .read_until(b'\n', &mut frame)?
+            == 0
+        {
+            return Ok(());
+        }
+
+        let reply = if frame.len() > MAX_FRAME_BYTES && !frame.ends_with(b"\n") {
+            input.skip_until(b'\n')?;
+            Reply::refused("frame_too_large")
+        } else {
+            handle(&frame)
+        };
+        serde_json::to_writer(&mut output, &reply)?;
         output.write_all(b"\n")?;
         output.flush()?;
     }
-    Ok(())
 }

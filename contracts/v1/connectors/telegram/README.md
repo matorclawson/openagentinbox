@@ -9,7 +9,14 @@ reads one JSON request per line and returns one JSON reply per line. Each case
 compares the entire result, including the raw provider fields retained in
 unsupported rows.
 
-Run an offline decoder against the five cases and 28 steps with the shared runner.
+The wire frame allows up to 6,291,712 bytes before the terminating LF. This
+covers six bytes of JSON escaping per byte of a 1 MiB provider body plus 256
+bytes for the request fields and whitespace. The decoder discards an overlong
+frame through LF or EOF and emits one `frame_too_large` reply. A following
+frame starts independently. A final frame within the limit may end at EOF.
+The framing cases exercise the Rust executable's boundary.
+
+Run an offline decoder against the cases with the shared runner.
 
 ```sh
 python3 scripts/conformance.py --case-directory contracts/v1/connectors/telegram/cases \

@@ -59,7 +59,7 @@ pub struct Callback {
 
 const MAX_UPDATE_ID: u64 = 1 << 53;
 const MAX_PROVIDER_ID: u64 = 1 << 52;
-const MAX_RESPONSE_BYTES: usize = 1 << 20;
+pub const MAX_RESPONSE_BYTES: usize = 1 << 20;
 const UPDATE_CONTAINER_DEPTH: usize = 255;
 
 impl Page {
