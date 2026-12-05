@@ -1,0 +1,650 @@
+{
+ "about": "A group send writes one message per recipient in one step. Every refusal carries its code and writes nothing for anyone. The same request repeated by the other implementation answers the same ids; a changed request under the key is refused. A replay of an all send after a new mailbox joined answers the same ids and sends the new mailbox nothing. Each recipient answers only the sender, and that answer resolves only its own copy.",
+ "server": "daemon",
+ "steps": [
+  {
+   "api": "desk/agents",
+   "data": {
+    "name": "writer"
+   },
+   "json": {
+    "$has": {
+     "credential": {
+      "$any": true,
+      "$save": "writer_token"
+     }
+    }
+   }
+  },
+  {
+   "api": "desk/agents",
+   "data": {
+    "name": "a"
+   },
+   "json": {
+    "$has": {
+     "credential": {
+      "$any": true,
+      "$save": "a_token"
+     }
+    }
+   }
+  },
+  {
+   "api": "desk/agents",
+   "data": {
+    "name": "b"
+   },
+   "json": {
+    "$has": {
+     "credential": {
+      "$any": true,
+      "$save": "b_token"
+     }
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "bind",
+    "${origin}",
+    "--token-stdin"
+   ],
+   "stdin": "${writer_token}"
+  },
+  {
+   "run": [
+    "--seat",
+    "a",
+    "bind",
+    "${origin}",
+    "--token-stdin"
+   ],
+   "stdin": "${a_token}"
+  },
+  {
+   "run": [
+    "--seat",
+    "b",
+    "bind",
+    "${origin}",
+    "--token-stdin"
+   ],
+   "stdin": "${b_token}"
+  },
+  {
+   "api": "agent/send-group",
+   "token": "${writer_token}",
+   "data": {
+    "to": [
+     "a",
+     "b"
+    ],
+    "except": [],
+    "count": 3,
+    "dryRun": false,
+    "subject": "S",
+    "body": "Private λ",
+    "intent": "request",
+    "key": "11111111-2222-4333-8444-555555555555"
+   },
+   "status": 409,
+   "json": {
+    "$has": {
+     "code": "count_mismatch",
+     "count": 2
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "a",
+    "inbox"
+   ],
+   "stdout_json": {
+    "$has": {
+     "rows": []
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "b",
+    "inbox"
+   ],
+   "stdout_json": {
+    "$has": {
+     "rows": []
+    }
+   }
+  },
+  {
+   "api": "agent/send-group",
+   "token": "${writer_token}",
+   "data": {
+    "to": [
+     "a",
+     "b"
+    ],
+    "except": [
+     "zz"
+    ],
+    "count": 2,
+    "dryRun": false,
+    "subject": "S",
+    "body": "Private λ",
+    "intent": "request",
+    "key": "11111111-2222-4333-8444-555555555555"
+   },
+   "status": 404,
+   "json": {
+    "$has": {
+     "code": "unknown_except"
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "a",
+    "inbox"
+   ],
+   "stdout_json": {
+    "$has": {
+     "rows": []
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "b",
+    "inbox"
+   ],
+   "stdout_json": {
+    "$has": {
+     "rows": []
+    }
+   }
+  },
+  {
+   "api": "agent/send-group",
+   "token": "${writer_token}",
+   "data": {
+    "to": [
+     "a",
+     "zz"
+    ],
+    "except": [],
+    "count": 2,
+    "dryRun": false,
+    "subject": "S",
+    "body": "Private λ",
+    "intent": "request",
+    "key": "11111111-2222-4333-8444-555555555555"
+   },
+   "status": 404,
+   "json": {
+    "$has": {
+     "code": "unknown_recipient"
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "a",
+    "inbox"
+   ],
+   "stdout_json": {
+    "$has": {
+     "rows": []
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "b",
+    "inbox"
+   ],
+   "stdout_json": {
+    "$has": {
+     "rows": []
+    }
+   }
+  },
+  {
+   "api": "agent/send-group",
+   "token": "${writer_token}",
+   "data": {
+    "to": [
+     "a",
+     "b"
+    ],
+    "except": [],
+    "count": 2,
+    "dryRun": false,
+    "subject": "S",
+    "body": "Private λ",
+    "intent": "urgent",
+    "key": "11111111-2222-4333-8444-555555555555"
+   },
+   "status": 400,
+   "json": {
+    "$has": {
+     "code": "urgent_not_allowed"
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "a",
+    "inbox"
+   ],
+   "stdout_json": {
+    "$has": {
+     "rows": []
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "b",
+    "inbox"
+   ],
+   "stdout_json": {
+    "$has": {
+     "rows": []
+    }
+   }
+  },
+  {
+   "api": "agent/send-group",
+   "token": "${writer_token}",
+   "data": {
+    "to": [
+     "a",
+     "b",
+     "writer"
+    ],
+    "except": [],
+    "count": 3,
+    "dryRun": false,
+    "subject": "S",
+    "body": "Private λ",
+    "intent": "request",
+    "key": "11111111-2222-4333-8444-555555555555"
+   },
+   "status": 400,
+   "json": {
+    "$has": {
+     "code": "sender_in_recipients"
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "a",
+    "inbox"
+   ],
+   "stdout_json": {
+    "$has": {
+     "rows": []
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "b",
+    "inbox"
+   ],
+   "stdout_json": {
+    "$has": {
+     "rows": []
+    }
+   }
+  },
+  {
+   "api": "agent/send-group",
+   "token": "${writer_token}",
+   "data": {
+    "to": "all",
+    "except": [],
+    "count": 2,
+    "dryRun": false,
+    "subject": "S",
+    "body": "Private λ",
+    "intent": "request",
+    "key": "11111111-2222-4333-8444-555555555555"
+   },
+   "status": 403,
+   "json": {
+    "$has": {
+     "code": "all_not_granted"
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "a",
+    "inbox"
+   ],
+   "stdout_json": {
+    "$has": {
+     "rows": []
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "b",
+    "inbox"
+   ],
+   "stdout_json": {
+    "$has": {
+     "rows": []
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "send-group",
+    "--dry-run",
+    "a,b"
+   ],
+   "stdout_json": {
+    "recipients": [
+     "a",
+     "b"
+    ],
+    "count": 2
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "a",
+    "inbox"
+   ],
+   "stdout_json": {
+    "$has": {
+     "rows": []
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "send-group",
+    "a,b",
+    "2",
+    "S",
+    "Private λ",
+    "11111111-2222-4333-8444-555555555555",
+    "--request"
+   ],
+   "stdout_json": {
+    "ids": {
+     "a": {
+      "$any": true,
+      "$save": "id_a"
+     },
+     "b": {
+      "$any": true,
+      "$save": "id_b"
+     }
+    },
+    "count": 2
+   }
+  },
+  {
+   "do": "switch"
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "send-group",
+    "a,b",
+    "2",
+    "S",
+    "Private λ",
+    "11111111-2222-4333-8444-555555555555",
+    "--request"
+   ],
+   "stdout_json": {
+    "ids": {
+     "a": "${id_a}",
+     "b": "${id_b}"
+    },
+    "count": 2
+   }
+  },
+  {
+   "api": "agent/send-group",
+   "token": "${writer_token}",
+   "data": {
+    "to": [
+     "a",
+     "b"
+    ],
+    "except": [],
+    "count": 2,
+    "dryRun": false,
+    "subject": "S",
+    "body": "Changed",
+    "intent": "request",
+    "key": "11111111-2222-4333-8444-555555555555"
+   },
+   "status": 409,
+   "json": {
+    "$has": {
+     "code": "key_reused"
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "a",
+    "inbox"
+   ],
+   "stdout_json": {
+    "$has": {
+     "rows": [
+      {
+       "$has": {
+        "id": "${id_a}"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "b",
+    "inbox"
+   ],
+   "stdout_json": {
+    "$has": {
+     "rows": [
+      {
+       "$has": {
+        "id": "${id_b}"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "a",
+    "read",
+    "${id_a}"
+   ],
+   "stdout_json": {
+    "$has": {
+     "body": "Private λ",
+     "dst": "a",
+     "src": "writer"
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "a",
+    "reply",
+    "${id_a}",
+    "writer",
+    "Re: S",
+    "done",
+    "22222222-3333-4444-8555-666666666666"
+   ],
+   "stdout_json": {
+    "$has": {
+     "id": {
+      "$any": true
+     }
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "receipt",
+    "${id_a}"
+   ],
+   "stdout_json": {
+    "$has": {
+     "recipient": "a",
+     "state": "resolved",
+     "replied": {
+      "$min": 1
+     }
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "receipt",
+    "${id_b}"
+   ],
+   "stdout_json": {
+    "$has": {
+     "recipient": "b",
+     "state": "pending",
+     "replied": 0
+    }
+   }
+  },
+  {
+   "api": "desk/group-send-access",
+   "data": {
+    "name": "writer",
+    "allow": true
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "send-group",
+    "all",
+    "2",
+    "S2",
+    "To all",
+    "11111111-2222-4333-8444-666666666666"
+   ],
+   "stdout_json": {
+    "ids": {
+     "a": {
+      "$any": true,
+      "$save": "all_a"
+     },
+     "b": {
+      "$any": true,
+      "$save": "all_b"
+     }
+    },
+    "count": 2
+   }
+  },
+  {
+   "api": "desk/agents",
+   "data": {
+    "name": "c"
+   },
+   "json": {
+    "$has": {
+     "credential": {
+      "$any": true,
+      "$save": "c_token"
+     }
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "c",
+    "bind",
+    "${origin}",
+    "--token-stdin"
+   ],
+   "stdin": "${c_token}"
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "send-group",
+    "all",
+    "2",
+    "S2",
+    "To all",
+    "11111111-2222-4333-8444-666666666666"
+   ],
+   "stdout_json": {
+    "ids": {
+     "a": "${all_a}",
+     "b": "${all_b}"
+    },
+    "count": 2
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "c",
+    "inbox"
+   ],
+   "stdout_json": {
+    "$has": {
+     "rows": []
+    }
+   }
+  }
+ ]
+}

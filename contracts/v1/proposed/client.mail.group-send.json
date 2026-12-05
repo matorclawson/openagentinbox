@@ -1,0 +1,172 @@
+{
+ "about": "send-group posts one request for the whole group, with the count, the exceptions, the intent and the retry key, shows the key on standard error and prints the answer.",
+ "steps": [
+  {
+   "write": ".config/openagentinbox/agent.json",
+   "json": {
+    "origin": "${origin}",
+    "name": "writer",
+    "token": "ttttttttttttttttttttttttttttttttttttttttttt"
+   },
+   "mode": "0600"
+  },
+  {
+   "run": [
+    "send-group",
+    "a,b",
+    "2",
+    "Révision",
+    "λ line",
+    "11111111-2222-4333-8444-555555555555"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "ids": {
+       "a": "m1",
+       "b": "m2"
+      },
+      "count": 2
+     }
+    }
+   ],
+   "stdout_json": {
+    "ids": {
+     "a": "m1",
+     "b": "m2"
+    },
+    "count": 2
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/agent/send-group",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "to": [
+       "a",
+       "b"
+      ],
+      "except": [],
+      "count": 2,
+      "dryRun": false,
+      "subject": "Révision",
+      "body": "λ line",
+      "intent": "fyi",
+      "key": "11111111-2222-4333-8444-555555555555"
+     },
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt"
+    }
+   ],
+   "stderr_has": "11111111-2222-4333-8444-555555555555"
+  },
+  {
+   "run": [
+    "send-group",
+    "a,b,c",
+    "2",
+    "S",
+    "B",
+    "11111111-2222-4333-8444-555555555555",
+    "--except",
+    "c",
+    "--request"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "ids": {
+       "a": "m1",
+       "b": "m2"
+      },
+      "count": 2
+     }
+    }
+   ],
+   "stdout_json": {
+    "ids": {
+     "a": "m1",
+     "b": "m2"
+    },
+    "count": 2
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/agent/send-group",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "to": [
+       "a",
+       "b",
+       "c"
+      ],
+      "except": [
+       "c"
+      ],
+      "count": 2,
+      "dryRun": false,
+      "subject": "S",
+      "body": "B",
+      "intent": "request",
+      "key": "11111111-2222-4333-8444-555555555555"
+     },
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt"
+    }
+   ]
+  },
+  {
+   "run": [
+    "send-group",
+    "all",
+    "5",
+    "S",
+    "B",
+    "11111111-2222-4333-8444-555555555555",
+    "--except",
+    "b"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "ids": {},
+      "count": 5
+     }
+    }
+   ],
+   "stdout_json": {
+    "ids": {},
+    "count": 5
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/agent/send-group",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "to": "all",
+      "except": [
+       "b"
+      ],
+      "count": 5,
+      "dryRun": false,
+      "subject": "S",
+      "body": "B",
+      "intent": "fyi",
+      "key": "11111111-2222-4333-8444-555555555555"
+     },
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt"
+    }
+   ]
+  }
+ ]
+}
