@@ -1,0 +1,450 @@
+{
+ "about": "A clear sets aside unread mail without marking it opened. Refusals carry their code and write nothing. Requests stay pending with their deadline, urgent mail is untouched unless named, unread drops and pending does not, the sender sees cleared and not opened, a retry under the key across implementations answers the stored result, a changed request under the key is refused, and a later read opens the message.",
+ "server": "daemon",
+ "steps": [
+  {
+   "api": "desk/agents",
+   "data": {
+    "name": "writer"
+   },
+   "json": {
+    "$has": {
+     "credential": {
+      "$any": true,
+      "$save": "writer_token"
+     }
+    }
+   }
+  },
+  {
+   "api": "desk/agents",
+   "data": {
+    "name": "a"
+   },
+   "json": {
+    "$has": {
+     "credential": {
+      "$any": true,
+      "$save": "a_token"
+     }
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "bind",
+    "${origin}",
+    "--token-stdin"
+   ],
+   "stdin": "${writer_token}"
+  },
+  {
+   "run": [
+    "--seat",
+    "a",
+    "bind",
+    "${origin}",
+    "--token-stdin"
+   ],
+   "stdin": "${a_token}"
+  },
+  {
+   "api": "desk/mail-counts-access",
+   "data": {
+    "name": "writer",
+    "allow": true
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "send",
+    "a",
+    "S1",
+    "fyi body",
+    "11111111-0000-4000-8000-000000000001"
+   ],
+   "stdout_json": {
+    "$has": {
+     "id": {
+      "$any": true,
+      "$save": "fyi"
+     }
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "request",
+    "a",
+    "S2",
+    "request body",
+    "11111111-0000-4000-8000-000000000002"
+   ],
+   "stdout_json": {
+    "$has": {
+     "id": {
+      "$any": true,
+      "$save": "req"
+     }
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "urgent",
+    "a",
+    "S3",
+    "urgent body",
+    "11111111-0000-4000-8000-000000000003"
+   ],
+   "stdout_json": {
+    "$has": {
+     "id": {
+      "$any": true,
+      "$save": "urg"
+     }
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "a",
+    "inbox"
+   ],
+   "stdout_json": {
+    "$has": {
+     "rows": [
+      {
+       "$has": {
+        "id": "${urg}",
+        "seq": {
+         "$min": 1,
+         "$save": "last"
+        }
+       }
+      },
+      {
+       "$has": {
+        "id": "${req}"
+       }
+      },
+      {
+       "$has": {
+        "id": "${fyi}"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "mail-counts"
+   ],
+   "stdout_json": {
+    "$has": {
+     "mailboxes": [
+      {
+       "$has": {
+        "unread": 3,
+        "pending": 2
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "api": "agent/clear",
+   "token": "${a_token}",
+   "data": {
+    "through": 999999999,
+    "from": [],
+    "intents": [
+     "fyi",
+     "request"
+    ],
+    "count": 3,
+    "dryRun": false,
+    "key": "33333333-4444-4555-8666-777777777777"
+   },
+   "status": 409,
+   "json": {
+    "$has": {
+     "code": "count_mismatch",
+     "count": 2
+    }
+   }
+  },
+  {
+   "api": "agent/clear",
+   "token": "${a_token}",
+   "data": {
+    "through": 999999999,
+    "from": [],
+    "intents": [
+     "fyi",
+     "bogus"
+    ],
+    "count": 2,
+    "dryRun": false,
+    "key": "33333333-4444-4555-8666-777777777777"
+   },
+   "status": 400,
+   "json": {
+    "$has": {
+     "code": "unknown_intent"
+    }
+   }
+  },
+  {
+   "api": "agent/clear",
+   "token": "${a_token}",
+   "data": {
+    "through": "soon",
+    "from": [],
+    "intents": [
+     "fyi",
+     "request"
+    ],
+    "count": 2,
+    "dryRun": false,
+    "key": "33333333-4444-4555-8666-777777777777"
+   },
+   "status": 400,
+   "json": {
+    "$has": {
+     "code": "invalid_fields"
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "mail-counts"
+   ],
+   "stdout_json": {
+    "$has": {
+     "mailboxes": [
+      {
+       "$has": {
+        "unread": 3,
+        "pending": 2
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "receipt",
+    "${fyi}"
+   ],
+   "stdout_json": {
+    "$has": {
+     "opened": 0,
+     "cleared": 0
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "a",
+    "clear",
+    "--dry-run",
+    "${last}"
+   ],
+   "stdout_json": {
+    "$has": {
+     "count": 2
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "a",
+    "clear",
+    "${last}",
+    "2",
+    "33333333-4444-4555-8666-777777777777"
+   ],
+   "stdout_json": {
+    "count": 2
+   }
+  },
+  {
+   "do": "switch"
+  },
+  {
+   "run": [
+    "--seat",
+    "a",
+    "clear",
+    "${last}",
+    "2",
+    "33333333-4444-4555-8666-777777777777"
+   ],
+   "stdout_json": {
+    "count": 2
+   }
+  },
+  {
+   "api": "agent/clear",
+   "token": "${a_token}",
+   "data": {
+    "through": 999999999,
+    "from": [],
+    "intents": [
+     "fyi",
+     "request"
+    ],
+    "count": 2,
+    "dryRun": false,
+    "key": "33333333-4444-4555-8666-777777777777"
+   },
+   "status": 409,
+   "json": {
+    "$has": {
+     "code": "key_reused"
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "a",
+    "clear",
+    "--dry-run",
+    "${last}"
+   ],
+   "stdout_json": {
+    "$has": {
+     "count": 0
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "mail-counts"
+   ],
+   "stdout_json": {
+    "$has": {
+     "mailboxes": [
+      {
+       "$has": {
+        "unread": 1,
+        "pending": 2
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "receipt",
+    "${fyi}"
+   ],
+   "stdout_json": {
+    "$has": {
+     "opened": 0,
+     "cleared": {
+      "$min": 1
+     },
+     "state": "fyi"
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "receipt",
+    "${req}"
+   ],
+   "stdout_json": {
+    "$has": {
+     "opened": 0,
+     "cleared": {
+      "$min": 1
+     },
+     "replied": 0,
+     "state": "pending",
+     "due": {
+      "$min": 1
+     }
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "receipt",
+    "${urg}"
+   ],
+   "stdout_json": {
+    "$has": {
+     "opened": 0,
+     "cleared": 0,
+     "state": "pending",
+     "due": {
+      "$min": 1
+     }
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "a",
+    "read",
+    "${fyi}"
+   ],
+   "stdout_json": {
+    "$has": {
+     "body": "fyi body"
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "receipt",
+    "${fyi}"
+   ],
+   "stdout_json": {
+    "$has": {
+     "opened": {
+      "$min": 1
+     },
+     "cleared": {
+      "$min": 1
+     }
+    }
+   }
+  }
+ ]
+}
