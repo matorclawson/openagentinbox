@@ -16,6 +16,13 @@ frame through LF or EOF and emits one `frame_too_large` reply. A following
 frame starts independently. A final frame within the limit may end at EOF.
 The framing cases exercise the Rust executable's boundary.
 
+Finite decimal and exponent tokens round to binary64 as in the Python
+reference. Integer tokens keep their exact value and float tokens remain
+distinct from integers. The Rust decoder returns `invalid_response` for a
+number outside the finite binary64 range, even in an ignored field. The
+Python reference can retain such a number as infinity and emit a non-JSON
+token, so the overflow case specifies the Rust JSON boundary.
+
 Run an offline decoder against the cases with the shared runner.
 
 ```sh
