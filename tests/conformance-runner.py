@@ -3,6 +3,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -70,6 +71,19 @@ class Runner(unittest.TestCase):
     def test_a_correct_case_passes(self):
         self.case({"about": "x", "steps": [run("quiet", stdout=""), run("GET", answers=[{"text": "{}"}],
                   requests=[{"method": "GET", "target": "/x"}])]})
+
+    def test_case_directory_requires_cases(self):
+        empty = self.root / "empty"
+        empty.mkdir()
+        for directory in (empty, self.root / "missing"):
+            with self.subTest(directory=directory.name):
+                result = subprocess.run(
+                    [sys.executable, str(ROOT / "scripts" / "conformance.py"),
+                     "--client", f"test={self.client}", "--case-directory", str(directory)],
+                    capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("error: no cases", result.stderr)
 
     def test_a_case_that_checks_nothing(self):
         self.refused("needs steps")
