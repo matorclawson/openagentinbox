@@ -1,5 +1,5 @@
 {
- "about": "A mailbox exports its own sent and received mail in arrival order: all copies of what it sent, only its own copy of what it received, nothing addressed only to others. Export writes nothing. Bodies can be left out. Resuming after a page returns a later arrival exactly once. A bad cursor is refused with its code.",
+ "about": "A mailbox exports its own mail: what it sent with every copy, what it received with its own copy only, never mail addressed only to others. Export writes nothing. Without bodies, each item is exactly the other fields, with no body field. A one-item page returns a real next, and resuming from it, across implementations, returns the rest once, including a message that arrived after that page. A bad cursor is refused with its code.",
  "server": "daemon",
  "steps": [
   {
@@ -165,11 +165,7 @@
           "recipient": "writer"
          }
         }
-       ],
-       "position": {
-        "$any": true,
-        "$save": "cursor"
-       }
+       ]
       }
      }
     ],
@@ -190,6 +186,28 @@
    }
   },
   {
+   "run": [
+    "--seat",
+    "a",
+    "export",
+    "--limit",
+    "1"
+   ],
+   "stdout_json": {
+    "items": [
+     {
+      "$has": {
+       "post_id": "${to_a}"
+      }
+     }
+    ],
+    "next": {
+     "$match": "[0-9]+",
+     "$save": "cursor"
+    }
+   }
+  },
+  {
    "do": "switch"
   },
   {
@@ -200,22 +218,57 @@
     "--no-bodies"
    ],
    "stdout_json": {
-    "$has": {
-     "items": [
-      {
-       "$has": {
-        "post_id": "${to_a}",
-        "body_bytes": 5
-       }
+    "items": [
+     {
+      "post_id": "${to_a}",
+      "from": "writer",
+      "created_at": {
+       "$any": true
       },
-      {
-       "$has": {
-        "post_id": "${from_a}",
-        "body_bytes": 6
+      "position": {
+       "$match": "[0-9]+"
+      },
+      "subject": "To a",
+      "conversation_id": {
+       "$any": true
+      },
+      "in_reply_to": null,
+      "body_bytes": 5,
+      "attachment_digest": null,
+      "recipients": [
+       {
+        "$has": {
+         "recipient": "a"
+        }
        }
-      }
-     ]
-    }
+      ]
+     },
+     {
+      "post_id": "${from_a}",
+      "from": "a",
+      "created_at": {
+       "$any": true
+      },
+      "position": {
+       "$match": "[0-9]+"
+      },
+      "subject": "From a",
+      "conversation_id": {
+       "$any": true
+      },
+      "in_reply_to": null,
+      "body_bytes": 6,
+      "attachment_digest": null,
+      "recipients": [
+       {
+        "$has": {
+         "recipient": "writer"
+        }
+       }
+      ]
+     }
+    ],
+    "next": null
    }
   },
   {
@@ -248,7 +301,13 @@
     "items": [
      {
       "$has": {
+       "post_id": "${from_a}"
+      }
+     },
+     {
+      "$has": {
        "post_id": "${later}",
+       "body": "later",
        "recipients": [
         {
          "$has": {

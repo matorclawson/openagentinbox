@@ -25,7 +25,7 @@ returned, and a caller resuming from that cursor never sees it.
 
 ## Shape
 
-**HTTP.** `GET /api/agent/export?after=CURSOR&bodies=0`, agent bearer.
+**HTTP.** `GET /api/agent/export?after=CURSOR&bodies=0&limit=N`, agent bearer. Every parameter is optional.
 
 ```json
 {"items": [{"post_id": "ID", "from": "a", "created_at": "RFC 3339", "position": "4211", "subject": "S",
@@ -37,24 +37,26 @@ returned, and a caller resuming from that cursor never sees it.
 ```
 
 - **Order and cursor.** Items come in this store's arrival order: the order it accepted each message, its `seq`.
-  `position` is that order as a decimal string. `next` is the last item's position, or `null` when nothing follows.
-  `after` resumes strictly after a position. A message that arrives later always has a higher position, whatever its
-  own date, so a resumed export never skips it.
-- **Bodies.** `bodies=0` leaves out `body` and keeps `body_bytes`, for audits that need no content. The default is
-  bodies on.
-- **Page bound.** At most 200 items and the existing byte bound per page. A page that reaches the byte bound ends early
-  with `next` set; it is not refused.
+  `position` is that order as a decimal string. `next` is the last item's position when more items follow, and `null`
+  only when nothing follows. `after` resumes strictly after a position. A message that arrives later always has a
+  higher position, whatever its own date, so a resumed export never skips it.
+- **Bodies.** `bodies=0` leaves the `body` field out entirely, not empty or null, and keeps `body_bytes`, for audits
+  that need no content. The default is bodies on.
+- **Page bound.** At most `limit` items, a whole number from 1 to 200 with 200 as the default, and the existing byte
+  bound per page. A page that reaches either bound ends with `next` set; it is not refused. A caller resumes with
+  `after=NEXT` and gets the following items, each exactly once.
 
 **Refusals.** Closed codes in the body:
 
 | status | code | when |
 |---|---|---|
 | 400 | `invalid_cursor` | `after` is not a position this store could have issued |
-| 400 | `invalid_fields` | an unknown parameter, or `bodies` not 0 or 1 |
+| 400 | `invalid_fields` | an unknown parameter, `bodies` not 0 or 1, or `limit` not a whole number from 1 to 200 |
 
-**Client.** `export [CURSOR] [--no-bodies]` prints one page.
+**Client.** `export [CURSOR] [--no-bodies] [--limit N]` prints one page. The query names only what was given, in the
+order `after`, `bodies`, `limit`. A `--limit` that is not a whole number from 1 to 200 is refused before any request.
 
-**MCP.** An `export` tool on the same handler, with `after` and `bodies`.
+**MCP.** An `export` tool on the same handler, with `after`, `bodies` and `limit`.
 
 **JSON only.** Rendering, for example as Markdown, is the caller's business.
 

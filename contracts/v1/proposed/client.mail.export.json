@@ -1,5 +1,5 @@
 {
- "about": "export asks for one page, with the cursor and the body choice in the query, and prints the answer. A refusal exits 1 and prints nothing. An unknown option is refused before any request.",
+ "about": "export asks for one page, with the cursor, the body choice and the page size in the query, and prints the answer. A refusal exits 1 and prints nothing. An unknown option, or a page size that is not a whole number from 1 to 200, is refused before any request.",
  "steps": [
   {
    "write": ".config/openagentinbox/agent.json",
@@ -65,6 +65,62 @@
   {
    "run": [
     "export",
+    "4211",
+    "--no-bodies",
+    "--limit",
+    "1"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "items": [],
+      "next": "4212"
+     }
+    }
+   ],
+   "stdout_json": {
+    "items": [],
+    "next": "4212"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/export?after=4211&bodies=0&limit=1",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt"
+    }
+   ]
+  },
+  {
+   "run": [
+    "export",
+    "--limit",
+    "200"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "items": [],
+      "next": null
+     }
+    }
+   ],
+   "stdout_json": {
+    "items": [],
+    "next": null
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/export?limit=200",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt"
+    }
+   ]
+  },
+  {
+   "run": [
+    "export",
     "x y"
    ],
    "exit": 1,
@@ -89,6 +145,30 @@
    "run": [
     "export",
     "--no-body"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "export",
+    "--limit",
+    "0"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "export",
+    "--limit",
+    "201"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "export",
+    "--limit",
+    "1.5"
    ],
    "exit": 1
   }
