@@ -92,6 +92,14 @@
   {
    "run": [
     "join",
+    "${dot_origin}",
+    "writer"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "join",
     "${origin}",
     "Writer"
    ],
