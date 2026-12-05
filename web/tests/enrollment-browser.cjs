@@ -41,6 +41,8 @@ async function freePort() {
       stdio: ["ignore", "inherit", "inherit"],
     });
     exited = once(proc, "exit");
+    // A daemon that cannot start rejects this before anyone waits for it; the finally block reads it.
+    exited.catch(() => {});
     for (let i = 0; ; i++) {
       const health = await fetch(url + "/api/health").then(r => r.json()).catch(() => null);
       if (health) {
@@ -168,13 +170,17 @@ async function freePort() {
     try {
       if (browser) await browser.close();
     } finally {
-      if (proc) {
-        if (proc.exitCode === null && proc.signalCode === null) proc.kill();
-        const forced = setTimeout(() => proc.kill("SIGKILL"), 10000);
-        await exited;
+      let forced;
+      try {
+        if (proc) {
+          if (proc.exitCode === null && proc.signalCode === null) proc.kill();
+          forced = setTimeout(() => proc.kill("SIGKILL"), 10000);
+          await exited;
+        }
+      } finally {
         clearTimeout(forced);
+        fs.rmSync(dir, { recursive: true, force: true });
       }
-      fs.rmSync(dir, { recursive: true, force: true });
     }
   }
 })().catch(error => { console.error(error); process.exit(1); });
