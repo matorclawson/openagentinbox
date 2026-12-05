@@ -53,8 +53,10 @@ MATCHERS = TESTS | {"$save"}
 
 
 def number(value):
-    """A JSON number. true and false are not numbers, although Python counts them as ints."""
-    return type(value) in (int, float)
+    """A finite JSON number. true and false are not numbers, although Python counts them as ints. The JSON decoder
+    also accepts NaN and Infinity, which are not JSON. An int is never converted to a float, and Python compares an int
+    with a float exactly, so a bound on a large integer holds to the last digit."""
+    return type(value) is int or (type(value) is float and math.isfinite(value))
 
 
 def match(expected, actual, names, where):
@@ -168,7 +170,7 @@ def check_expected(value, where):
         raise Failed(f"{where}: a matcher needs $any, $match, $min or $has")
     if "$any" in value and value["$any"] is not True:
         raise Failed(f"{where}: $any is true")
-    if "$min" in value and not (number(value["$min"]) and math.isfinite(value["$min"])):
+    if "$min" in value and not number(value["$min"]):
         raise Failed(f"{where}: $min is a finite number")
     if "$save" in value:
         need(value["$save"], str, where + " $save")

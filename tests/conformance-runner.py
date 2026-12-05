@@ -44,6 +44,8 @@ elif mode == "unended-line":
     sys.stdout.write("1")
 elif mode == "true":
     sys.stdout.write("true")
+elif mode.startswith("print="):
+    sys.stdout.write(mode[len("print="):])
 """
 
 
@@ -123,6 +125,7 @@ class Runner(unittest.TestCase):
                               ("min is a finite number", run("quiet", stdout_json={"$min": "1"})),
                               ("min is a finite number", run("quiet", stdout_json={"$min": True})),
                               ("min is a finite number", run("quiet", stdout_json={"$min": float("nan")})),
+                              ("min is a finite number", run("quiet", stdout_json={"$min": float("inf")})),
                               ("octal", {"file": "a", "mode": "600"})):
             with self.subTest(reason):
                 self.refused(reason, first, later)
@@ -142,6 +145,22 @@ class Runner(unittest.TestCase):
         self.refused("at least", run("unended-line", stdout_json={"$min": 2}))
         self.refused("at least", run("unended-line", stdout={"$min": 0}))
         self.refused("at least", run("true", stdout_json={"$min": 0}))
+
+    def test_min_refuses_what_is_not_a_finite_number(self):
+        # The JSON decoder accepts these, and none of them compares as less than 0.
+        for text in ("NaN", "Infinity"):
+            with self.subTest(text):
+                self.refused("at least", run("print=" + text, stdout_json={"$min": 0}))
+
+    def test_min_keeps_large_integers_exact(self):
+        # Converted to floats, each refused pair below would compare equal and pass.
+        big = 10 ** 30 + 1
+        bound = float(10 ** 30)
+        self.case({"about": "x", "steps": [run(f"print={big}", stdout_json={"$min": big}),
+                                           run(f"print={int(bound) + 1}", stdout_json={"$min": bound}),
+                                           run(f"print={10 ** 400}", stdout_json={"$min": 10 ** 399})]})
+        self.refused("at least", run(f"print={big}", stdout_json={"$min": big + 1}))
+        self.refused("at least", run(f"print={int(bound) - 1}", stdout_json={"$min": bound}))
 
 
 if __name__ == "__main__":
