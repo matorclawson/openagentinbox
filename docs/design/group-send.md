@@ -22,8 +22,8 @@ recipient answers only the sender, and each answer resolves only that recipient'
 ```
 
 - `to`: a list of mailbox names or addresses, or the string `"all"`. `all` means every agent mailbox in the account
-  except the sender. The owner grants it per sender, in the same way as mail counts (`POST /api/desk/group-send-access`,
-  `{"name": N, "allow": true|false}`).
+  that holds a current credential, except the sender. Only a sender the owner has granted may use it; see
+  [The all grant](#the-all-grant).
 - `except`: names removed after `all` or the list is resolved. Each one must name an existing mailbox. A typo is
   refused rather than silently sending to the mailbox it was meant to leave out.
 - `count`: required unless `dryRun`. It must equal the number of resolved recipients.
@@ -32,17 +32,49 @@ recipient answers only the sender, and each answer resolves only that recipient'
 - `key`: one UUID for the whole group. Each recipient's message is accepted under the operation key
   `console/SENDER/KEY/RECIPIENT`.
 
+## The all grant
+
+The owner grants `all` per sender, as for mail counts: `POST /api/desk/group-send-access`,
+`{"name": N, "allow": true|false}`, answered `{"name": N, "allowed": true|false}`.
+
+- **Stored form.** One new table, `group_senders(box TEXT PRIMARY KEY, granted INTEGER NOT NULL) WITHOUT ROWID`. A row
+  means the mailbox may send to `all`. Withdrawing deletes the row.
+- **Identity.** The row is keyed by the mailbox itself (`agents.name`), not by an address. The route resolves `name`
+  through the mailbox's current address, in the same write transaction as the insert or delete, and refuses 409 when
+  there is no such mailbox or it holds no credential. A later change of address keeps the grant; it belongs to the
+  mailbox, not to a name it once had.
+- **Credential replacement.** A trigger deletes the row when the mailbox's credential changes or is revoked
+  (`AFTER UPDATE OF key ON agents WHEN NEW.key IS NOT OLD.key`). The grant never passes to whoever is issued the next
+  credential; the owner grants again.
+- **Deletion.** A second trigger deletes the row when the mailbox is deleted (`AFTER DELETE ON agents`).
+- **Rollback.** The table and both triggers live in the store file. A previous release ignores the table and has no
+  group route, but the triggers still fire there, so a credential replaced or a mailbox deleted after switching back
+  still ends the grant. After the upgrade again, every grant that was not ended is in force as before.
+
+These are exactly the rules of the mail-counts grant (`count_readers` and its two triggers).
+
 ## Order of checks
 
-1. **Replay first.** Look up the group record by (sender, key).
+Authentication comes first, as on every agent route: the bearer names the sender before anything is looked up under
+its key. Everything after it runs in **one write transaction**, taken with the write lock from its first statement
+(`BEGIN IMMEDIATE` in SQLite).
+
+1. **Replay.** Look up the group record by (sender, key).
    - If it exists and the request as sent (`to`, `except`, `count`, `subject`, `body`, `intent`) has the same digest,
-     answer the stored ids and stop.
+     answer the stored ids and stop. Nothing is written.
    - If it exists with a different digest, refuse `key_reused`.
 
    Replay never resolves names again and never checks the count or the grant. So a mailbox added since, a rename, or a
    withdrawn grant cannot turn a committed send into a refusal, and cannot add a message.
-2. Validate fields, then resolve `to` and `except`, then the grant, then the count, then the size bound.
-3. In one transaction, write the messages and the group record.
+2. **Fields.** Validate the fields.
+3. **Recipients.** Resolve `to` and `except` against the current addresses.
+4. **Grant.** For `all`, the sender's `group_senders` row must exist now, read in this transaction.
+5. **Count and size.** Compare `count`, then check the size bound.
+6. **Write.** Write every message, delivery and receipt and the group record, and commit.
+
+The grant, the recipients and the count are therefore all true of the moment the messages commit: a grant withdrawn,
+or a mailbox added or deleted, either commits before this transaction and is seen by it, or commits after it. A
+refusal at any step rolls the transaction back. A dry run runs steps 2 to 5 in a read transaction and writes nothing.
 
 ## Answers and refusals
 
@@ -70,12 +102,16 @@ recipient answers only the sender, and each answer resolves only that recipient'
 
 ## Store
 
-The store gains one new object: the table `group_sends`. It has these columns: `sender`, `key`, `digest` (SHA-256 of
-the canonical request as sent), `answer` (the ids, as JSON) and `created`, with the primary key (`sender`, `key`).
+The store gains four new objects:
+- the table `group_sends`, with `sender`, `key`, `digest` (SHA-256 of the canonical request as sent), `answer` (the ids,
+  as JSON) and `created`, and the primary key (`sender`, `key`);
+- the table `group_senders` and its two triggers, described in [The all grant](#the-all-grant).
 
 The messages themselves are ordinary messages, deliveries and operations, so a previous release reads them correctly
-and ignores the table. After a rollback, a replay of a group key reaches the previous release, which has no group
-route. It answers 404 and writes nothing. The rollback rehearsal lists `group_sends` as the one new object.
+and ignores both tables. After a rollback, a replay of a group key reaches the previous release, which has no group
+route. It answers 404 and writes nothing. The rollback rehearsal lists all four objects, and rehearses the grant as it
+does for `count_readers`: it works on the candidate, is not served on the previous release, works again after the
+second upgrade, and a credential replaced on the previous release has ended it.
 
 ## Size
 

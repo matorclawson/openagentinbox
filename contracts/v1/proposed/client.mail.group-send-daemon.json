@@ -1,5 +1,5 @@
 {
- "about": "A group send writes one message per recipient in one step. Every refusal carries its code and writes nothing for anyone. The same request repeated by the other implementation answers the same ids; a changed request under the key is refused. A replay of an all send after a new mailbox joined answers the same ids and sends the new mailbox nothing. Each recipient answers only the sender, and that answer resolves only its own copy.",
+ "about": "A group send writes one message per recipient in one step. Every refusal carries its code and writes nothing for anyone. The same request repeated by the other implementation answers the same ids; a changed request under the key is refused. A replay of an all send after a new mailbox joined answers the same ids and sends the new mailbox nothing. Each recipient answers only the sender, and that answer resolves only its own copy. Replacing the sender's credential ends its all grant: a dry run to all is refused, a committed all send still replays under the new credential, and a new grant serves all again, now with the new mailbox.",
  "server": "daemon",
  "steps": [
   {
@@ -644,6 +644,84 @@
     "$has": {
      "rows": []
     }
+   }
+  },
+  {
+   "api": "desk/rotate",
+   "data": {
+    "name": "writer"
+   },
+   "json": {
+    "$has": {
+     "credential": {
+      "$any": true,
+      "$save": "writer_token2"
+     }
+    }
+   }
+  },
+  {
+   "api": "agent/send-group",
+   "token": "${writer_token2}",
+   "data": {
+    "to": "all",
+    "except": [],
+    "dryRun": true
+   },
+   "status": 403,
+   "json": {
+    "$has": {
+     "code": "all_not_granted"
+    }
+   }
+  },
+  {
+   "api": "agent/send-group",
+   "token": "${writer_token2}",
+   "data": {
+    "to": "all",
+    "except": [],
+    "count": 2,
+    "dryRun": false,
+    "subject": "S2",
+    "body": "To all",
+    "intent": "fyi",
+    "key": "11111111-2222-4333-8444-666666666666"
+   },
+   "json": {
+    "ids": {
+     "a": "${all_a}",
+     "b": "${all_b}"
+    },
+    "count": 2
+   }
+  },
+  {
+   "api": "desk/group-send-access",
+   "data": {
+    "name": "writer",
+    "allow": true
+   },
+   "json": {
+    "name": "writer",
+    "allowed": true
+   }
+  },
+  {
+   "api": "agent/send-group",
+   "token": "${writer_token2}",
+   "data": {
+    "to": "all",
+    "except": [],
+    "dryRun": true
+   },
+   "json": {
+    "recipients": [
+     "a",
+     "b",
+     "c"
+    ],
+    "count": 3
    }
   }
  ]
