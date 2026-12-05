@@ -35,7 +35,8 @@ test("busy seat survives listener restart and receives one coalesced wake; hooks
   listener.kill();await until(()=>listener.exitCode!==null||listener.signalCode!==null);
   listener=listening();await sleep(200);assert.equal(existsSync(record),false);
   writeFileSync(done,"");await until(()=>turn.exitCode===0);
-  await until(()=>existsSync(record));
+  // The file exists before its line is written.
+  await until(()=>existsSync(record)&&readFileSync(record,"utf8").endsWith("\n"));
   const msg=readFileSync(record,"utf8");assert.match(msg,/^3 new: /);assert.doesNotMatch(msg,/private title|private content/);
   await until(()=>JSON.parse(notice(["status"]).stdout).announced_through>0);
   listener.kill();await until(()=>listener.exitCode!==null||listener.signalCode!==null);
