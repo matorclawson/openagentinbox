@@ -1,5 +1,5 @@
 {
- "about": "A clear sets aside unread mail without marking it opened. Refusals carry their code and write nothing. Requests stay pending with their deadline, urgent mail is untouched unless named, unread drops and pending does not, the sender sees cleared and not opened, a retry under the key across implementations answers the stored result, a changed request under the key is refused, and a later read opens the message.",
+ "about": "A clear sets aside unread mail without marking it opened. Refusals carry their code and write nothing. Requests stay pending with their deadline, urgent mail is untouched unless named, unread drops and pending does not, the sender sees cleared and not opened, a retry under the key across implementations answers the stored result, a changed request under the key is refused, and a later read opens the message. A bound above the highest position the store has reached is refused, and mail that arrives between the dry run and the clear stays unread.",
  "server": "daemon",
  "steps": [
   {
@@ -169,7 +169,7 @@
    "api": "agent/clear",
    "token": "${a_token}",
    "data": {
-    "through": 999999999,
+    "through": 1,
     "from": [],
     "intents": [
      "fyi",
@@ -182,8 +182,7 @@
    "status": 409,
    "json": {
     "$has": {
-     "code": "count_mismatch",
-     "count": 2
+     "code": "count_mismatch"
     }
    }
   },
@@ -226,6 +225,27 @@
    "json": {
     "$has": {
      "code": "invalid_fields"
+    }
+   }
+  },
+  {
+   "api": "agent/clear",
+   "token": "${a_token}",
+   "data": {
+    "through": 999999999,
+    "from": [],
+    "intents": [
+     "fyi",
+     "request"
+    ],
+    "count": 2,
+    "dryRun": false,
+    "key": "33333333-4444-4555-8666-777777777777"
+   },
+   "status": 409,
+   "json": {
+    "$has": {
+     "code": "through_ahead"
     }
    }
   },
@@ -273,6 +293,25 @@
    "stdout_json": {
     "$has": {
      "count": 2
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "send",
+    "a",
+    "S4",
+    "late body",
+    "11111111-0000-4000-8000-000000000004"
+   ],
+   "stdout_json": {
+    "$has": {
+     "id": {
+      "$any": true,
+      "$save": "late"
+     }
     }
    }
   },
@@ -351,7 +390,7 @@
      "mailboxes": [
       {
        "$has": {
-        "unread": 1,
+        "unread": 2,
         "pending": 2
        }
       }
@@ -412,6 +451,20 @@
      "due": {
       "$min": 1
      }
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "receipt",
+    "${late}"
+   ],
+   "stdout_json": {
+    "$has": {
+     "opened": 0,
+     "cleared": 0
     }
    }
   },

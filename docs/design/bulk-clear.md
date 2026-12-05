@@ -32,7 +32,12 @@ A clear marks the caller's own unread deliveries as **cleared**. It does not mar
   inclusive.
   - Arrival order is the order this store accepted the messages, not their own `at`. Imported and relayed mail can
     carry an older date than its arrival.
-  - Mail that arrives after the dry run has a higher `seq`, so it is never in the set.
+  - `through` must name a position the store has already reached: at most the highest `seq` committed when the clear
+    runs. A higher number is refused (`through_ahead`), because it would admit mail that has not arrived yet.
+  - Mail that arrives after the dry run has a higher `seq`, so it is never in the set. That holds because a message's
+    `seq` is assigned inside the write transaction that commits it, and the store has one writer: every message
+    committed later has a higher `seq` than any committed before. The Rust port must keep that property. If it ever
+    assigns `seq` outside the write lock, `through` must be checked against a committed high-water mark instead.
 - `from`: optional. Only these senders.
 - `intents`: optional, default `["fyi", "request"]`. Urgent mail is cleared only when `"urgent"` is listed.
 - `count`: required unless `dryRun`. It must equal the number of matching deliveries.
@@ -41,15 +46,26 @@ A clear marks the caller's own unread deliveries as **cleared**. It does not mar
 
 ## Order of checks
 
-1. **Replay first.** Look up the stored operation by (mailbox, key).
+Authentication comes first, as on every agent route. Everything after it runs in **one write transaction**, taken with
+the write lock from its first statement (`BEGIN IMMEDIATE` in SQLite). No other clear, read that marks mail opened, or
+delivery can commit between the steps, so the count the caller confirmed is the count that changes.
+
+1. **Replay.** Look up the stored operation by (mailbox, key).
    - If the request as sent (`through`, `from`, `intents`, `count`) has the same digest, answer the stored answer and
-     stop.
+     stop. Nothing is written.
    - If not, refuse `key_reused`.
 
    A retry after a lost answer is therefore told what happened. It is never recounted, so a late arrival can never make
    it clear mail the caller did not preview.
-2. Validate the fields, then count the matching deliveries, then compare `count`.
-3. In one transaction, set `cleared` on every match and store the answer under the key.
+2. **Fields.** Validate the fields and the intents. These checks read nothing from the store.
+3. **Bound.** Read the highest committed `seq`. A `through` above it is refused `through_ahead`.
+4. **Selection.** Select the caller's own deliveries with `seq` at most `through` that are still unread as
+   mail-counts counts them (not opened, replied or answered) and not cleared, from the named senders and intents.
+   More than 5000 is `too_many`; a different number from `count` is `count_mismatch`.
+5. **Write.** Set `cleared` on exactly the selected rows, insert the operation row with its answer, and commit.
+
+A refusal at any step rolls the transaction back, so nothing is written. A dry run runs steps 2 to 4 in a read
+transaction and writes nothing; it takes no key and no `count`.
 
 ## Answers and refusals
 
@@ -65,6 +81,7 @@ A clear marks the caller's own unread deliveries as **cleared**. It does not mar
 | 400 | `invalid_fields` | a missing, mistyped or out-of-range field |
 | 400 | `unknown_intent` | an intent that is not `fyi`, `request` or `urgent` |
 | 400 | `too_many` | more than 5000 matching deliveries (the caller moves `through` back) |
+| 409 | `through_ahead` | `through` is above the highest committed `seq` |
 | 409 | `count_mismatch` | `count` differs from the matching count (the answer carries `count`) |
 | 409 | `key_reused` | the key holds a different request |
 
@@ -109,4 +126,5 @@ previous release reads both correctly by ignoring them.
 - **Requests stay pending.** A backlog clear is the moment obligations are most likely to be lost. Keeping them pending
   means they still show in pending counts and escalate on their deadline.
 - **A key, a required count and an arrival bound.** The dry run shows exactly what will change. The key makes a retry
-  safe, and the bound keeps later arrivals out.
+  safe, and the bound keeps later arrivals out. The bound must already have been reached, and the whole check and write
+  is one transaction, so neither a later arrival nor a concurrent change can make the confirmed count stale.
