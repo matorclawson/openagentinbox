@@ -1,0 +1,96 @@
+{
+ "about": "export asks for one page, with the cursor and the body choice in the query, and prints the answer. A refusal exits 1 and prints nothing. An unknown option is refused before any request.",
+ "steps": [
+  {
+   "write": ".config/openagentinbox/agent.json",
+   "json": {
+    "origin": "${origin}",
+    "name": "writer",
+    "token": "ttttttttttttttttttttttttttttttttttttttttttt"
+   },
+   "mode": "0600"
+  },
+  {
+   "run": [
+    "export"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "items": [],
+      "next": null
+     }
+    }
+   ],
+   "stdout_json": {
+    "items": [],
+    "next": null
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/export",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt"
+    }
+   ]
+  },
+  {
+   "run": [
+    "export",
+    "4211",
+    "--no-bodies"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "items": [],
+      "next": null
+     }
+    }
+   ],
+   "stdout_json": {
+    "items": [],
+    "next": null
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/export?after=4211&bodies=0",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt"
+    }
+   ]
+  },
+  {
+   "run": [
+    "export",
+    "x y"
+   ],
+   "exit": 1,
+   "answers": [
+    {
+     "status": 400,
+     "json": {
+      "error": "x",
+      "code": "invalid_cursor"
+     }
+    }
+   ],
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/export?after=x%20y",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt"
+    }
+   ]
+  },
+  {
+   "run": [
+    "export",
+    "--no-body"
+   ],
+   "exit": 1
+  }
+ ]
+}

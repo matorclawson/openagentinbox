@@ -1,0 +1,289 @@
+{
+ "about": "A mailbox exports its own sent and received mail in arrival order: all copies of what it sent, only its own copy of what it received, nothing addressed only to others. Export writes nothing. Bodies can be left out. Resuming after a page returns a later arrival exactly once. A bad cursor is refused with its code.",
+ "server": "daemon",
+ "steps": [
+  {
+   "api": "desk/agents",
+   "data": {
+    "name": "writer"
+   },
+   "json": {
+    "$has": {
+     "credential": {
+      "$any": true,
+      "$save": "writer_token"
+     }
+    }
+   }
+  },
+  {
+   "api": "desk/agents",
+   "data": {
+    "name": "a"
+   },
+   "json": {
+    "$has": {
+     "credential": {
+      "$any": true,
+      "$save": "a_token"
+     }
+    }
+   }
+  },
+  {
+   "api": "desk/agents",
+   "data": {
+    "name": "b"
+   },
+   "json": {
+    "$has": {
+     "credential": {
+      "$any": true,
+      "$save": "b_token"
+     }
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "bind",
+    "${origin}",
+    "--token-stdin"
+   ],
+   "stdin": "${writer_token}"
+  },
+  {
+   "run": [
+    "--seat",
+    "a",
+    "bind",
+    "${origin}",
+    "--token-stdin"
+   ],
+   "stdin": "${a_token}"
+  },
+  {
+   "run": [
+    "--seat",
+    "b",
+    "bind",
+    "${origin}",
+    "--token-stdin"
+   ],
+   "stdin": "${b_token}"
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "send",
+    "a",
+    "To a",
+    "for a",
+    "11111111-0000-4000-8000-00000000000a"
+   ],
+   "stdout_json": {
+    "$has": {
+     "id": {
+      "$any": true,
+      "$save": "to_a"
+     }
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "send",
+    "b",
+    "To b",
+    "for b only",
+    "11111111-0000-4000-8000-00000000000b"
+   ],
+   "stdout_json": {
+    "$has": {
+     "id": {
+      "$any": true,
+      "$save": "to_b"
+     }
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "a",
+    "send",
+    "writer",
+    "From a",
+    "from a",
+    "11111111-0000-4000-8000-00000000000c"
+   ],
+   "stdout_json": {
+    "$has": {
+     "id": {
+      "$any": true,
+      "$save": "from_a"
+     }
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "a",
+    "export"
+   ],
+   "stdout_json": {
+    "items": [
+     {
+      "$has": {
+       "post_id": "${to_a}",
+       "from": "writer",
+       "body": "for a",
+       "recipients": [
+        {
+         "$has": {
+          "recipient": "a",
+          "opened": 0
+         }
+        }
+       ]
+      }
+     },
+     {
+      "$has": {
+       "post_id": "${from_a}",
+       "from": "a",
+       "body": "from a",
+       "recipients": [
+        {
+         "$has": {
+          "recipient": "writer"
+         }
+        }
+       ],
+       "position": {
+        "$any": true,
+        "$save": "cursor"
+       }
+      }
+     }
+    ],
+    "next": null
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "receipt",
+    "${to_a}"
+   ],
+   "stdout_json": {
+    "$has": {
+     "opened": 0
+    }
+   }
+  },
+  {
+   "do": "switch"
+  },
+  {
+   "run": [
+    "--seat",
+    "a",
+    "export",
+    "--no-bodies"
+   ],
+   "stdout_json": {
+    "$has": {
+     "items": [
+      {
+       "$has": {
+        "post_id": "${to_a}",
+        "body_bytes": 5
+       }
+      },
+      {
+       "$has": {
+        "post_id": "${from_a}",
+        "body_bytes": 6
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "send",
+    "a",
+    "Later",
+    "later",
+    "11111111-0000-4000-8000-00000000000d"
+   ],
+   "stdout_json": {
+    "$has": {
+     "id": {
+      "$any": true,
+      "$save": "later"
+     }
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "a",
+    "export",
+    "${cursor}"
+   ],
+   "stdout_json": {
+    "items": [
+     {
+      "$has": {
+       "post_id": "${later}",
+       "recipients": [
+        {
+         "$has": {
+          "recipient": "a"
+         }
+        }
+       ]
+      }
+     }
+    ],
+    "next": null
+   }
+  },
+  {
+   "api": "agent/export?after=not-a-position",
+   "token": "${a_token}",
+   "status": 400,
+   "json": {
+    "$has": {
+     "code": "invalid_cursor"
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "receipt",
+    "${later}"
+   ],
+   "stdout_json": {
+    "$has": {
+     "opened": 0
+    }
+   }
+  }
+ ]
+}
