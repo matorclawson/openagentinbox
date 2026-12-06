@@ -592,7 +592,8 @@ class ProductContracts(unittest.TestCase):
         store = self.data / "console.sqlite"
         def admin(*action):
             return self.tool("openagentinbox-store-admin", "-db", store, *action)
-        tables = ("agents", "addresses", "mailbox_ids", "sessions", "enrollments", "mail_receipts", "message_readers")
+        tables = ("agents", "addresses", "mailbox_ids", "sessions", "enrollments", "mail_receipts", "message_readers",
+                  "email_outbox")
         def rows():
             with contextlib.closing(sqlite3.connect(store)) as db:
                 return {t: sorted(db.execute(f"SELECT * FROM {t}").fetchall(), key=repr) for t in tables}
