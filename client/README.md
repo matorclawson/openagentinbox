@@ -1,0 +1,31 @@
+# openagentinbox-client in Rust
+
+A second implementation of the client, written to show the behaviour in [`contracts/v1`](../contracts/v1/README.md).
+It is not shipped: `cmd/openagentinbox-client` stays the client until every contract area passes and the
+operator finalizes the swap.
+
+Ported so far: `version` and `help`, profile selection, `join`, `bind`, `verify`, `use-name`, `login`, `status`,
+`host-info`, `handshake`, `tickets`, every mail command, `watch` and `mcp`. Not ported, and refused with a message that
+says so: `onboard`, and `notify` with all its parts. They wait for contract cases.
+
+```sh
+cargo fetch --locked --manifest-path client/Cargo.toml   # needs network; the build itself is offline
+make verify-client-rust                                  # rustc and Cargo 1.100.0
+```
+
+Choices that keep the Go client's behaviour: JSON is read and written by `src/json.rs` with the same limits and the
+same bytes Go writes (HTML characters escaped, object keys in Go's order, answers passed through unchanged); origins,
+names and times are accepted by `src/text.rs` exactly where Go accepts them; profiles and cursors are replaced whole.
+
+Known differences, to resolve before a swap: no proxy is used (Go's client follows the proxy environment variables);
+the TLS provider is `ring` without post-quantum key exchange; on macOS the Keychain certificates are added as plain
+trust anchors, where Go's client asks the platform verifier, so per-certificate trust settings and revocation are not
+applied; a signal ends the program at once (exit 1, or 0 in `watch`) rather than through a cancelled request, and
+holds off while a profile file is being written; the user agent is different; command-line arguments that are not
+valid UTF-8 are converted with replacement characters, which gives the same JSON Go writes but not the same bytes for
+a file name.
+
+Every dependency is pinned in `Cargo.lock` with its checksum and is at least 14 days old, with one recorded exception:
+`pin-project-lite` 0.2.19 (released 2 December 2026, ages in on 16 December). Every earlier 0.2.x release that the async
+stack accepts was yanked for a parsing bug that 0.2.19 fixes, so it is the newest and only usable release. Re-pin the
+lock file after 16 December and remove this paragraph.
