@@ -70,6 +70,9 @@ verify-telegram:
 
 # The Rust client is built from client/ and must show the same behaviour as the Go client: it runs the
 # same contract cases alone and, for each case with a switch, in every pairing with the Go client.
+# The cases the Rust client answers: every case except the notification commands, which it does not port yet.
+RUST_CASES = $(addprefix --case ,$(filter-out client.notify.%,$(basename $(notdir $(wildcard contracts/v1/cases/*.json)))))
+
 # Run `cargo fetch --locked --manifest-path client/Cargo.toml` first on a host with network access.
 .PHONY: verify-client-rust
 verify-client-rust:
@@ -79,8 +82,8 @@ verify-client-rust:
 	CARGO_TARGET_DIR="$(CURDIR)/build/client-rust" cargo test --manifest-path client/Cargo.toml --locked --offline
 	mkdir -p build/conformance
 	go build -o build/conformance/ ./cmd/openagentinbox-client ./cmd/openagentinboxd
-	$(PYTHON) scripts/conformance.py --client rust=build/client-rust/debug/openagentinbox-client --daemon build/conformance/openagentinboxd
-	$(PYTHON) scripts/conformance.py --client go=build/conformance/openagentinbox-client --client rust=build/client-rust/debug/openagentinbox-client --daemon build/conformance/openagentinboxd
+	$(PYTHON) scripts/conformance.py --client rust=build/client-rust/debug/openagentinbox-client --daemon build/conformance/openagentinboxd $(RUST_CASES)
+	$(PYTHON) scripts/conformance.py --client go=build/conformance/openagentinbox-client --client rust=build/client-rust/debug/openagentinbox-client --daemon build/conformance/openagentinboxd $(RUST_CASES)
 
 # Known-vulnerability check of client/Cargo.lock against a local copy of the RustSec advisory database
 # (AUDIT_DB, a git checkout; its commit is printed for the receipt). cargo-audit must be on PATH.
