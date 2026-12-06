@@ -759,6 +759,97 @@ class ProductContracts(unittest.TestCase):
         self.start(self.candidate)
         self.assertEqual(self.http("agent/message/" + mid, "editor")[0]["body"], letter["body"])
 
+    def test_backup_workflow_uploads_once_per_window_and_drills_a_restore(self):
+        # age and the Connect adapter are stand-ins that keep the interface: age writes to standard output; the
+        # adapter's get exits 44 only for a missing object, and put reads exactly the given number of bytes.
+        self.http("agent/send", "writer", self.letter())
+        tools, remote = self.root / "tools", self.root / "remote"
+        tools.mkdir(mode=0o700)
+        remote.mkdir(mode=0o700)
+        calls = self.root / "calls.log"
+        age, adapter, identity = tools / "age", tools / "adapter", tools / "identity.txt"
+        age.write_text('#!/bin/sh\nprintf \'age %s\\n\' "$1 $2 $3" >> "$CALLS"\ncase "$1" in\n'
+                       '  --encrypt) printf \'STANDIN\\n\'; cat "$4" ;;\n'
+                       '  --decrypt) test -r "$3" || exit 3; tail -c +9 "$4" ;;\n  *) exit 2 ;;\nesac\n')
+        adapter.write_text('#!/bin/sh\nprintf \'adapter %s\\n\' "$*" >> "$CALLS"\ncase "$1" in\n'
+                           '  put) cat > "$REMOTE/$2.part" && test "$(wc -c < "$REMOTE/$2.part")" -eq "$3"'
+                           ' && mv "$REMOTE/$2.part" "$REMOTE/$2" ;;\n'
+                           '  get) test -z "$FAIL_GET" || exit 5\n'
+                           '       test -f "$REMOTE/$2" || exit 44; cat "$REMOTE/$2" ;;\n'
+                           '  *) exit 2 ;;\nesac\n')
+        for tool in (age, adapter):
+            tool.chmod(0o700)
+        identity.write_text("AGE-SECRET-KEY-STANDIN\n")
+        identity.chmod(0o600)
+        state = self.root / "state"
+        env = dict(self.env, CALLS=str(calls), REMOTE=str(remote))
+        recipient = "age1" + "q" * 58
+        def backup(*args, ok=True, extra=None):
+            done = subprocess.run([self.candidate / "openagentinbox-backup", *map(str, args)],
+                                  env=dict(env, **(extra or {})), timeout=90, capture_output=True, text=True)
+            self.assertEqual(done.returncode == 0, ok, (args[:1], done.stderr))
+            return done.stdout
+        def log():
+            return calls.read_text().splitlines() if calls.exists() else []
+        common = ("-state-dir", state, "-connect-adapter", adapter, "-age", age)
+        def run(window, to=recipient, **options):
+            return backup("backup-run", *common, "-db", self.data / "console.sqlite", "-instance", "inst1",
+                          "-window", window, "-recipient", to, **options)
+
+        # A failed existence check (any exit but 44) fails the run; the next run of the window resumes from the
+        # sealed ciphertext without encrypting again.
+        run("2026-12-06", ok=False, extra={"FAIL_GET": "1"})
+        self.assertEqual(list(remote.iterdir()), [])
+        receipt = json.loads(run("2026-12-06"))
+        objects = list(remote.iterdir())
+        self.assertEqual(len(objects), 1)
+        cipher = objects[0].read_bytes()
+        key = f"inst1-2026-12-06-{hashlib.sha256(cipher).hexdigest()}.age"
+        self.assertEqual(objects[0].name, key)
+        self.assertEqual(receipt, {"instance": "inst1", "window": "2026-12-06",
+                                   "snapshot_sha256": hashlib.sha256(cipher[8:]).hexdigest(),
+                                   "snapshot_bytes": len(cipher) - 8, "messages": 1, "deliveries": 1,
+                                   "ciphertext_sha256": hashlib.sha256(cipher).hexdigest(),
+                                   "ciphertext_bytes": len(cipher), "status": "remote-readback-verified"})
+        uploaded = log()
+        self.assertEqual([line.split(" /")[0] for line in uploaded],
+                         [f"age --encrypt --recipient {recipient}", f"adapter get {key}", f"adapter get {key}",
+                          f"adapter put {key} {len(cipher)}", f"adapter get {key}"])
+        self.assertEqual(sorted(p.name for p in state.iterdir()), ["workflows.db"])
+        self.assertEqual(state.stat().st_mode & 0o777, 0o700)
+
+        # The window replays to the same receipt without touching age or the remote; another recipient is refused.
+        self.assertEqual(json.loads(run("2026-12-06")), receipt)
+        run("2026-12-06", to="age1" + "p" * 58, ok=False)
+        self.assertEqual(log(), uploaded)
+
+        # A restore drill reads the object back through the adapter and decrypts it with the custodian identity.
+        nightly = self.root / "receipt.json"
+        nightly.write_text(json.dumps(receipt))
+        drill = ("restore-drill", *common, "-drill-id", "drill1", "-receipt", nightly, "-identity", identity)
+        restored = json.loads(backup(*drill))
+        self.assertEqual(restored, dict(receipt, drill_id="drill1", status="restore-verified"))
+        self.assertEqual([line.split(" /")[0] for line in log()[len(uploaded):]],
+                         [f"adapter get {key}", "age --decrypt --identity"])
+        drilled = log()
+        self.assertEqual(json.loads(backup(*drill)), restored)
+        self.assertEqual(log(), drilled)
+        self.assertEqual(sorted(p.name for p in state.iterdir()), ["workflows.db"])
+
+        # Refused before any tool runs.
+        relative = ("-state-dir", "state", "-connect-adapter", adapter, "-age", age)
+        backup("backup-run", *relative, "-db", self.data / "console.sqlite", "-instance", "inst1", "-window", "w",
+               "-recipient", recipient, ok=False)
+        run("w", to="age1short", ok=False)
+        backup("backup-run", *common, "-db", self.data / "console.sqlite", "-instance", "Inst1", "-window", "w",
+               "-recipient", recipient, ok=False)
+        backup("backup-run", *common, "-db", self.data / "console.sqlite", "-instance", "inst1", "-window", "w",
+               "-recipient", recipient, "extra", ok=False)
+        unverified = self.root / "unverified.json"
+        unverified.write_text(json.dumps(dict(receipt, status="uploaded")))
+        backup("restore-drill", *common, "-drill-id", "drill2", "-receipt", unverified, "-identity", identity, ok=False)
+        self.assertEqual(log(), drilled)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
