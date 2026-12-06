@@ -1,0 +1,59 @@
+{
+  "about": "Finite decimals and exponents round as Python floats, while integer tokens stay exact.",
+  "steps": [
+    {
+      "run": [],
+      "stdin": "{\"op\":\"integrations_telegram_update_page\",\"status\":200,\"limit\":100,\"offset\":null,\"body\":\"{\\\"ok\\\":true,\\\"result\\\":[{\\\"update_id\\\":1,\\\"future\\\":[1.2300,1e0,1E+20,-0.0,-0e0,1e-400,1.234567890123456789,900719925474099312345]}]}\"}\n",
+      "stdout_lines": [
+        {
+          "ok": true,
+          "result": {
+            "rows": [
+              {
+                "raw_payload": {
+                  "update_id": 1,
+                  "future": [
+                    1.23,
+                    1.0,
+                    1e+20,
+                    -0.0,
+                    -0.0,
+                    0.0,
+                    1.2345678901234567,
+                    900719925474099312345
+                  ]
+                },
+                "unsupported_reason": null,
+                "update_id": 1,
+                "message": null,
+                "callback_query": null,
+                "kind": "unsupported"
+              }
+            ],
+            "code": null,
+            "outcome_unknown": false,
+            "retry_after_seconds": null
+          }
+        }
+      ],
+      "stdout": {
+        "$match": "(?s)(?!.*(?:1\\.2300|1E\\+20|-0e0|1e-400|1\\.234567890123456789)).*-0\\.0\\s*,\\s*-0\\.0.*"
+      }
+    },
+    {
+      "run": [],
+      "stdin": "{\"op\":\"integrations_telegram_update_page\",\"status\":200,\"limit\":100,\"offset\":null,\"body\":\"{\\\"ok\\\":true,\\\"result\\\":[{\\\"update_id\\\":1e0}]}\"}\n",
+      "stdout_lines": [
+        {
+          "ok": true,
+          "result": {
+            "rows": null,
+            "code": "invalid_updates",
+            "outcome_unknown": false,
+            "retry_after_seconds": null
+          }
+        }
+      ]
+    }
+  ]
+}

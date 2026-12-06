@@ -1,0 +1,79 @@
+{
+  "about": "Refuse non-finite JSON numbers and envelopes that exceed the bounded Rust parse budget.",
+  "steps": [
+    {
+      "run": [],
+      "stdin": "{\"op\":\"integrations_telegram_update_page\",\"status\":200,\"limit\":100,\"offset\":null,\"body\":\"{\\\"ok\\\":true,\\\"result\\\":[{\\\"update_id\\\":1,\\\"future\\\":1e400}]}\"}\n",
+      "stdout_lines": [
+        {
+          "ok": true,
+          "result": {
+            "rows": null,
+            "code": "invalid_response",
+            "outcome_unknown": false,
+            "retry_after_seconds": null
+          }
+        }
+      ]
+    },
+    {
+      "run": [],
+      "stdin": "{\"op\":\"integrations_telegram_update_page\",\"status\":200,\"limit\":100,\"offset\":1,\"body\":\"{\\\"ok\\\":true,\\\"result\\\":[],\\\"future\\\":-1e400}\"}\n",
+      "stdout_lines": [
+        {
+          "ok": true,
+          "result": {
+            "rows": null,
+            "code": "invalid_response",
+            "outcome_unknown": true,
+            "retry_after_seconds": null
+          }
+        }
+      ]
+    },
+    {
+      "run": [],
+      "stdin": [
+        "{\"op\":\"integrations_telegram_update_page\",\"status\":200,\"limit\":100,\"offset\":1,\"body\":\"{\\\"ok\\\":true,\\\"result\\\":[],\\\"future\\\":[[[[[[[[[[[[\\\"",
+        {
+          "fill": "x",
+          "count": 600000
+        },
+        "\\\"]]]]]]]]]]]]}\"}\n"
+      ],
+      "stdout_lines": [
+        {
+          "ok": true,
+          "result": {
+            "rows": [],
+            "code": null,
+            "outcome_unknown": false,
+            "retry_after_seconds": null
+          }
+        }
+      ]
+    },
+    {
+      "run": [],
+      "stdin": [
+        "{\"op\":\"integrations_telegram_update_page\",\"status\":200,\"limit\":100,\"offset\":1,\"body\":\"{\\\"ok\\\":true,\\\"result\\\":[],\\\"future\\\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[\\\"",
+        {
+          "fill": "x",
+          "count": 600000
+        },
+        "\\\"]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}\"}\n"
+      ],
+      "stdout_lines": [
+        {
+          "ok": true,
+          "result": {
+            "rows": null,
+            "code": "invalid_response",
+            "outcome_unknown": true,
+            "retry_after_seconds": null
+          }
+        }
+      ]
+    }
+  ]
+}

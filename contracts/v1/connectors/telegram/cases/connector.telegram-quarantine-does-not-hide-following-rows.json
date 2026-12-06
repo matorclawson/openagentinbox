@@ -1,0 +1,172 @@
+{
+  "about": "A malformed or conflicting row is quarantinable when its ID is valid. Provider fields cannot override local classification.",
+  "steps": [
+    {
+      "run": [],
+      "stdin": "{\"op\":\"integrations_telegram_update_page\",\"status\":200,\"body\":\"{\\\"ok\\\":true,\\\"result\\\":[{\\\"update_id\\\":20,\\\"message\\\":{\\\"message_id\\\":8,\\\"date\\\":true,\\\"chat\\\":{\\\"id\\\":-701,\\\"type\\\":\\\"group\\\"},\\\"from\\\":{\\\"id\\\":901,\\\"is_bot\\\":false,\\\"first_name\\\":\\\"Fixture\\\"},\\\"text\\\":\\\"Synthetic \\ud83d\\udc4b\\\",\\\"future\\\":{\\\"v\\\":1}},\\\"unsupported_reason\\\":\\\"untrusted\\\",\\\"raw_payload\\\":{\\\"spoof\\\":true}},{\\\"update_id\\\":21,\\\"callback_query\\\":{\\\"id\\\":\\\"cb-fixture\\\",\\\"from\\\":null,\\\"chat_instance\\\":\\\"group-fixture\\\",\\\"data\\\":\\\"fixture-choice\\\",\\\"message\\\":{\\\"message_id\\\":9,\\\"date\\\":1700000001,\\\"chat\\\":{\\\"id\\\":-701,\\\"type\\\":\\\"group\\\"},\\\"photo\\\":[{\\\"file_id\\\":\\\"fixture-file\\\"}]}}},{\\\"update_id\\\":22,\\\"message\\\":{\\\"message_id\\\":8,\\\"date\\\":1700000000,\\\"chat\\\":{\\\"id\\\":-701,\\\"type\\\":\\\"group\\\"},\\\"from\\\":{\\\"id\\\":901,\\\"is_bot\\\":false,\\\"first_name\\\":\\\"Fixture\\\"},\\\"text\\\":\\\"Synthetic \\ud83d\\udc4b\\\",\\\"future\\\":{\\\"v\\\":1}},\\\"callback_query\\\":{\\\"id\\\":\\\"cb-fixture\\\",\\\"from\\\":{\\\"id\\\":901,\\\"is_bot\\\":false,\\\"first_name\\\":\\\"Fixture\\\"},\\\"chat_instance\\\":\\\"group-fixture\\\",\\\"data\\\":\\\"fixture-choice\\\",\\\"message\\\":{\\\"message_id\\\":9,\\\"date\\\":1700000001,\\\"chat\\\":{\\\"id\\\":-701,\\\"type\\\":\\\"group\\\"},\\\"photo\\\":[{\\\"file_id\\\":\\\"fixture-file\\\"}]}}},{\\\"update_id\\\":23,\\\"message\\\":{\\\"message_id\\\":8,\\\"date\\\":1700000000,\\\"chat\\\":{\\\"id\\\":-701,\\\"type\\\":\\\"group\\\"},\\\"from\\\":{\\\"id\\\":901,\\\"is_bot\\\":false,\\\"first_name\\\":\\\"Fixture\\\"},\\\"text\\\":\\\"Synthetic \\ud83d\\udc4b\\\",\\\"future\\\":{\\\"v\\\":1}}}]}\",\"limit\":100,\"offset\":null}\n",
+      "stdout_lines": [
+        {
+          "ok": true,
+          "result": {
+            "rows": [
+              {
+                "update_id": 20,
+                "kind": "unsupported",
+                "message": null,
+                "callback_query": null,
+                "unsupported_reason": "invalid_message",
+                "raw_payload": {
+                  "update_id": 20,
+                  "message": {
+                    "message_id": 8,
+                    "date": true,
+                    "chat": {
+                      "id": -701,
+                      "type": "group"
+                    },
+                    "from": {
+                      "id": 901,
+                      "is_bot": false,
+                      "first_name": "Fixture"
+                    },
+                    "text": "Synthetic \ud83d\udc4b",
+                    "future": {
+                      "v": 1
+                    }
+                  },
+                  "unsupported_reason": "untrusted",
+                  "raw_payload": {
+                    "spoof": true
+                  }
+                }
+              },
+              {
+                "update_id": 21,
+                "kind": "unsupported",
+                "message": null,
+                "callback_query": null,
+                "unsupported_reason": "invalid_callback_query",
+                "raw_payload": {
+                  "update_id": 21,
+                  "callback_query": {
+                    "id": "cb-fixture",
+                    "from": null,
+                    "chat_instance": "group-fixture",
+                    "data": "fixture-choice",
+                    "message": {
+                      "message_id": 9,
+                      "date": 1700000001,
+                      "chat": {
+                        "id": -701,
+                        "type": "group"
+                      },
+                      "photo": [
+                        {
+                          "file_id": "fixture-file"
+                        }
+                      ]
+                    }
+                  }
+                }
+              },
+              {
+                "update_id": 22,
+                "kind": "unsupported",
+                "message": null,
+                "callback_query": null,
+                "unsupported_reason": "conflicting_kinds",
+                "raw_payload": {
+                  "update_id": 22,
+                  "message": {
+                    "message_id": 8,
+                    "date": 1700000000,
+                    "chat": {
+                      "id": -701,
+                      "type": "group"
+                    },
+                    "from": {
+                      "id": 901,
+                      "is_bot": false,
+                      "first_name": "Fixture"
+                    },
+                    "text": "Synthetic \ud83d\udc4b",
+                    "future": {
+                      "v": 1
+                    }
+                  },
+                  "callback_query": {
+                    "id": "cb-fixture",
+                    "from": {
+                      "id": 901,
+                      "is_bot": false,
+                      "first_name": "Fixture"
+                    },
+                    "chat_instance": "group-fixture",
+                    "data": "fixture-choice",
+                    "message": {
+                      "message_id": 9,
+                      "date": 1700000001,
+                      "chat": {
+                        "id": -701,
+                        "type": "group"
+                      },
+                      "photo": [
+                        {
+                          "file_id": "fixture-file"
+                        }
+                      ]
+                    }
+                  }
+                }
+              },
+              {
+                "update_id": 23,
+                "kind": "message",
+                "message": {
+                  "message_id": 8,
+                  "date": 1700000000,
+                  "chat": {
+                    "id": -701,
+                    "type": "group"
+                  },
+                  "from_user": {
+                    "id": 901,
+                    "is_bot": false,
+                    "first_name": "Fixture",
+                    "username": null
+                  },
+                  "text": "Synthetic \ud83d\udc4b"
+                },
+                "callback_query": null,
+                "unsupported_reason": null,
+                "raw_payload": {
+                  "update_id": 23,
+                  "message": {
+                    "message_id": 8,
+                    "date": 1700000000,
+                    "chat": {
+                      "id": -701,
+                      "type": "group"
+                    },
+                    "from": {
+                      "id": 901,
+                      "is_bot": false,
+                      "first_name": "Fixture"
+                    },
+                    "text": "Synthetic \ud83d\udc4b",
+                    "future": {
+                      "v": 1
+                    }
+                  }
+                }
+              }
+            ],
+            "code": null,
+            "outcome_unknown": false,
+            "retry_after_seconds": null
+          }
+        }
+      ]
+    }
+  ]
+}
