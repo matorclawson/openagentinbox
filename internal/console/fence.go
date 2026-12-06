@@ -1,0 +1,51 @@
+package console
+
+import (
+	"database/sql"
+)
+
+// fencedTables are the console tables that a request writes for a person or an agent: accounts and sign-ins,
+// names and addresses, pairing and onboarding, read state and outgoing email. The delivery store fences its own mail
+// tables; these follow it, so that a fenced store, which has moved, takes no write at all. A table that this
+// store has not created is left out.
+var fencedTables = []string{
+	"owner", "sessions", "attempts", "agents", "enrollments", "enrollment_requesters",
+	"roster", "roster_binding", "paired_cli", "onboarding", "addresses", "mailbox_ids",
+	"message_readers", "mail_receipts", "count_readers", "mail_defaults", "mail_domains",
+	"mail_sender_policy", "email_outbox", "email_original", "email_files", "email_decisions", "lifecycle",
+}
+
+// installFence makes a write to a console table fail while the store is fenced, as the same name of failure
+// that a write to a mail table already gives, which a request answers with 503.
+func installFence(db *sql.DB) error {
+	rows, err := db.Query(`SELECT name FROM sqlite_master WHERE type='table'`)
+	if err != nil {
+		return err
+	}
+	have := map[string]bool{}
+	for rows.Next() {
+		var name string
+		if err = rows.Scan(&name); err != nil {
+			rows.Close()
+			return err
+		}
+		have[name] = true
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	rows.Close()
+	for _, table := range fencedTables {
+		if !have[table] {
+			continue
+		}
+		for _, op := range []string{"INSERT", "UPDATE", "DELETE"} {
+			q := `CREATE TRIGGER IF NOT EXISTS fence_` + table + `_` + op + ` BEFORE ` + op + ` ON ` + table +
+				` WHEN EXISTS(SELECT 1 FROM meta WHERE key='fence') BEGIN SELECT RAISE(ABORT,'store fenced'); END;`
+			if _, err = db.Exec(q); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

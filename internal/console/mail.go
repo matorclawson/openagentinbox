@@ -316,15 +316,22 @@ func (s *server) detail(_ http.ResponseWriter, r *http.Request) (any, error) {
 		return nil, e
 	}
 	if actor == dst && opened == 0 {
-		err := s.db.QueryRowContext(r.Context(), `INSERT INTO mail_receipts(id,seat,opened) VALUES(?,?,?) ON CONFLICT(id,seat) DO UPDATE SET opened=excluded.opened WHERE opened IS NULL RETURNING opened,coalesce(replied,0),state,coalesce(due,0)`, id, dst, now()).Scan(&opened, &replied, &state, &due)
-		if errors.Is(err, sql.ErrNoRows) {
-			// Another recipient fetch won the race to record the first open.
-			err = s.store.Reader().QueryRowContext(r.Context(), "SELECT opened,coalesce(replied,0),state,coalesce(due,0) FROM mail_receipts WHERE id=? AND seat=?", id, dst).Scan(&opened, &replied, &state, &due)
-		} else if err == nil {
-			s.live.signal()
-		}
+		// A fenced store has moved: the first open is not recorded here, so that nothing differs from the new store.
+		_, fenced, err := s.store.Fence()
 		if err != nil {
 			return nil, err
+		}
+		if !fenced {
+			err = s.db.QueryRowContext(r.Context(), `INSERT INTO mail_receipts(id,seat,opened) VALUES(?,?,?) ON CONFLICT(id,seat) DO UPDATE SET opened=excluded.opened WHERE opened IS NULL RETURNING opened,coalesce(replied,0),state,coalesce(due,0)`, id, dst, now()).Scan(&opened, &replied, &state, &due)
+			if errors.Is(err, sql.ErrNoRows) {
+				// Another recipient fetch won the race to record the first open.
+				err = s.store.Reader().QueryRowContext(r.Context(), "SELECT opened,coalesce(replied,0),state,coalesce(due,0) FROM mail_receipts WHERE id=? AND seat=?", id, dst).Scan(&opened, &replied, &state, &due)
+			} else if err == nil {
+				s.live.signal()
+			}
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	s.performance.observe(false, "", time.Since(started))
