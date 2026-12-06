@@ -1,0 +1,70 @@
+{
+  "about": "Accept the maximum frame width and discard overlong input through LF or EOF before returning a closed error.",
+  "steps": [
+    {
+      "run": [],
+      "stdin": [
+        "{\"op\":\"integrations_telegram_update_page\",\"status\":200,\"body\":\"{\\\"ok\\\":true,\\\"result\\\":[]}\",\"limit\":100,\"offset\":null}",
+        {
+          "fill": " ",
+          "count": 6291594
+        },
+        "\n"
+      ],
+      "stdout_lines": [
+        {
+          "ok": true,
+          "result": {
+            "rows": [],
+            "code": null,
+            "outcome_unknown": false,
+            "retry_after_seconds": null
+          }
+        }
+      ]
+    },
+    {
+      "run": [],
+      "stdin": [
+        "{\"op\":\"integrations_telegram_update_page\",\"status\":200,\"body\":\"{\\\"ok\\\":true,\\\"result\\\":[]}\",\"limit\":100,\"offset\":null}",
+        {
+          "fill": " ",
+          "count": 6291595
+        },
+        "\n",
+        "{\"op\":\"integrations_telegram_update_page\",\"status\":200,\"body\":\"{\\\"ok\\\":true,\\\"result\\\":[]}\",\"limit\":100,\"offset\":null}\n"
+      ],
+      "stdout_lines": [
+        {
+          "ok": false,
+          "error": "frame_too_large"
+        },
+        {
+          "ok": true,
+          "result": {
+            "rows": [],
+            "code": null,
+            "outcome_unknown": false,
+            "retry_after_seconds": null
+          }
+        }
+      ]
+    },
+    {
+      "run": [],
+      "stdin": [
+        "{\"op\":\"integrations_telegram_update_page\",\"status\":200,\"body\":\"{\\\"ok\\\":true,\\\"result\\\":[]}\",\"limit\":100,\"offset\":null}",
+        {
+          "fill": " ",
+          "count": 6291595
+        }
+      ],
+      "stdout_lines": [
+        {
+          "ok": false,
+          "error": "frame_too_large"
+        }
+      ]
+    }
+  ]
+}

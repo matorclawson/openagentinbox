@@ -8,6 +8,7 @@ tree, venue, tool versions and original output in each receipt.
 | Admitted Linux ARM64 production-03 or production-04 | `make verify-go` | Build, test and vet the root Go module. Run the [contract cases](contracts/v1/README.md), check roster handling with disposable fixtures and build the client binaries. |
 | Admitted Linux ARM64 production-03 or production-04 | `make verify-harness` | Run the harness integration checks (native stdio and HTTP MCP, the Python client) against a daemon and client built from this checkout. Needs the Python MCP SDK; see the Makefile comment. |
 | ENG-UK | `make verify-web` | Build a local daemon and client fixtures, install the locked web dependencies, build and typecheck the frontend, run the HTTP tests against the daemon, and run the browser checks in Google Chrome. |
+| Admitted Linux ARM64 production-03 or production-04 | `make verify-telegram` | Build the standalone Telegram decoder offline with Cargo and rustc 1.90.0. Run the shared runner tests and all Telegram cases. |
 
 Plain `make verify` selects the applicable command on the approved host.
 The full gate requires both receipts. The Architect runs ENG-UK jobs.
@@ -27,6 +28,10 @@ The HTTP tests receive the built daemon path through `INBOX_DAEMON`.
 If the browser journey fails after opening a page, retain
 `build/browser-failure.png` alongside the run log. Set
 `INBOX_BROWSER_FAILURE_SCREENSHOT` to direct it to a different path.
+
+Run the Telegram gate separately at the decoder commit. Put the installed
+Cargo and rustc 1.90.0 on PATH and make the locked dependencies available in
+a local Cargo cache or through a vendored source configured in Cargo.
 
 ## Release artifacts
 

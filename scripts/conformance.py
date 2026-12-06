@@ -640,6 +640,7 @@ def main():
     parser.add_argument("--client", action="append", required=True, metavar="NAME=PATH")
     parser.add_argument("--daemon", metavar="PATH", help="server binary for cases that need a real one")
     parser.add_argument("--case", action="append", metavar="NAME", help="run only these cases")
+    parser.add_argument("--case-directory", type=Path, default=CASES, help="run a separate suite")
     options = parser.parse_args()
     clients = {}
     for item in options.client:
@@ -648,7 +649,7 @@ def main():
             parser.error(f"--client needs a new NAME and an existing binary: {item}")
         clients[name] = str(Path(path).resolve())
     daemon = str(Path(options.daemon).resolve()) if options.daemon else None
-    cases = sorted(CASES.glob("*.json"))
+    cases = sorted(options.case_directory.glob("*.json"))
     if options.case:
         cases = [c for c in cases if c.stem in options.case]
         if len(cases) != len(set(options.case)):

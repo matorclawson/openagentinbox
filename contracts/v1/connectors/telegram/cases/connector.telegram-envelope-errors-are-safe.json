@@ -1,0 +1,125 @@
+{
+  "about": "Reject duplicates, malformed envelopes and contradictory status; distinguish refusals from unknown offset outcomes.",
+  "steps": [
+    {
+      "run": [],
+      "stdin": "{\"op\":\"integrations_telegram_update_page\",\"status\":200,\"body\":\"{\\\"ok\\\":true,\\\"result\\\":[{\\\"update_id\\\":10,\\\"nested\\\":{\\\"duplicate\\\":1,\\\"duplicate\\\":2}}]}\",\"limit\":100,\"offset\":null}\n",
+      "stdout_lines": [
+        {
+          "ok": true,
+          "result": {
+            "rows": null,
+            "code": "invalid_response",
+            "outcome_unknown": false,
+            "retry_after_seconds": null
+          }
+        }
+      ]
+    },
+    {
+      "run": [],
+      "stdin": "{\"op\":\"integrations_telegram_update_page\",\"status\":200,\"body\":\"{\\\"ok\\\":true,\\\"result\\\":[{\\\"update_id\\\":10,\\\"unknown\\\":NaN}]}\",\"limit\":100,\"offset\":10}\n",
+      "stdout_lines": [
+        {
+          "ok": true,
+          "result": {
+            "rows": null,
+            "code": "invalid_response",
+            "outcome_unknown": true,
+            "retry_after_seconds": null
+          }
+        }
+      ]
+    },
+    {
+      "run": [],
+      "stdin": "{\"op\":\"integrations_telegram_update_page\",\"status\":200,\"body\":\"{\\\"ok\\\":1,\\\"result\\\":[]}\",\"limit\":100,\"offset\":null}\n",
+      "stdout_lines": [
+        {
+          "ok": true,
+          "result": {
+            "rows": null,
+            "code": "invalid_response",
+            "outcome_unknown": false,
+            "retry_after_seconds": null
+          }
+        }
+      ]
+    },
+    {
+      "run": [],
+      "stdin": "{\"op\":\"integrations_telegram_update_page\",\"status\":200,\"body\":\"{\\\"ok\\\":true,\\\"result\\\":[],\\\"error_code\\\":429}\",\"limit\":100,\"offset\":null}\n",
+      "stdout_lines": [
+        {
+          "ok": true,
+          "result": {
+            "rows": null,
+            "code": "invalid_response",
+            "outcome_unknown": false,
+            "retry_after_seconds": null
+          }
+        }
+      ]
+    },
+    {
+      "run": [],
+      "stdin": "{\"op\":\"integrations_telegram_update_page\",\"status\":202,\"body\":\"{\\\"ok\\\":true,\\\"result\\\":[]}\",\"limit\":100,\"offset\":10}\n",
+      "stdout_lines": [
+        {
+          "ok": true,
+          "result": {
+            "rows": null,
+            "code": "invalid_response",
+            "outcome_unknown": true,
+            "retry_after_seconds": null
+          }
+        }
+      ]
+    },
+    {
+      "run": [],
+      "stdin": "{\"op\":\"integrations_telegram_update_page\",\"status\":429,\"body\":\"{\\\"ok\\\":false,\\\"error_code\\\":429,\\\"description\\\":\\\"do not forward this\\\",\\\"parameters\\\":{\\\"retry_after\\\":7}}\",\"limit\":100,\"offset\":10}\n",
+      "stdout_lines": [
+        {
+          "ok": true,
+          "result": {
+            "rows": null,
+            "code": "provider_refused",
+            "outcome_unknown": false,
+            "retry_after_seconds": 7
+          }
+        }
+      ]
+    },
+    {
+      "run": [],
+      "stdin": "{\"op\":\"integrations_telegram_update_page\",\"status\":408,\"body\":\"{\\\"ok\\\":false,\\\"error_code\\\":408}\",\"limit\":100,\"offset\":10}\n",
+      "stdout_lines": [
+        {
+          "ok": true,
+          "result": {
+            "rows": null,
+            "code": "provider_unavailable",
+            "outcome_unknown": true,
+            "retry_after_seconds": null
+          }
+        }
+      ]
+    },
+    {
+      "run": [],
+      "stdin": "{\"op\":\"integrations_telegram_update_page\",\"status\":503,\"body\":\"{\\\"ok\\\":false,\\\"error_code\\\":429}\",\"limit\":100,\"offset\":10}\n",
+      "stdout_lines": [
+        {
+          "ok": true,
+          "result": {
+            "rows": null,
+            "code": "provider_unavailable",
+            "outcome_unknown": true,
+            "retry_after_seconds": null
+          }
+        }
+      ]
+    }
+  ]
+}

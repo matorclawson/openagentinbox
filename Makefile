@@ -59,6 +59,15 @@ conformance:
 	$(PYTHON) tests/conformance-runner.py
 	$(PYTHON) scripts/conformance.py --client go=build/conformance/openagentinbox-client --daemon build/conformance/openagentinboxd
 
+# The standalone Telegram decoder has its own offline gate.
+.PHONY: verify-telegram
+verify-telegram:
+	@rustc --version | grep -Eq '^rustc 1\.90\.0([[:space:]]|$$)' || { echo 'Use rustc 1.90.0 for the Telegram gate.' >&2; exit 2; }
+	@cargo --version | grep -Eq '^cargo 1\.90\.0([[:space:]]|$$)' || { echo 'Use Cargo 1.90.0 for the Telegram gate.' >&2; exit 2; }
+	CARGO_TARGET_DIR="$(CURDIR)/build/telegram" cargo build --manifest-path connectors/telegram/Cargo.toml --locked --offline
+	$(PYTHON) tests/conformance-runner.py
+	$(PYTHON) scripts/conformance.py --case-directory contracts/v1/connectors/telegram/cases --client rust=build/telegram/debug/openagentinbox-telegram
+
 # The harness integration checks need the Python MCP SDK in $(PYTHON)'s environment:
 #   python3 -m venv .venv && .venv/bin/pip install 'mcp>=1.29,<2' && make verify-harness PYTHON=.venv/bin/python
 # They use disposable accounts and no provider key.

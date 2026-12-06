@@ -1,0 +1,129 @@
+{
+  "about": "Escaped lone surrogates survive in raw rows, fail typed text validation, and do not collide with ordinary private-use text.",
+  "steps": [
+    {
+      "run": [],
+      "stdin": "{\"op\":\"integrations_telegram_update_page\",\"status\":200,\"body\":\"{\\\"ok\\\": true, \\\"result\\\": [{\\\"update_id\\\": 1, \\\"future\\\": {\\\"\\\\ud800\\\": [\\\"\\\\ud800\\\", \\\"\\\\ue000\\\\ue100\\\\ud83d\\\\udd0d\\\"]}}, {\\\"update_id\\\": 2, \\\"message\\\": {\\\"message_id\\\": 1, \\\"date\\\": 0, \\\"chat\\\": {\\\"id\\\": 1, \\\"type\\\": \\\"private\\\"}, \\\"text\\\": \\\"\\\\ud800\\\"}}, {\\\"update_id\\\": 3, \\\"message\\\": {\\\"message_id\\\": 1, \\\"date\\\": 0, \\\"chat\\\": {\\\"id\\\": 1, \\\"type\\\": \\\"private\\\"}, \\\"text\\\": \\\"\\\\ue000\\\\ue100\\\\ud83d\\\\udd0d\\\", \\\"extra\\\": \\\"\\\\ud800\\\"}}]}\",\"limit\":100,\"offset\":null}\n",
+      "stdout_lines": [
+        {
+          "ok": true,
+          "result": {
+            "rows": [
+              {
+                "update_id": 1,
+                "kind": "unsupported",
+                "message": null,
+                "callback_query": null,
+                "unsupported_reason": null,
+                "raw_payload": {
+                  "update_id": 1,
+                  "future": {
+                    "\ufffd\ufffd\ufffd": [
+                      "\ud800",
+                      "\ue000\ue100\ud83d\udd0d"
+                    ]
+                  }
+                }
+              },
+              {
+                "update_id": 2,
+                "kind": "unsupported",
+                "message": null,
+                "callback_query": null,
+                "unsupported_reason": "invalid_message",
+                "raw_payload": {
+                  "update_id": 2,
+                  "message": {
+                    "message_id": 1,
+                    "date": 0,
+                    "chat": {
+                      "id": 1,
+                      "type": "private"
+                    },
+                    "text": "\ud800"
+                  }
+                }
+              },
+              {
+                "update_id": 3,
+                "kind": "message",
+                "message": {
+                  "message_id": 1,
+                  "date": 0,
+                  "chat": {
+                    "id": 1,
+                    "type": "private"
+                  },
+                  "from_user": null,
+                  "text": "\ue000\ue100\ud83d\udd0d"
+                },
+                "callback_query": null,
+                "unsupported_reason": null,
+                "raw_payload": {
+                  "update_id": 3,
+                  "message": {
+                    "message_id": 1,
+                    "date": 0,
+                    "chat": {
+                      "id": 1,
+                      "type": "private"
+                    },
+                    "text": "\ue000\ue100\ud83d\udd0d",
+                    "extra": "\ud800"
+                  }
+                }
+              }
+            ],
+            "code": null,
+            "outcome_unknown": false,
+            "retry_after_seconds": null
+          }
+        }
+      ]
+    },
+    {
+      "run": [],
+      "stdin": "{\"op\":\"integrations_telegram_update_page\",\"status\":200,\"body\":\"{\\\"ok\\\":true,\\\"result\\\":[{\\\"update_id\\\":1,\\\"future\\\":{\\\"\\\\ud800\\\":1,\\\"\\\\uD800\\\":2}}]}\",\"limit\":100,\"offset\":null}\n",
+      "stdout_lines": [
+        {
+          "ok": true,
+          "result": {
+            "rows": null,
+            "code": "invalid_response",
+            "outcome_unknown": false,
+            "retry_after_seconds": null
+          }
+        }
+      ]
+    },
+    {
+      "run": [],
+      "stdin": "{\"op\":\"integrations_telegram_update_page\",\"status\":200,\"body\":\"{\\\"ok\\\": true, \\\"result\\\": [{\\\"update_id\\\": 1, \\\"future\\\": {\\\"\\\\ufffd\\\\ufffd\\\\ufffd\\\": \\\"first\\\", \\\"\\\\ud800\\\": \\\"second\\\"}}]}\",\"limit\":100,\"offset\":null}\n",
+      "stdout_lines": [
+        {
+          "ok": true,
+          "result": {
+            "rows": [
+              {
+                "update_id": 1,
+                "kind": "unsupported",
+                "message": null,
+                "callback_query": null,
+                "unsupported_reason": null,
+                "raw_payload": {
+                  "update_id": 1,
+                  "future": {
+                    "\ufffd\ufffd\ufffd": "second"
+                  }
+                }
+              }
+            ],
+            "code": null,
+            "outcome_unknown": false,
+            "retry_after_seconds": null
+          }
+        }
+      ]
+    }
+  ]
+}

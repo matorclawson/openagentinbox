@@ -1,0 +1,237 @@
+{
+  "about": "Invalid IDs, page counts, order or entries before the offset refuse the entire page.",
+  "steps": [
+    {
+      "run": [],
+      "stdin": "{\"op\":\"integrations_telegram_update_page\",\"status\":200,\"body\":\"{\\\"ok\\\":true,\\\"result\\\":[{\\\"update_id\\\":\\\"9\\\"}]}\",\"limit\":100,\"offset\":null}\n",
+      "stdout_lines": [
+        {
+          "ok": true,
+          "result": {
+            "rows": null,
+            "code": "invalid_updates",
+            "outcome_unknown": false,
+            "retry_after_seconds": null
+          }
+        }
+      ]
+    },
+    {
+      "run": [],
+      "stdin": "{\"op\":\"integrations_telegram_update_page\",\"status\":200,\"body\":\"{\\\"ok\\\":true,\\\"result\\\":[{\\\"update_id\\\":true}]}\",\"limit\":100,\"offset\":null}\n",
+      "stdout_lines": [
+        {
+          "ok": true,
+          "result": {
+            "rows": null,
+            "code": "invalid_updates",
+            "outcome_unknown": false,
+            "retry_after_seconds": null
+          }
+        }
+      ]
+    },
+    {
+      "run": [],
+      "stdin": "{\"op\":\"integrations_telegram_update_page\",\"status\":200,\"body\":\"{\\\"ok\\\":true,\\\"result\\\":[{\\\"update_id\\\":9.0}]}\",\"limit\":100,\"offset\":null}\n",
+      "stdout_lines": [
+        {
+          "ok": true,
+          "result": {
+            "rows": null,
+            "code": "invalid_updates",
+            "outcome_unknown": false,
+            "retry_after_seconds": null
+          }
+        }
+      ]
+    },
+    {
+      "run": [],
+      "stdin": "{\"op\":\"integrations_telegram_update_page\",\"status\":200,\"body\":\"{\\\"ok\\\":true,\\\"result\\\":[{\\\"update_id\\\":-1}]}\",\"limit\":100,\"offset\":null}\n",
+      "stdout_lines": [
+        {
+          "ok": true,
+          "result": {
+            "rows": null,
+            "code": "invalid_updates",
+            "outcome_unknown": false,
+            "retry_after_seconds": null
+          }
+        }
+      ]
+    },
+    {
+      "run": [],
+      "stdin": "{\"op\":\"integrations_telegram_update_page\",\"status\":200,\"body\":\"{\\\"ok\\\":true,\\\"result\\\":[{\\\"update_id\\\":9007199254740993}]}\",\"limit\":100,\"offset\":null}\n",
+      "stdout_lines": [
+        {
+          "ok": true,
+          "result": {
+            "rows": null,
+            "code": "invalid_updates",
+            "outcome_unknown": false,
+            "retry_after_seconds": null
+          }
+        }
+      ]
+    },
+    {
+      "run": [],
+      "stdin": "{\"op\":\"integrations_telegram_update_page\",\"status\":200,\"body\":\"{\\\"ok\\\":true,\\\"result\\\":[{}]}\",\"limit\":100,\"offset\":null}\n",
+      "stdout_lines": [
+        {
+          "ok": true,
+          "result": {
+            "rows": null,
+            "code": "invalid_updates",
+            "outcome_unknown": false,
+            "retry_after_seconds": null
+          }
+        }
+      ]
+    },
+    {
+      "run": [],
+      "stdin": "{\"op\":\"integrations_telegram_update_page\",\"status\":200,\"body\":\"{\\\"ok\\\":true,\\\"result\\\":{\\\"update_id\\\":9}}\",\"limit\":100,\"offset\":null}\n",
+      "stdout_lines": [
+        {
+          "ok": true,
+          "result": {
+            "rows": null,
+            "code": "invalid_updates",
+            "outcome_unknown": false,
+            "retry_after_seconds": null
+          }
+        }
+      ]
+    },
+    {
+      "run": [],
+      "stdin": "{\"op\":\"integrations_telegram_update_page\",\"status\":200,\"body\":\"{\\\"ok\\\":true,\\\"result\\\":[{\\\"update_id\\\":2},{\\\"update_id\\\":2}]}\",\"limit\":100,\"offset\":null}\n",
+      "stdout_lines": [
+        {
+          "ok": true,
+          "result": {
+            "rows": null,
+            "code": "invalid_update_order",
+            "outcome_unknown": false,
+            "retry_after_seconds": null
+          }
+        }
+      ]
+    },
+    {
+      "run": [],
+      "stdin": "{\"op\":\"integrations_telegram_update_page\",\"status\":200,\"body\":\"{\\\"ok\\\":true,\\\"result\\\":[{\\\"update_id\\\":2},{\\\"update_id\\\":1}]}\",\"limit\":100,\"offset\":null}\n",
+      "stdout_lines": [
+        {
+          "ok": true,
+          "result": {
+            "rows": null,
+            "code": "invalid_update_order",
+            "outcome_unknown": false,
+            "retry_after_seconds": null
+          }
+        }
+      ]
+    },
+    {
+      "run": [],
+      "stdin": "{\"op\":\"integrations_telegram_update_page\",\"status\":200,\"body\":\"{\\\"ok\\\":true,\\\"result\\\":[{\\\"update_id\\\":2}]}\",\"limit\":100,\"offset\":3}\n",
+      "stdout_lines": [
+        {
+          "ok": true,
+          "result": {
+            "rows": null,
+            "code": "invalid_update_order",
+            "outcome_unknown": true,
+            "retry_after_seconds": null
+          }
+        }
+      ]
+    },
+    {
+      "run": [],
+      "stdin": "{\"op\":\"integrations_telegram_update_page\",\"status\":200,\"body\":\"{\\\"ok\\\":true,\\\"result\\\":[{\\\"update_id\\\":3},{\\\"update_id\\\":4}]}\",\"limit\":1,\"offset\":3}\n",
+      "stdout_lines": [
+        {
+          "ok": true,
+          "result": {
+            "rows": null,
+            "code": "invalid_updates",
+            "outcome_unknown": true,
+            "retry_after_seconds": null
+          }
+        }
+      ]
+    },
+    {
+      "run": [],
+      "stdin": "{\"op\":\"integrations_telegram_update_page\",\"status\":200,\"body\":\"{\\\"ok\\\":true,\\\"result\\\":[{\\\"update_id\\\":9007199254740992}]}\",\"limit\":100,\"offset\":9007199254740992}\n",
+      "stdout_lines": [
+        {
+          "ok": true,
+          "result": {
+            "rows": [
+              {
+                "update_id": 9007199254740992,
+                "kind": "unsupported",
+                "message": null,
+                "callback_query": null,
+                "unsupported_reason": null,
+                "raw_payload": {
+                  "update_id": 9007199254740992
+                }
+              }
+            ],
+            "code": null,
+            "outcome_unknown": false,
+            "retry_after_seconds": null
+          }
+        }
+      ]
+    },
+    {
+      "run": [],
+      "stdin": "{\"op\":\"integrations_telegram_update_page\",\"status\":200,\"body\":\"{\\\"ok\\\":true,\\\"result\\\":[{\\\"update_id\\\":-0}]}\",\"limit\":100,\"offset\":null}\n",
+      "stdout_lines": [
+        {
+          "ok": true,
+          "result": {
+            "rows": [
+              {
+                "update_id": 0,
+                "kind": "unsupported",
+                "message": null,
+                "callback_query": null,
+                "unsupported_reason": null,
+                "raw_payload": {
+                  "update_id": 0
+                }
+              }
+            ],
+            "code": null,
+            "outcome_unknown": false,
+            "retry_after_seconds": null
+          }
+        }
+      ]
+    },
+    {
+      "run": [],
+      "stdin": "{\"op\":\"integrations_telegram_update_page\",\"status\":200,\"body\":\"{\\\"ok\\\":true,\\\"result\\\":[{\\\"update_id\\\":1,\\\"future\\\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[0]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}]}\",\"limit\":100,\"offset\":1}\n",
+      "stdout_lines": [
+        {
+          "ok": true,
+          "result": {
+            "rows": null,
+            "code": "invalid_updates",
+            "outcome_unknown": true,
+            "retry_after_seconds": null
+          }
+        }
+      ]
+    }
+  ]
+}
