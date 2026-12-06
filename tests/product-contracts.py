@@ -506,6 +506,57 @@ class ProductContracts(unittest.TestCase):
         admin("-clear-fence", "migration-A")
         admin("-clear-fence", "migration-A", ok=False)
 
+    def test_offline_admin_registers_seats_and_reports_rename_impact(self):
+        first = self.http("agent/send", "writer", self.letter())[0]["id"]
+        self.http("agent/send", "writer", self.letter())
+        self.http("agent/send", "editor", self.letter(to="writer", replyTo=first))
+        self.stop()
+        store = self.data / "console.sqlite"
+        def admin(*action, ok=True):
+            return self.tool("openagentinbox-store-admin", "-db", store, *action, ok=ok)
+        def seats():
+            with contextlib.closing(sqlite3.connect(store)) as db:
+                return db.execute("SELECT seat, generation, seat_type, status, CAST(record AS BLOB) FROM seats"
+                                  " ORDER BY seat").fetchall()
+        def impact(move):
+            return json.loads(admin("-rename-impact", move))
+        before = seats()
+        # Every unread delivery waits in the Runtime outbox, and no Runtime runs here to give a receipt.
+        self.assertEqual(impact("editor=reviews"), {
+            "old": "editor", "new": "reviews", "old_exists": False, "new_exists": False, "deliveries": 2,
+            "open_obligations": 1, "also_delivered_to_target": 0, "unreceipted_runtime_deliveries": 2})
+        self.assertEqual(impact("writer=editor"), {
+            "old": "writer", "new": "editor", "old_exists": False, "new_exists": False, "deliveries": 1,
+            "open_obligations": 1, "also_delivered_to_target": 0, "unreceipted_runtime_deliveries": 1})
+
+        # The record is kept byte for byte; a second registration replaces the first.
+        record = self.root / "reviews.json"
+        sent = b'{ "message_generation": 3,\n  "seat_type": "agent", "status": "active", "runtime": "r" }\n'
+        record.write_bytes(sent)
+        admin("-register-seat", "reviews", "-record", record)
+        self.assertEqual(seats(), sorted(before + [("reviews", 3, "agent", "active", sent)]))
+        moved = impact("editor=reviews")
+        self.assertEqual((moved["old_exists"], moved["new_exists"], moved["deliveries"]), (False, True, 2))
+        record.write_bytes(b"{}")
+        admin("-register-seat", "reviews", "-record", record)
+        registered = seats()
+        self.assertEqual(registered, sorted(before + [("reviews", 1, "", "", b"{}")]))
+
+        # Refusals change nothing: a record that is not the registry shape or is over 1 MiB, a missing record,
+        # a move that is not two distinct names, and anything but exactly one operation with -db.
+        for body in (b'{"message_generation": "3"}', b'{"message_generation": 2', b"{" + b" " * (1 << 20) + b"}"):
+            record.write_bytes(body)
+            admin("-register-seat", "reviews", "-record", record, ok=False)
+        admin("-register-seat", "reviews", "-record", self.root / "absent.json", ok=False)
+        admin("-register-seat", "reviews", ok=False)
+        for move in ("editor", "=reviews", "editor=", "editor=editor"):
+            admin("-rename-impact", move, ok=False)
+        admin(ok=False)
+        admin("-rename-impact", "editor=reviews", "-fence", "migration-A", ok=False)
+        self.tool("openagentinbox-store-admin", "-rename-impact", "editor=reviews", ok=False)
+        self.assertEqual(seats(), registered)
+        admin("-clear-fence", "migration-A", ok=False)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
