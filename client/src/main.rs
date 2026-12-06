@@ -1,11 +1,12 @@
 //! openagentinbox-client connects a local harness to one remote workspace. What it does is fixed by
-//! the cases in contracts/v1; notifications, onboarding and the services are not ported yet.
+//! the cases in contracts/v1; notification hooks, onboarding and the services are not ported yet.
 
 mod files;
 mod host;
 mod http;
 mod json;
 mod mcp;
+mod notify;
 mod text;
 mod watch;
 
@@ -208,10 +209,6 @@ fn run(arguments: Vec<OsString>, stop: &Stop) -> Result<()> {
     if command == "onboard" && (1..=2).contains(&a.len()) {
         return Err(NOT_PORTED.into());
     }
-    // Everything under notify waits for its cases; it needs no profile to say so.
-    if command == "notify" {
-        return Err(NOT_PORTED.into());
-    }
     let http = http::Http::new()?;
     let origin = |value: &str| -> Result<()> {
         if text::valid_origin(value) {
@@ -278,6 +275,13 @@ fn run(arguments: Vec<OsString>, stop: &Stop) -> Result<()> {
     let mut p = files::read_profile(&path)?;
     if !seat.is_empty() && p.name != seat {
         return Err("profile name differs from selected seat".into());
+    }
+    if command == "notify" {
+        // Preferences are ported; the hooks, run, listen, serve and supervise are not yet.
+        return match notify::run(&http, &path, &p, a)? {
+            Some(()) => Ok(()),
+            None => Err(NOT_PORTED.into()),
+        };
     }
     let escaped = |i: usize| text::path_escape(raw[i].as_bytes());
     let before = |i: usize| text::query_escape(raw[i].as_bytes());

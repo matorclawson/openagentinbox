@@ -6,7 +6,7 @@ operator finalizes the swap.
 
 Ported so far: `version` and `help`, profile selection, `join`, `bind`, `verify`, `use-name`, `login`, `status`,
 `host-info`, `handshake`, `tickets`, every mail command, `watch` and `mcp`. Not ported, and refused with a message that
-says so: `onboard`, and `notify` with all its parts. They wait for contract cases.
+says so: `onboard`, and the parts of `notify` that run a harness or a listener (`hook`, `run`, `listen`, `serve`, `supervise`). The notification preferences (`status`, `available`, `mute`, `focus`, `digest`, `start-now`, `hooks-config`) are ported. They wait for contract cases.
 
 ```sh
 cargo fetch --locked --manifest-path client/Cargo.toml   # needs network; the build itself is offline
