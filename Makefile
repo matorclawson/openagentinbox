@@ -68,6 +68,28 @@ verify-telegram:
 	$(PYTHON) tests/conformance-runner.py
 	$(PYTHON) scripts/conformance.py --case-directory contracts/v1/connectors/telegram/cases --client rust=build/telegram/debug/openagentinbox-telegram
 
+# The Rust client is built from client/ and must show the same behaviour as the Go client: it runs the
+# same contract cases alone and, for each case with a switch, in every pairing with the Go client.
+# Run `cargo fetch --locked --manifest-path client/Cargo.toml` first on a host with network access.
+.PHONY: verify-client-rust
+verify-client-rust:
+	@rustc --version | grep -Eq '^rustc 1\.100\.0([[:space:]]|$$)' || { echo 'Use rustc 1.100.0 for the Rust client gate.' >&2; exit 2; }
+	@cargo --version | grep -Eq '^cargo 1\.100\.0([[:space:]]|$$)' || { echo 'Use Cargo 1.100.0 for the Rust client gate.' >&2; exit 2; }
+	CARGO_TARGET_DIR="$(CURDIR)/build/client-rust" cargo build --manifest-path client/Cargo.toml --locked --offline
+	CARGO_TARGET_DIR="$(CURDIR)/build/client-rust" cargo test --manifest-path client/Cargo.toml --locked --offline
+	mkdir -p build/conformance
+	go build -o build/conformance/ ./cmd/openagentinbox-client ./cmd/openagentinboxd
+	$(PYTHON) scripts/conformance.py --client rust=build/client-rust/debug/openagentinbox-client --daemon build/conformance/openagentinboxd
+	$(PYTHON) scripts/conformance.py --client go=build/conformance/openagentinbox-client --client rust=build/client-rust/debug/openagentinbox-client --daemon build/conformance/openagentinboxd
+
+# Known-vulnerability check of client/Cargo.lock against a local copy of the RustSec advisory database
+# (AUDIT_DB, a git checkout; its commit is printed for the receipt). cargo-audit must be on PATH.
+.PHONY: audit-client-rust
+audit-client-rust:
+	@test -n "$(AUDIT_DB)" || { echo 'Set AUDIT_DB to a checkout of the RustSec advisory database.' >&2; exit 2; }
+	git -C "$(AUDIT_DB)" rev-parse HEAD
+	cargo audit --no-fetch --db "$(AUDIT_DB)" --file client/Cargo.lock --deny warnings
+
 # The harness integration checks need the Python MCP SDK in $(PYTHON)'s environment:
 #   python3 -m venv .venv && .venv/bin/pip install 'mcp>=1.29,<2' && make verify-harness PYTHON=.venv/bin/python
 # They use disposable accounts and no provider key.
