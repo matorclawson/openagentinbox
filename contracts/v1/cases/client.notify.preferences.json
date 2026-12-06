@@ -1,0 +1,318 @@
+{
+ "about": "Preferences are local, need no request, and are read by either implementation. Focus ends a set time from now; digest holds a set interval.",
+ "steps": [
+  {
+   "write": ".config/openagentinbox/seats/writer.json",
+   "json": {
+    "origin": "${origin}",
+    "name": "writer",
+    "token": "ttttttttttttttttttttttttttttttttttttttttttt"
+   },
+   "mode": "0600"
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "notify",
+    "status"
+   ],
+   "stdout_json": {
+    "mode": "available",
+    "announced_through": 0
+   }
+  },
+  {
+   "file": ".config/openagentinbox/seats/writer.json.notifications",
+   "absent": true
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "notify",
+    "mute"
+   ],
+   "stdout_json": {
+    "mode": "mute",
+    "announced_through": 0
+   }
+  },
+  {
+   "file": ".config/openagentinbox/seats/writer.json.notifications",
+   "mode": "0600",
+   "json": {
+    "mode": "mute",
+    "announced_through": 0
+   }
+  },
+  {
+   "do": "switch"
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "notify",
+    "status"
+   ],
+   "stdout_json": {
+    "mode": "mute",
+    "announced_through": 0
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "notify",
+    "focus",
+    "90m"
+   ],
+   "stdout_json": {
+    "mode": "focus",
+    "until": {
+     "$clock": 5400
+    },
+    "announced_through": 0
+   }
+  },
+  {
+   "file": ".config/openagentinbox/seats/writer.json.notifications",
+   "mode": "0600",
+   "json": {
+    "mode": "focus",
+    "until": {
+     "$clock": 5400
+    },
+    "announced_through": 0
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "notify",
+    "focus",
+    "1s"
+   ],
+   "stdout_json": {
+    "mode": "focus",
+    "until": {
+     "$clock": 1
+    },
+    "announced_through": 0
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "notify",
+    "focus",
+    "720h"
+   ],
+   "stdout_json": {
+    "mode": "focus",
+    "until": {
+     "$clock": 2592000
+    },
+    "announced_through": 0
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "notify",
+    "digest",
+    "90s"
+   ],
+   "stdout_json": {
+    "mode": "digest",
+    "interval_seconds": 90,
+    "announced_through": 0
+   }
+  },
+  {
+   "file": ".config/openagentinbox/seats/writer.json.notifications",
+   "mode": "0600",
+   "json": {
+    "mode": "digest",
+    "interval_seconds": 90,
+    "announced_through": 0
+   }
+  },
+  {
+   "keep": [
+    ".config/openagentinbox/seats/writer.json.notifications"
+   ]
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "notify",
+    "focus"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "notify",
+    "focus",
+    "999ms"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "notify",
+    "focus",
+    "720h1s"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "notify",
+    "focus",
+    "soon"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "notify",
+    "digest",
+    "0s"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "notify",
+    "mute",
+    "1h"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "notify",
+    "status",
+    "extra"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "notify",
+    "quiet"
+   ],
+   "exit": 1
+  },
+  {
+   "kept": [
+    ".config/openagentinbox/seats/writer.json.notifications"
+   ]
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "notify",
+    "available"
+   ],
+   "stdout_json": {
+    "mode": "available",
+    "announced_through": 0
+   }
+  },
+  {
+   "write": ".config/openagentinbox/seats/writer.json.notifications",
+   "json": {
+    "mode": "focus",
+    "until": 4102444800,
+    "announced_through": 7,
+    "last_notice_at": 3,
+    "first_pending_at": 5
+   },
+   "mode": "0600"
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "notify",
+    "status"
+   ],
+   "stdout_json": {
+    "mode": "focus",
+    "until": 4102444800,
+    "announced_through": 7,
+    "last_notice_at": 3,
+    "first_pending_at": 5
+   }
+  },
+  {
+   "write": ".config/openagentinbox/seats/writer.json.notifications",
+   "json": {
+    "mode": "focus",
+    "until": 1,
+    "announced_through": 7,
+    "last_notice_at": 3
+   },
+   "mode": "0600"
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "notify",
+    "status"
+   ],
+   "stdout_json": {
+    "mode": "available",
+    "announced_through": 7,
+    "last_notice_at": 3
+   }
+  },
+  {
+   "file": ".config/openagentinbox/seats/writer.json.notifications",
+   "mode": "0600",
+   "json": {
+    "mode": "available",
+    "announced_through": 7,
+    "last_notice_at": 3
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "notify",
+    "mute"
+   ],
+   "stdout_json": {
+    "mode": "mute",
+    "announced_through": 7,
+    "last_notice_at": 3
+   }
+  }
+ ]
+}

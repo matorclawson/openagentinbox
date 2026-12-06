@@ -48,7 +48,7 @@ def substitute(value, names):
 
 
 # The matchers that test a value. "$save" only records it, so it needs one of these beside it.
-TESTS = {"$any", "$match", "$min", "$same", "$has"}
+TESTS = {"$any", "$match", "$min", "$same", "$clock", "$has"}
 MATCHERS = TESTS | {"$save"}
 
 
@@ -75,7 +75,7 @@ def match(expected, actual, names, where):
         if unknown:
             raise Failed(f"{where}: unknown matcher {sorted(unknown)}")
         if not set(expected) & TESTS:
-            raise Failed(f"{where}: a matcher needs $any, $match, $min, $same or $has")
+            raise Failed(f"{where}: a matcher needs $any, $match, $min, $same, $clock or $has")
         if "$match" in expected:
             quoted = {k: re.escape(str(v)) for k, v in names.items()}
             if not isinstance(actual, str) or not re.fullmatch(substitute(expected["$match"], quoted), actual):
@@ -88,6 +88,10 @@ def match(expected, actual, names, where):
         if "$min" in expected:
             if not number(actual) or actual < expected["$min"]:
                 raise Failed(f"{where}: {actual!r} is not a number of at least {expected['$min']!r}")
+        if "$clock" in expected:
+            offset = expected["$clock"]
+            if type(actual) is not int or not names["_started"] + offset <= actual <= int(time.time()) + offset:
+                raise Failed(f"{where}: {actual!r} is not a second of this case plus {offset}")
         if "$has" in expected:
             if not isinstance(actual, dict):
                 raise Failed(f"{where}: expected an object, got {actual!r}")
@@ -181,7 +185,11 @@ def check_expected(value, where):
     if set(value) - MATCHERS:
         raise Failed(f"{where}: unknown matcher {sorted(set(value) - MATCHERS)}")
     if not set(value) & TESTS:
-        raise Failed(f"{where}: a matcher needs $any, $match, $min, $same or $has")
+        raise Failed(f"{where}: a matcher needs $any, $match, $min, $same, $clock or $has")
+    if "$clock" in value:
+        need(value["$clock"], int, where + " $clock")
+        if set(value) - {"$clock", "$save"}:
+            raise Failed(f"{where}: $clock stands alone or with $save")
     if "$any" in value and value["$any"] is not True:
         raise Failed(f"{where}: $any is true")
     if "$min" in value and not number(value["$min"]):
@@ -466,9 +474,19 @@ class Case:
             self.stub, self.daemon = Stub(), None
             origin = self.stub.origin
         self.names = {"origin": origin, "alias_origin": origin.replace("//127.0.0.1:", "//localhost:"),
+                      "dot_origin": origin.replace("//127.0.0.1:", "//localhost.:"), "_started": int(time.time()),
                       "home": str(self.home), "hostname": socket.gethostname(),
                       "origin_id": hashlib.sha256(origin.encode()).hexdigest(),
                       "version": (ROOT / "VERSION").read_text(encoding="utf-8").strip()}
+
+    def require_dot_origin(self):
+        """A refusal of this origin proves nothing unless it would otherwise reach the server."""
+        try:
+            found = socket.getaddrinfo("localhost.", None, socket.AF_INET)
+        except OSError:
+            found = []
+        if "127.0.0.1" not in [entry[4][0] for entry in found]:
+            raise Failed("localhost. does not resolve to 127.0.0.1 on this host")
 
     def close(self):
         (self.daemon or self.stub).close()
@@ -626,6 +644,8 @@ def run_case(path, writer, reader, daemon):
     with tempfile.TemporaryDirectory(prefix="oai-conform-") as temp:
         case = Case(spec, writer, reader, daemon, Path(temp))
         try:
+            if "${dot_origin}" in json.dumps(spec):
+                case.require_dot_origin()
             for number, step in enumerate(spec["steps"], 1):
                 try:
                     case.step(step)
