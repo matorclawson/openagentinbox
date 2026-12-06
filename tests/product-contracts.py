@@ -697,6 +697,68 @@ class ProductContracts(unittest.TestCase):
                                                                   "send", "sent", "threads", "whoami"])
         self.assertTrue(all(tool["inputSchema"]["additionalProperties"] is False for tool in tools))
 
+    def test_daemon_snapshot_copies_any_store_into_a_new_private_file(self):
+        # The upgrade script relies on this entry point of the running release to keep a restorable copy.
+        letter = self.letter()
+        mid = self.http("agent/send", "writer", letter)[0]["id"]
+        db = self.data / "console.sqlite"
+        def daemon(*args):
+            return subprocess.run([self.candidate / "openagentinboxd", *map(str, args)], env=self.env, timeout=30,
+                                  capture_output=True, text=True)
+        def refused(*args):
+            done = daemon(*args)
+            self.assertNotEqual(done.returncode, 0, args)
+            self.assertEqual(done.stdout, "", args)
+        copies = self.root / "copies"
+        copies.mkdir(mode=0o700)
+        live = copies / "live.db"
+        done = daemon("snapshot", db, live)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        data = live.read_bytes()
+        # Counts are not taken: a snapshot also serves a store from an older schema.
+        self.assertEqual(json.loads(done.stdout), {"path": str(live), "bytes": len(data),
+                                                   "sha256": hashlib.sha256(data).hexdigest(),
+                                                   "messages": 0, "deliveries": 0})
+        self.assertEqual(live.stat().st_mode & 0o077, 0)
+        foreign = copies / "foreign.db"
+        with contextlib.closing(sqlite3.connect(foreign)) as other:
+            other.execute("CREATE TABLE notes (x)")
+            other.commit()
+        self.assertEqual(daemon("snapshot", foreign, copies / "foreign-copy.db").returncode, 0)
+
+        shared = self.root / "shared"
+        shared.mkdir(mode=0o700)
+        shared.chmod(0o750)
+        damaged = copies / "damaged.db"
+        damaged.write_bytes(data[:4096] + bytes(len(data) - 4096))
+        refused("snapshot", db, live)
+        refused("snapshot", db, shared / "copy.db")
+        refused("snapshot", db, db)
+        refused("snapshot", damaged, copies / "damaged-copy.db")
+        refused("snapshot", db)
+        self.assertEqual(live.read_bytes(), data)
+        self.assertEqual(sorted(p.name for p in copies.iterdir()), ["damaged.db", "foreign-copy.db", "foreign.db",
+                                                                     "live.db"])
+        self.assertEqual(list(shared.iterdir()), [])
+
+        # Help goes to standard output; an unknown command prints the same text to standard error and fails.
+        shown = {daemon(*args).stdout for args in ((), ("help",), ("--help",), ("-h",), ("serve", "--help"))}
+        self.assertEqual(len(shown), 1)
+        text = shown.pop()
+        self.assertIn("openagentinboxd snapshot DATABASE NEW-FILE", text)
+        unknown = daemon("bogus")
+        self.assertNotEqual(unknown.returncode, 0)
+        self.assertEqual((unknown.stdout, unknown.stderr), ("", text))
+
+        # The copy reopens as a store with its mail.
+        self.stop()
+        self.data = self.root / "restored"
+        self.data.mkdir(mode=0o700)
+        live.rename(self.data / "console.sqlite")
+        self.env["INBOX_DATA"] = str(self.data)
+        self.start(self.candidate)
+        self.assertEqual(self.http("agent/message/" + mid, "editor")[0]["body"], letter["body"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

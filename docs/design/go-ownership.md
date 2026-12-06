@@ -8,7 +8,7 @@ The inventory counts tracked .go files in cmd/, delivery/ and internal/. It excl
 
 | Package | Implementation files | Product responsibility that survives the port | Evidence to preserve |
 |---|---:|---|---|
-| cmd/openagentinboxd | 1 | Serve, snapshot and deploy entry points; daemon startup and exit conventions | New binary suite launches serve and uses deploy plan. Existing deployment and upgrade tests cover packaging. |
+| cmd/openagentinboxd | 1 | Serve, snapshot and deploy entry points; daemon startup and exit conventions | New binary suite launches serve, uses deploy plan, and takes snapshots of any store into new private files; help and unknown commands. Existing deployment and upgrade tests cover packaging. |
 | internal/console | 25 | Owner sessions, delegated sign-in, agent credentials, pairing and enrollment, rename/aliases, web/agent/MCP handlers, inbox/sent, threads and search, request deadlines, escalation, probes, live updates, email identity, inbound mail and relay reconciliation | New product journeys and email ancestry test; existing tests/email-edge.py, web/tests and internal/console tests |
 | internal/deliverystore | 25 | SQLite schema and migrations, operation-key replay, commit batching, audience, reads and acknowledgement semantics, counters and pages, archive import/export, change feed and retention, activity, digests, obligations and wake policy | New fingerprint vectors and cutover journeys; store, native, scaling, reliable, batch, pending and import/restore tests |
 | delivery | 3 | Public, body-free Runtime envelope and receipt protocol; authority-checked receiving journal. Runtime provides assignment authority and executes the agent. | receiver_test.go and http_test.go, including replay after assignment replacement |
