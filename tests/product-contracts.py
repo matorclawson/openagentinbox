@@ -557,6 +557,33 @@ class ProductContracts(unittest.TestCase):
         self.assertEqual(seats(), registered)
         admin("-clear-fence", "migration-A", ok=False)
 
+    def test_a_fenced_store_serves_reads_and_refuses_mail(self):
+        mid = self.http("agent/send", "writer", self.letter())[0]["id"]
+        self.stop()
+        store = self.data / "console.sqlite"
+        def admin(*action, ok=True):
+            return self.tool("openagentinbox-store-admin", "-db", store, *action, ok=ok)
+        admin("-fence", "moved-to-B")
+        self.cutover()
+        inbox = self.http("agent/inbox", "editor")[0]
+        self.assertEqual([row["id"] for row in inbox["rows"]], [mid])
+        self.assertEqual(self.http("agent/whoami", "editor")[0]["name"], "editor")
+        self.assertEqual(self.http("agent/receipt/" + mid, "writer")[0]["opened"], 0)
+        self.http("agent/send", "writer", self.letter(), 503)
+        self.http("agent/send", "editor", self.letter(to="writer", replyTo=mid), 503)
+        self.assertEqual(self.http("agent/inbox", "editor")[0], inbox)
+        self.assertEqual(self.http("agent/inbox", "writer")[0]["rows"], [])
+        self.stop()
+        record = self.root / "seat.json"
+        record.write_bytes(b"{}")
+        admin("-register-seat", "reviews", "-record", record, ok=False)
+        # Fencing again replaces the reason: only the latest one clears.
+        admin("-fence", "moved-to-C")
+        admin("-clear-fence", "moved-to-B", ok=False)
+        admin("-clear-fence", "moved-to-C")
+        self.cutover()
+        self.http("agent/send", "writer", self.letter())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
