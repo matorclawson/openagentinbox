@@ -39,9 +39,13 @@ impl std::fmt::Display for Occupied {
 
 impl std::error::Error for Occupied {}
 
-/// Runs `f` while holding the exclusive lock on a file. Without `wait`, a lock that is taken is an
-/// error at once.
-fn locked<T>(path: &Path, wait: bool, f: impl FnOnce() -> Result<T>) -> Result<T> {
+/// Runs `f` while holding the exclusive lock on a file, which `f` may hand on to a child. Without
+/// `wait`, a lock that is taken is an error at once.
+fn locked_file<T>(
+    path: &Path,
+    wait: bool,
+    f: impl FnOnce(&std::fs::File) -> Result<T>,
+) -> Result<T> {
     let file = OpenOptions::new()
         .create(true)
         .read(true)
@@ -58,9 +62,55 @@ fn locked<T>(path: &Path, wait: bool, f: impl FnOnce() -> Result<T>) -> Result<T
             e.into()
         });
     }
-    let done = f();
+    let done = f(&file);
     drop(file);
     done
+}
+
+fn locked<T>(path: &Path, wait: bool, f: impl FnOnce() -> Result<T>) -> Result<T> {
+    locked_file(path, wait, |_| f())
+}
+
+/// Runs a command with the profile in its environment and the turn lease as its file 3. A failing
+/// command is a failure of this one.
+fn command(
+    path: &Path,
+    p: &files::Profile,
+    args: &[&str],
+    notice: &str,
+    lease: &std::fs::File,
+) -> Result<()> {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let mut c = Command::new(args[0]);
+    c.args(&args[1..])
+        .env("OPENAGENTINBOX_PROFILE", path)
+        .env("OPENAGENTINBOX_SEAT_NAME", &p.name)
+        .env("OPENAGENTINBOX_NOTICE", notice);
+    if !notice.is_empty() {
+        c.stdin(Stdio::null());
+    }
+    let fd = lease.as_raw_fd();
+    // SAFETY: only descriptor calls run between fork and exec.
+    unsafe {
+        c.pre_exec(move || {
+            let moved = if fd == 3 {
+                libc::fcntl(3, libc::F_SETFD, 0)
+            } else {
+                libc::dup2(fd, 3)
+            };
+            if moved < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let status = c.status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("{status}").into())
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -485,6 +535,15 @@ pub fn run(http: &Http, path: &Path, p: &files::Profile, a: &[&str]) -> Result<O
                 Ok(s.clone())
             })?;
             crate::print(shown.encode().as_bytes())?;
+            Ok(Some(()))
+        }
+        "run" => {
+            if a.len() < 3 || a[1] != "--" {
+                return help();
+            }
+            locked_file(&beside(path, ".notify.turn"), false, |lease| {
+                command(path, p, &a[2..], "", lease)
+            })?;
             Ok(Some(()))
         }
         "hook" => {
