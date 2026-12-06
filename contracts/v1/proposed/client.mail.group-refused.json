@@ -1,0 +1,122 @@
+{
+ "about": "A refused group send exits 1, prints nothing on standard output and makes no second request; the retry key is still shown. The client refuses an urgent group and a count that is not a number before any request.",
+ "steps": [
+  {
+   "write": ".config/openagentinbox/agent.json",
+   "json": {
+    "origin": "${origin}",
+    "name": "writer",
+    "token": "ttttttttttttttttttttttttttttttttttttttttttt"
+   },
+   "mode": "0600"
+  },
+  {
+   "run": [
+    "send-group",
+    "a,b",
+    "3",
+    "S",
+    "B",
+    "11111111-2222-4333-8444-555555555555"
+   ],
+   "exit": 1,
+   "answers": [
+    {
+     "status": 409,
+     "json": {
+      "error": "x",
+      "code": "count_mismatch",
+      "count": 2
+     }
+    }
+   ],
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/agent/send-group",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "to": [
+       "a",
+       "b"
+      ],
+      "except": [],
+      "count": 3,
+      "dryRun": false,
+      "subject": "S",
+      "body": "B",
+      "intent": "fyi",
+      "key": "11111111-2222-4333-8444-555555555555"
+     },
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt"
+    }
+   ],
+   "stderr_has": "11111111-2222-4333-8444-555555555555"
+  },
+  {
+   "run": [
+    "send-group",
+    "all",
+    "9",
+    "S",
+    "B",
+    "11111111-2222-4333-8444-555555555555"
+   ],
+   "exit": 1,
+   "answers": [
+    {
+     "status": 403,
+     "json": {
+      "error": "x",
+      "code": "all_not_granted"
+     }
+    }
+   ],
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/agent/send-group",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "to": "all",
+      "except": [],
+      "count": 9,
+      "dryRun": false,
+      "subject": "S",
+      "body": "B",
+      "intent": "fyi",
+      "key": "11111111-2222-4333-8444-555555555555"
+     },
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt"
+    }
+   ]
+  },
+  {
+   "run": [
+    "send-group",
+    "a,b",
+    "2",
+    "S",
+    "B",
+    "11111111-2222-4333-8444-555555555555",
+    "--urgent"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "send-group",
+    "a,b",
+    "two",
+    "S",
+    "B",
+    "11111111-2222-4333-8444-555555555555"
+   ],
+   "exit": 1
+  }
+ ]
+}

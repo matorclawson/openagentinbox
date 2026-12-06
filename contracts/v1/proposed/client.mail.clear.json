@@ -1,0 +1,183 @@
+{
+ "about": "clear posts the arrival bound, the senders, the intents, the count and the retry key, and shows the key on standard error; a dry run posts no count and no key. The default intents are fyi and request.",
+ "steps": [
+  {
+   "write": ".config/openagentinbox/agent.json",
+   "json": {
+    "origin": "${origin}",
+    "name": "writer",
+    "token": "ttttttttttttttttttttttttttttttttttttttttttt"
+   },
+   "mode": "0600"
+  },
+  {
+   "run": [
+    "clear",
+    "--dry-run",
+    "4211"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "count": 3,
+      "first": 4100,
+      "last": 4211
+     }
+    }
+   ],
+   "stdout_json": {
+    "count": 3,
+    "first": 4100,
+    "last": 4211
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/agent/clear",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "through": 4211,
+      "from": [],
+      "intents": [
+       "fyi",
+       "request"
+      ],
+      "dryRun": true
+     },
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt"
+    }
+   ]
+  },
+  {
+   "run": [
+    "clear",
+    "4211",
+    "3",
+    "33333333-4444-4555-8666-777777777777"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "count": 3
+     }
+    }
+   ],
+   "stdout_json": {
+    "count": 3
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/agent/clear",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "through": 4211,
+      "from": [],
+      "intents": [
+       "fyi",
+       "request"
+      ],
+      "count": 3,
+      "dryRun": false,
+      "key": "33333333-4444-4555-8666-777777777777"
+     },
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt"
+    }
+   ],
+   "stderr_has": "33333333-4444-4555-8666-777777777777"
+  },
+  {
+   "run": [
+    "clear",
+    "4211",
+    "2",
+    "33333333-4444-4555-8666-777777777777",
+    "--from",
+    "a,b",
+    "--request-only"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "count": 2
+     }
+    }
+   ],
+   "stdout_json": {
+    "count": 2
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/agent/clear",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "through": 4211,
+      "from": [
+       "a",
+       "b"
+      ],
+      "intents": [
+       "request"
+      ],
+      "count": 2,
+      "dryRun": false,
+      "key": "33333333-4444-4555-8666-777777777777"
+     },
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt"
+    }
+   ]
+  },
+  {
+   "run": [
+    "clear",
+    "4211",
+    "1",
+    "33333333-4444-4555-8666-777777777777",
+    "--urgent"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "count": 1
+     }
+    }
+   ],
+   "stdout_json": {
+    "count": 1
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/agent/clear",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "through": 4211,
+      "from": [],
+      "intents": [
+       "fyi",
+       "request",
+       "urgent"
+      ],
+      "count": 1,
+      "dryRun": false,
+      "key": "33333333-4444-4555-8666-777777777777"
+     },
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt"
+    }
+   ]
+  }
+ ]
+}

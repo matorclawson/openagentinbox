@@ -1,0 +1,59 @@
+{
+ "about": "A dry run sends only the recipients, writes nothing and prints the resolved recipients and their count.",
+ "steps": [
+  {
+   "write": ".config/openagentinbox/agent.json",
+   "json": {
+    "origin": "${origin}",
+    "name": "writer",
+    "token": "ttttttttttttttttttttttttttttttttttttttttttt"
+   },
+   "mode": "0600"
+  },
+  {
+   "run": [
+    "send-group",
+    "--dry-run",
+    "all",
+    "--except",
+    "b"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "recipients": [
+       "a",
+       "c"
+      ],
+      "count": 2
+     }
+    }
+   ],
+   "stdout_json": {
+    "recipients": [
+     "a",
+     "c"
+    ],
+    "count": 2
+   },
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/agent/send-group",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "to": "all",
+      "except": [
+       "b"
+      ],
+      "dryRun": true
+     },
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt"
+    }
+   ]
+  }
+ ]
+}

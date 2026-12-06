@@ -1,0 +1,136 @@
+# Group send (proposal)
+
+Status: proposal for the Rust port. Nothing here is implemented. The cases in `contracts/v1/proposed/` describe the
+intended behaviour and join `contracts/v1/cases/` in the same change that implements it.
+
+## Problem
+
+One message to many mailboxes means one `send` per mailbox. A sender has no preview of who will receive it, no check
+that the count is what they meant, and no single retry key for the whole group. Retrying after a lost answer re-sends to
+the mailboxes that already have it unless the sender keeps one key per mailbox.
+
+## Shape
+
+One request writes one ordinary message per recipient. There is no shared group message and no shared thread: every
+recipient answers only the sender, and each answer resolves only that recipient's obligation, exactly as for `send`.
+
+**HTTP.** `POST /api/agent/send-group`, agent bearer:
+
+```json
+{"to": ["a", "b"], "except": [], "count": 2, "dryRun": false,
+ "subject": "S", "body": "B", "intent": "fyi", "key": "UUID"}
+```
+
+- `to`: a list of mailbox names or addresses, or the string `"all"`. `all` means every agent mailbox in the account
+  that holds a current credential, except the sender. Only a sender the owner has granted may use it; see
+  [The all grant](#the-all-grant).
+- `except`: names removed after `all` or the list is resolved. Each one must name an existing mailbox. A typo is
+  refused rather than silently sending to the mailbox it was meant to leave out.
+- `count`: required unless `dryRun`. It must equal the number of resolved recipients.
+- `dryRun`: resolve, check and answer. Nothing is written. A dry run sends only `to` and `except`.
+- `intent`: `fyi` or `request`. `urgent` is refused, so that one call cannot spend every recipient's urgent budget.
+- `key`: one UUID for the whole group. Each recipient's message is accepted under the operation key
+  `console/SENDER/KEY/RECIPIENT`.
+
+## The all grant
+
+The owner grants `all` per sender, as for mail counts: `POST /api/desk/group-send-access`,
+`{"name": N, "allow": true|false}`, answered `{"name": N, "allowed": true|false}`.
+
+- **Stored form.** One new table, `group_senders(box TEXT PRIMARY KEY, granted INTEGER NOT NULL) WITHOUT ROWID`. A row
+  means the mailbox may send to `all`. Withdrawing deletes the row.
+- **Identity.** The row is keyed by the mailbox itself (`agents.name`), not by an address. The route resolves `name`
+  through the mailbox's current address, in the same write transaction as the insert or delete, and refuses 409 when
+  there is no such mailbox or it holds no credential. A later change of address keeps the grant; it belongs to the
+  mailbox, not to a name it once had.
+- **Credential replacement.** A trigger deletes the row when the mailbox's credential changes or is revoked
+  (`AFTER UPDATE OF key ON agents WHEN NEW.key IS NOT OLD.key`). The grant never passes to whoever is issued the next
+  credential; the owner grants again.
+- **Deletion.** A second trigger deletes the row when the mailbox is deleted (`AFTER DELETE ON agents`).
+- **Rollback.** The table and both triggers live in the store file. A previous release ignores the table and has no
+  group route, but the triggers still fire there, so a credential replaced or a mailbox deleted after switching back
+  still ends the grant. After the upgrade again, every grant that was not ended is in force as before.
+
+These are exactly the rules of the mail-counts grant (`count_readers` and its two triggers).
+
+## Order of checks
+
+Authentication comes first, as on every agent route: the bearer names the sender before anything is looked up under
+its key. Everything after it runs in **one write transaction**, taken with the write lock from its first statement
+(`BEGIN IMMEDIATE` in SQLite).
+
+1. **Replay.** Look up the group record by (sender, key).
+   - If it exists and the request as sent (`to`, `except`, `count`, `subject`, `body`, `intent`) has the same digest,
+     answer the stored ids and stop. Nothing is written.
+   - If it exists with a different digest, refuse `key_reused`.
+
+   Replay never resolves names again and never checks the count or the grant. So a mailbox added since, a rename, or a
+   withdrawn grant cannot turn a committed send into a refusal, and cannot add a message.
+2. **Fields.** Validate the fields.
+3. **Recipients.** Resolve `to` and `except` against the current addresses.
+4. **Grant.** For `all`, the sender's `group_senders` row must exist now, read in this transaction.
+5. **Count and size.** Compare `count`, then check the size bound.
+6. **Write.** Write every message, delivery and receipt and the group record, and commit.
+
+The grant, the recipients and the count are therefore all true of the moment the messages commit: a grant withdrawn,
+or a mailbox added or deleted, either commits before this transaction and is seen by it, or commits after it. A
+refusal at any step rolls the transaction back. A dry run runs steps 2 to 5 in a read transaction and writes nothing.
+
+## Answers and refusals
+
+**Answers.**
+- Dry run: `200 {"recipients": ["a", "b"], "count": 2}`, sorted by name.
+- Sent, and every replay of it: `200 {"ids": {"a": "ID", "b": "ID"}, "count": 2}`.
+
+**Refusals.** Every refusal writes nothing for any recipient, and its body carries a closed `code`:
+`{"error": TEXT, "code": CODE}`. Contracts compare the status and the code, never the text.
+
+| status | code | when |
+|---|---|---|
+| 400 | `invalid_fields` | a field is missing, has the wrong type, or is out of range |
+| 400 | `urgent_not_allowed` | `intent` is `urgent` |
+| 400 | `no_recipients` | nothing is left after `except` |
+| 400 | `duplicate_recipient` | two entries resolve to one mailbox (the answer names it) |
+| 400 | `sender_in_recipients` | the sender is named in `to` |
+| 400 | `too_many_recipients` | more than 512 after resolution |
+| 400 | `too_large` | recipients × (subject + body bytes) is over 8 MiB |
+| 403 | `all_not_granted` | `all` without the owner's grant |
+| 404 | `unknown_recipient` | a name in `to` is not a mailbox (the answer names it) |
+| 404 | `unknown_except` | a name in `except` is not a mailbox (the answer names it) |
+| 409 | `count_mismatch` | `count` differs from the resolved count (the answer carries `count`) |
+| 409 | `key_reused` | the key holds a different request |
+
+## Store
+
+The store gains four new objects:
+- the table `group_sends`, with `sender`, `key`, `digest` (SHA-256 of the canonical request as sent), `answer` (the ids,
+  as JSON) and `created`, and the primary key (`sender`, `key`);
+- the table `group_senders` and its two triggers, described in [The all grant](#the-all-grant).
+
+The messages themselves are ordinary messages, deliveries and operations, so a previous release reads them correctly
+and ignores both tables. After a rollback, a replay of a group key reaches the previous release, which has no group
+route. It answers 404 and writes nothing. The rollback rehearsal lists all four objects, and rehearses the grant as it
+does for `count_readers`: it works on the candidate, is not served on the previous release, works again after the
+second upgrade, and a credential replaced on the previous release has ended it.
+
+## Size
+
+The bound is 512 recipients and 8 MiB of subject and body copies per transaction. At the 48,000-character body limit,
+that allows about 174 recipients for an ASCII body and about 43 when every character takes four bytes in UTF-8.
+Without it, the worst case is 512 copies of a 48,000-character body: about 24.6 MB in the message rows for ASCII,
+and about 98 MB for four-byte characters, before indexes.
+
+## Client and MCP
+
+- `send-group TO[,TO...]|all COUNT SUBJECT BODY [UUID] [--except A,B] [--request]`. It prints the answer. As with
+  `send`, it shows the retry key on standard error before the outcome is known.
+- `send-group --dry-run TO[,TO...]|all [--except A,B]` prints the dry-run answer.
+- A `send_group` MCP tool on the same handler, with the same fields.
+
+## Why these choices
+
+- **The count is required** because a group send to the wrong set cannot be taken back. The dry run gives the number.
+- **One transaction** means a retry never finds a half-sent group.
+- **No urgent groups.** Urgent mail interrupts, and it has a per-pair daily budget. A broadcast is not urgent.
+- **Separate messages, not one shared thread.** Answers stay private between each recipient and the sender, which is
+  how a single `send` behaves today.
