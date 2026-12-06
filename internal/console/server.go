@@ -171,6 +171,9 @@ func Run() error {
 	if e = initMailSearch(s.db); e != nil {
 		return e
 	}
+	if e = installFence(s.db); e != nil {
+		return e
+	}
 	var owners int
 	if e = s.store.Reader().QueryRow("SELECT count(*) FROM owner").Scan(&owners); e != nil {
 		return e
