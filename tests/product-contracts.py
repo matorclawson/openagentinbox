@@ -625,6 +625,78 @@ class ProductContracts(unittest.TestCase):
         backup("-verify", "-db", made[0], ok=False, env=env)
         self.assertEqual(json.loads(backup("-verify", "-db", made[0]))["sha256"], manifest["sha256"])
 
+    def test_mcp_takes_only_strict_json_rpc(self):
+        def post(body, seat="editor", method="POST", headers=None):
+            sent = {"Content-Type": "application/json", "Origin": self.origin}
+            if seat:
+                sent["Authorization"] = "Bearer " + self.tokens[seat]
+            sent.update(headers or {})
+            data = body if isinstance(body, bytes) else json.dumps(body).encode()
+            request = Request(self.origin + "/mcp", None if method == "GET" else data, sent, method=method)
+            try:
+                response = build_opener(ProxyHandler({})).open(request, timeout=6)
+            except HTTPError as exc:
+                response = exc
+            with response:
+                return response.status, response.headers, response.read()
+        def rpc(body, **options):
+            status, headers, raw = post(body, **options)
+            self.assertEqual((status, headers.get_content_type()), (200, "application/json"), body)
+            return json.loads(raw)
+        ping = {"jsonrpc": "2.0", "id": 7, "method": "ping"}
+        self.assertEqual(rpc(ping), {"jsonrpc": "2.0", "id": 7, "result": {}})
+
+        # HTTP refusals come before JSON-RPC: method, origin, credential, protocol version, media type and size.
+        status, headers, _ = post(ping, method="GET")
+        self.assertEqual((status, headers["Allow"]), (405, "POST"))
+        self.assertEqual(post(ping, headers={"Origin": "http://elsewhere.example"})[0], 403)
+        status, headers, _ = post(ping, seat=None)
+        self.assertEqual((status, headers["WWW-Authenticate"]), (401, "Bearer"))
+        self.assertEqual(post(ping, headers={"MCP-Protocol-Version": "2024-11-05"})[0], 400)
+        self.assertEqual(rpc(ping, headers={"MCP-Protocol-Version": "2025-06-18"})["result"], {})
+        self.assertEqual(post(ping, headers={"Content-Type": "text/plain"})[0], 415)
+        self.assertEqual(post(dict(ping, params={"pad": "x" * 240000}))[0], 413)
+
+        # A request is exactly one JSON-RPC 2.0 object: no name twice at any depth, no unknown field,
+        # nothing after it, a version of 2.0 and a method.
+        for body in (b'{"jsonrpc":"2.0","id":1,"method":"ping","method":"ping"}',
+                     b'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"whoami","arguments":{"a":1,"a":2}}}',
+                     b'{"jsonrpc":"2.0","id":1,"method":"ping","extra":true}',
+                     b'{"jsonrpc":"2.0","id":1,"method":"ping"} {}',
+                     b'{"jsonrpc":"2.0","id":1,"method":"ping"}x',
+                     b'[{"jsonrpc":"2.0","id":1,"method":"ping"}]',
+                     b'{"jsonrpc":"1.0","id":1,"method":"ping"}',
+                     b'{"jsonrpc":"2.0","id":1,"method":""}',
+                     b'{"jsonrpc":"2.0","id":1}',
+                     b"not json", b""):
+            self.assertEqual(post(body)[0], 400, body)
+
+        # A notification (no id) is accepted with 202 and no body; errors use the JSON-RPC codes.
+        status, _, raw = post({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        self.assertEqual((status, raw), (202, b""))
+        self.assertEqual(rpc({"jsonrpc": "2.0", "id": "x", "method": "nope"})["error"]["code"], -32601)
+        call = {"jsonrpc": "2.0", "id": 2, "method": "tools/call"}
+        for params in (None, {"name": "nope"}, {"name": "whoami", "extra": 1}, {"arguments": {}}):
+            body = call if params is None else dict(call, params=params)
+            self.assertEqual(rpc(body)["error"]["code"], -32602, params)
+        refused = rpc(dict(call, params={"name": "whoami", "arguments": {"x": 1}}))["result"]
+        self.assertTrue(refused["isError"])
+        answered = rpc(dict(call, params={"name": "whoami", "arguments": {}}))["result"]
+        self.assertFalse(answered["isError"])
+        self.assertEqual(json.loads(answered["content"][0]["text"])["name"], "editor")
+
+        # initialize keeps a supported version and offers the newest for any other.
+        def initialize(version):
+            return rpc({"jsonrpc": "2.0", "id": 5, "method": "initialize", "params": {"protocolVersion": version}})["result"]
+        for version in ("2025-03-26", "2025-06-18", "2025-11-25"):
+            self.assertEqual(initialize(version)["protocolVersion"], version)
+        offered = initialize("2024-11-05")
+        self.assertEqual((offered["protocolVersion"], offered["serverInfo"]["name"]), ("2025-11-25", "openagentinbox"))
+        tools = rpc({"jsonrpc": "2.0", "id": 6, "method": "tools/list"})["result"]["tools"]
+        self.assertEqual(sorted(tool["name"] for tool in tools), ["alerts", "inbox", "read", "receipt", "request",
+                                                                  "send", "sent", "threads", "whoami"])
+        self.assertTrue(all(tool["inputSchema"]["additionalProperties"] is False for tool in tools))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
