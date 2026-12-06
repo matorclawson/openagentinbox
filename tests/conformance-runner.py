@@ -42,6 +42,10 @@ elif mode == "bytes-out":
     sys.stdout.buffer.write(b"\\xff")
 elif mode == "unended-line":
     sys.stdout.write("1")
+elif mode == "true":
+    sys.stdout.write("true")
+elif mode.startswith("print="):
+    sys.stdout.write(mode[len("print="):])
 """
 
 
@@ -118,6 +122,12 @@ class Runner(unittest.TestCase):
                               ("unknown matcher", run("quiet", stdout_json=[{"$has": {"a": {"$no": 1}}}])),
                               ("regular expression", run("quiet", stdout={"$match": "("})),
                               ("has needs", run("quiet", stdout_json={"$has": {}})),
+                              ("min is a finite number", run("quiet", stdout_json={"$min": "1"})),
+                              ("min is a finite number", run("quiet", stdout_json={"$min": True})),
+                              ("min is a finite number", run("quiet", stdout_json={"$min": float("nan")})),
+                              ("min is a finite number", run("quiet", stdout_json={"$min": float("inf")})),
+                              ("names a saved value", run("quiet", stdout_json={"$same": ""})),
+                              ("names a saved value", run("quiet", stdout_json={"$same": 1})),
                               ("octal", {"file": "a", "mode": "600"})):
             with self.subTest(reason):
                 self.refused(reason, first, later)
@@ -129,6 +139,44 @@ class Runner(unittest.TestCase):
         self.refused("not UTF-8", run("bytes-body", answers=[{"text": "{}"}],
                      requests=[{"method": "POST", "target": "/x", "body": '"�"'}]))
         self.refused("not ended", run("unended-line", stdout_lines=[1]))
+
+    def test_min_is_a_number_at_least(self):
+        # unended-line prints 1, which parses as the number 1.
+        self.case({"about": "x", "steps": [run("unended-line", stdout_json={"$min": 1}),
+                                           run("unended-line", stdout_json={"$min": 0.5})]})
+        self.refused("at least", run("unended-line", stdout_json={"$min": 2}))
+        self.refused("at least", run("unended-line", stdout={"$min": 0}))
+        self.refused("at least", run("true", stdout_json={"$min": 0}))
+
+    def test_min_refuses_what_is_not_a_finite_number(self):
+        # The JSON decoder accepts these, and none of them compares as less than 0.
+        for text in ("NaN", "Infinity"):
+            with self.subTest(text):
+                self.refused("at least", run("print=" + text, stdout_json={"$min": 0}))
+
+    def test_min_keeps_large_integers_exact(self):
+        # Converted to floats, each refused pair below would compare equal and pass.
+        big = 10 ** 30 + 1
+        bound = float(10 ** 30)
+        self.case({"about": "x", "steps": [run(f"print={big}", stdout_json={"$min": big}),
+                                           run(f"print={int(bound) + 1}", stdout_json={"$min": bound}),
+                                           run(f"print={10 ** 400}", stdout_json={"$min": 10 ** 399})]})
+        self.refused("at least", run(f"print={big}", stdout_json={"$min": big + 1}))
+        self.refused("at least", run(f"print={int(bound) - 1}", stdout_json={"$min": bound}))
+
+    def test_same_is_exactly_a_saved_value(self):
+        def pair(first, later, expected):
+            return [run("print=" + first, stdout_json={"$any": True, "$save": "v"}),
+                    run("print=" + later, stdout_json=expected)]
+
+        self.case({"about": "x", "steps": pair("5", "5", {"$same": "v"})})
+        self.case({"about": "x", "steps": pair('{"a": 1, "b": [true]}', '{"b": [true], "a": 1}', {"$same": "v"})})
+        self.case({"about": "x", "steps": pair("5", "5", {"$same": "v", "$min": 5})})
+        for later in ("6", "true", "1.0", '"1"'):
+            with self.subTest(later):
+                self.refused("not the saved", *pair("1", later, {"$same": "v"}))
+        self.refused("not JSON", *pair("NaN", "NaN", {"$same": "v"}))
+        self.refused("unknown variable", run("print=1", stdout_json={"$same": "never_saved"}))
 
 
 if __name__ == "__main__":

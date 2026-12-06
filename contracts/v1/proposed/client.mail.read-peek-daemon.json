@@ -1,0 +1,223 @@
+{
+ "about": "A peek returns the full body and changes nothing: the unread count stays, the sender still sees it unopened and the request still pending. A peek at an unknown id is refused with its code. A later read opens it.",
+ "server": "daemon",
+ "steps": [
+  {
+   "api": "desk/agents",
+   "data": {
+    "name": "writer"
+   },
+   "json": {
+    "$has": {
+     "credential": {
+      "$any": true,
+      "$save": "writer_token"
+     }
+    }
+   }
+  },
+  {
+   "api": "desk/agents",
+   "data": {
+    "name": "a"
+   },
+   "json": {
+    "$has": {
+     "credential": {
+      "$any": true,
+      "$save": "a_token"
+     }
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "bind",
+    "${origin}",
+    "--token-stdin"
+   ],
+   "stdin": "${writer_token}"
+  },
+  {
+   "run": [
+    "--seat",
+    "a",
+    "bind",
+    "${origin}",
+    "--token-stdin"
+   ],
+   "stdin": "${a_token}"
+  },
+  {
+   "api": "desk/mail-counts-access",
+   "data": {
+    "name": "writer",
+    "allow": true
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "request",
+    "a",
+    "S",
+    "Full body λ",
+    "11111111-0000-4000-8000-000000000009"
+   ],
+   "stdout_json": {
+    "$has": {
+     "id": {
+      "$any": true,
+      "$save": "id"
+     }
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "mail-counts"
+   ],
+   "stdout_json": {
+    "$has": {
+     "mailboxes": [
+      {
+       "$has": {
+        "unread": 1,
+        "pending": 1
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "a",
+    "read",
+    "${id}",
+    "--peek"
+   ],
+   "stdout_json": {
+    "$has": {
+     "body": "Full body λ",
+     "opened": 0
+    }
+   }
+  },
+  {
+   "do": "switch"
+  },
+  {
+   "run": [
+    "--seat",
+    "a",
+    "read",
+    "${id}",
+    "--peek"
+   ],
+   "stdout_json": {
+    "$has": {
+     "body": "Full body λ",
+     "opened": 0
+    }
+   }
+  },
+  {
+   "api": "agent/peek/unknown-id",
+   "token": "${a_token}",
+   "status": 404,
+   "json": {
+    "$has": {
+     "code": "not_found"
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "mail-counts"
+   ],
+   "stdout_json": {
+    "$has": {
+     "mailboxes": [
+      {
+       "$has": {
+        "unread": 1,
+        "pending": 1
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "receipt",
+    "${id}"
+   ],
+   "stdout_json": {
+    "$has": {
+     "opened": 0,
+     "replied": 0,
+     "state": "pending"
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "a",
+    "read",
+    "${id}"
+   ],
+   "stdout_json": {
+    "$has": {
+     "body": "Full body λ"
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "receipt",
+    "${id}"
+   ],
+   "stdout_json": {
+    "$has": {
+     "opened": {
+      "$min": 1
+     }
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "mail-counts"
+   ],
+   "stdout_json": {
+    "$has": {
+     "mailboxes": [
+      {
+       "$has": {
+        "unread": 0,
+        "pending": 1
+       }
+      }
+     ]
+    }
+   }
+  }
+ ]
+}
