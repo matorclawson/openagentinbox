@@ -584,6 +584,47 @@ class ProductContracts(unittest.TestCase):
         self.cutover()
         self.http("agent/send", "writer", self.letter())
 
+    def test_backup_refuses_unsafe_destinations_and_damaged_snapshots(self):
+        self.http("agent/send", "writer", self.letter())
+        db = self.data / "console.sqlite"
+        def backup(*args, ok=True, env=None):
+            return self.tool("openagentinbox-backup", *args, ok=ok, env=env)
+        # A snapshot goes only into an existing private directory, never over a file.
+        shared = self.root / "shared"
+        shared.mkdir(mode=0o700)
+        shared.chmod(0o750)
+        backup("-db", db, "-out", shared / "snapshot.db", ok=False)
+        backup("-db", db, "-out-dir", shared, ok=False)
+        backup("-db", db, "-out", self.root / "absent" / "snapshot.db", ok=False)
+        backup("-db", db, "-out", db, ok=False)
+        self.assertEqual(list(shared.iterdir()), [])
+        # -out-dir names the snapshot by its UTC time and leaves nothing else behind.
+        private = self.root / "private"
+        private.mkdir(mode=0o700)
+        manifest = json.loads(backup("-db", db, "-out-dir", private))
+        made = list(private.iterdir())
+        self.assertEqual(len(made), 1)
+        self.assertRegex(made[0].name, r"\Asnapshot-\d{8}T\d{6}\.\d{9}Z\.db\Z")
+        self.assertTrue(os.path.samefile(manifest["path"], made[0]))
+        self.assertEqual(made[0].stat().st_mode & 0o077, 0)
+        good = made[0].read_bytes()
+        self.assertEqual((manifest["bytes"], manifest["sha256"]), (len(good), hashlib.sha256(good).hexdigest()))
+        # -verify refuses a damaged copy, a SQLite file that is not a mailbox store, and a missing file.
+        damaged = private / "damaged.db"
+        for data in (good[:len(good) // 2], good[:4096] + bytes(len(good) - 4096)):
+            damaged.write_bytes(data)
+            backup("-verify", "-db", damaged, ok=False)
+        foreign = private / "foreign.db"
+        with contextlib.closing(sqlite3.connect(foreign)) as other:
+            other.execute("CREATE TABLE notes (x)")
+            other.commit()
+        backup("-verify", "-db", foreign, ok=False)
+        backup("-verify", "-db", private / "absent.db", ok=False)
+        # An upload goes only to an HTTPS URL.
+        env = dict(self.env, OPENAGENTINBOX_BACKUP_PUT_URL="http://127.0.0.1:9/upload")
+        backup("-verify", "-db", made[0], ok=False, env=env)
+        self.assertEqual(json.loads(backup("-verify", "-db", made[0]))["sha256"], manifest["sha256"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
