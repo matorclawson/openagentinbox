@@ -32,6 +32,14 @@ fn read_frame(input: &mut impl BufRead) -> Result<Option<(Vec<u8>, bool)>> {
     }
 }
 
+/// Space at both ends of bytes that are not valid text: the ASCII space characters, vertical tab and form feed included.
+fn trim_bytes(b: &[u8]) -> &[u8] {
+    let space = |c: &u8| matches!(c, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r');
+    let start = b.iter().position(|c| !space(c)).unwrap_or(b.len());
+    let end = b.iter().rposition(|c| !space(c)).map_or(start, |i| i + 1);
+    &b[start..end]
+}
+
 fn failure(out: &mut impl Write, id: Option<&[u8]>, code: i32, message: &str) -> Result<()> {
     let id = id.map_or_else(
         || "null".into(),
@@ -68,7 +76,7 @@ pub fn serve(
         // Space outside the document, including space JSON itself does not allow, is dropped.
         let line = match std::str::from_utf8(&raw) {
             Ok(s) => s.trim().as_bytes(),
-            Err(_) => raw.trim_ascii(),
+            Err(_) => trim_bytes(&raw),
         };
         if line.is_empty() {
             continue;

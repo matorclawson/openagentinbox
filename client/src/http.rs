@@ -65,11 +65,19 @@ impl Http {
     }
 
     /// The status and at most `limit` bytes of the answer.
-    fn send(&self, request: Request<Full<Bytes>>, limit: usize) -> Result<(u16, Vec<u8>)> {
+    fn send(
+        &self,
+        request: Request<Full<Bytes>>,
+        limit: usize,
+        wanted: fn(u16) -> bool,
+    ) -> Result<(u16, Vec<u8>)> {
         self.runtime.block_on(async {
             tokio::time::timeout(TIMEOUT, async {
                 let answer = self.pool.request(request).await?;
                 let status = answer.status().as_u16();
+                if !wanted(status) {
+                    return Ok::<_, Error>((status, Vec::new()));
+                }
                 let gzip = answer
                     .headers()
                     .get(CONTENT_ENCODING)
@@ -88,7 +96,7 @@ impl Http {
                 }
                 if gzip {
                     let mut opened = Vec::new();
-                    flate2::read::GzDecoder::new(&raw[..])
+                    flate2::read::MultiGzDecoder::new(&raw[..])
                         .take(limit as u64)
                         .read_to_end(&mut opened)?;
                     raw = opened;
@@ -145,7 +153,8 @@ impl Http {
                 HeaderValue::from_bytes(paired.as_bytes())?,
             );
         }
-        let (status, answer) = self.send(request.body(Full::new(data.into()))?, 2 << 20)?;
+        let (status, answer) =
+            self.send(request.body(Full::new(data.into()))?, 2 << 20, |_| true)?;
         if status != 200 {
             let body = String::from_utf8_lossy(&answer).trim().to_string();
             return Err(Box::new(Remote { status, body }));
@@ -163,7 +172,7 @@ impl Http {
             .header(ACCEPT, "application/json, text/event-stream")
             .body(Full::new(Bytes::copy_from_slice(frame)))?;
         let (status, answer) = self
-            .send(request, LIMIT + 1)
+            .send(request, LIMIT + 1, |status| status == 200)
             .map_err(|_| "inbox connection failed")?;
         match status {
             202 => Ok(None),
@@ -171,5 +180,37 @@ impl Http {
             200 => Err("invalid or oversized inbox response".into()),
             other => Err(format!("inbox HTTP {other}").into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+
+    fn gzip(data: &[u8]) -> Vec<u8> {
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(data).unwrap();
+        encoder.finish().unwrap()
+    }
+
+    #[test]
+    fn every_member_of_an_answer_is_read() {
+        let mut two = gzip(b"{\"a\":");
+        two.extend(gzip(b"1}"));
+        let mut opened = Vec::new();
+        flate2::read::MultiGzDecoder::new(&two[..])
+            .read_to_end(&mut opened)
+            .unwrap();
+        assert_eq!(opened, b"{\"a\":1}");
+    }
+
+    #[test]
+    fn bytes_after_the_last_member_are_refused() {
+        let mut bad = gzip(b"{}");
+        bad.extend(b"junk");
+        let mut opened = Vec::new();
+        assert!(flate2::read::MultiGzDecoder::new(&bad[..])
+            .read_to_end(&mut opened)
+            .is_err());
     }
 }

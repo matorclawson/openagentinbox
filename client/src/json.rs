@@ -229,7 +229,18 @@ pub fn elements(b: &[u8]) -> Option<Vec<&[u8]>> {
 
 /// Whether a member name selects a field: Go matches names without regard to case.
 pub fn names(key: &str, field: &str) -> bool {
-    key.chars().flat_map(char::to_lowercase).eq(field.chars())
+    let mut field = field.chars();
+    for c in key.chars() {
+        let Some(f) = field.next() else { return false };
+        let same = c == f
+            || c.is_ascii() && c.to_ascii_lowercase() == f
+            || (c == '\u{212a}' && f == 'k')
+            || (c == '\u{17f}' && f == 's');
+        if !same {
+            return false;
+        }
+    }
+    field.next().is_none()
 }
 
 /// A string field as Go decodes it: absent or null leaves it empty, another type is refused.
@@ -403,6 +414,16 @@ mod tests {
                 .collect::<Vec<_>>()
                 .as_slice()
         ));
+    }
+
+    #[test]
+    fn names_fold_as_go_folds_them() {
+        assert!(names("Mailbox_ID", "mailbox_id"));
+        assert!(names("\u{17f}", "s"));
+        assert!(names("\u{212a}", "k"));
+        assert!(!names("\u{130}", "i"));
+        assert!(!names("name", "names"));
+        assert!(!names("names", "name"));
     }
 
     #[test]

@@ -126,6 +126,8 @@ pub fn ensure(path: &Path, origin: &str, name: &str) -> Result<Profile> {
                 name: name.into(),
                 token,
             };
+            // A signal waits here until the private file is linked or removed again.
+            let _held = crate::COMMIT.lock().map_err(|_| "lock poisoned")?;
             let made = Temporary::write(&dir, ".profile-", new.encode().as_bytes(), true)?;
             // A link never replaces a profile that appeared meanwhile.
             match fs::hard_link(&made.path, path) {
@@ -147,6 +149,7 @@ pub fn install_profile(path: &Path, p: &Profile) -> Result<()> {
     }
     let dir = parent(path);
     private_dir(&dir)?;
+    let _held = crate::COMMIT.lock().map_err(|_| "lock poisoned")?;
     let made = Temporary::write(&dir, ".bind-", p.encode().as_bytes(), true)?;
     fs::hard_link(&made.path, path)
         .map_err(|e| format!("cannot install profile at {}: {e}", path.display()))?;

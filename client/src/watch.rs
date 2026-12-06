@@ -51,7 +51,7 @@ pub fn run(http: &Http, profile_path: &Path, p: &files::Profile, stop: &Stop) ->
             continue;
         }
         // The notice is written before the saved place moves.
-        let held = stop.commit.lock().map_err(|_| "lock poisoned")?;
+        let held = crate::COMMIT.lock().map_err(|_| "lock poisoned")?;
         let mut out = std::io::stdout().lock();
         out.write_all(&answer)?;
         out.flush()?;

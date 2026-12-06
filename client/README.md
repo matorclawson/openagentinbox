@@ -18,8 +18,12 @@ same bytes Go writes (HTML characters escaped, object keys in Go's order, answer
 names and times are accepted by `src/text.rs` exactly where Go accepts them; profiles and cursors are replaced whole.
 
 Known differences, to resolve before a swap: no proxy is used (Go's client follows the proxy environment variables);
-the TLS provider is `ring` without post-quantum key exchange; a signal ends the program at once (exit 1, or 0 in
-`watch`) rather than through a cancelled request; the user agent is different.
+the TLS provider is `ring` without post-quantum key exchange; on macOS the Keychain certificates are added as plain
+trust anchors, where Go's client asks the platform verifier, so per-certificate trust settings and revocation are not
+applied; a signal ends the program at once (exit 1, or 0 in `watch`) rather than through a cancelled request, and
+holds off while a profile file is being written; the user agent is different; command-line arguments that are not
+valid UTF-8 are converted with replacement characters, which gives the same JSON Go writes but not the same bytes for
+a file name.
 
 Every dependency is pinned in `Cargo.lock` with its checksum and is at least 14 days old, with one recorded exception:
 `pin-project-lite` 0.2.19 (released 2 December 2026, ages in on 16 December). Every earlier 0.2.x release that the async

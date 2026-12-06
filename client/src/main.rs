@@ -20,11 +20,13 @@ use std::sync::{Arc, Mutex};
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// Held while a file is written or replaced, so that a signal never ends the program in the middle of it.
+pub static COMMIT: Mutex<()> = Mutex::new(());
+
 /// What a signal has to respect before it ends the program.
 #[derive(Default)]
 pub struct Stop {
     pub watching: AtomicBool,
-    pub commit: Mutex<()>,
     pub terminal: Mutex<Option<String>>,
 }
 
@@ -206,6 +208,10 @@ fn run(arguments: Vec<OsString>, stop: &Stop) -> Result<()> {
     if command == "onboard" && (1..=2).contains(&a.len()) {
         return Err(NOT_PORTED.into());
     }
+    // Everything under notify waits for its cases; it needs no profile to say so.
+    if command == "notify" {
+        return Err(NOT_PORTED.into());
+    }
     let http = http::Http::new()?;
     let origin = |value: &str| -> Result<()> {
         if text::valid_origin(value) {
@@ -296,7 +302,6 @@ fn run(arguments: Vec<OsString>, stop: &Stop) -> Result<()> {
                 &mut std::io::stdout().lock(),
             )
         }
-        ("notify", _) => return Err(NOT_PORTED.into()),
         ("verify", 2 | 3) => {
             if p.origin != a[0] {
                 return Err("profile belongs to a different workspace".into());
@@ -346,7 +351,7 @@ fn main() {
             let stop = stop.clone();
             std::thread::spawn(move || {
                 if signals.forever().next().is_some() {
-                    let _held = stop.commit.lock();
+                    let _held = COMMIT.lock();
                     host::restore_terminal(&stop);
                     std::process::exit(if stop.watching.load(Ordering::SeqCst) {
                         0
