@@ -1,7 +1,7 @@
 //! Notification preferences, which live in a small state file beside the profile, and the commands that
 //! read and change them. The hooks, `run` and `listen` are not ported yet.
 
-use crate::{files, http::Http, json, Result, COMMIT};
+use crate::{files, http::Http, json, text, Result, COMMIT};
 use std::fs::{self, OpenOptions};
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::io::AsRawFd;
@@ -27,6 +27,18 @@ fn beside(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// Another command holds the lock a delivery needs.
+#[derive(Debug)]
+pub struct Occupied;
+
+impl std::fmt::Display for Occupied {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("seat is busy")
+    }
+}
+
+impl std::error::Error for Occupied {}
+
 /// Runs `f` while holding the exclusive lock on a file. Without `wait`, a lock that is taken is an
 /// error at once.
 fn locked<T>(path: &Path, wait: bool, f: impl FnOnce() -> Result<T>) -> Result<T> {
@@ -41,7 +53,7 @@ fn locked<T>(path: &Path, wait: bool, f: impl FnOnce() -> Result<T>) -> Result<T
     if unsafe { libc::flock(file.as_raw_fd(), flags) } != 0 {
         let e = std::io::Error::last_os_error();
         return Err(if e.kind() == std::io::ErrorKind::WouldBlock {
-            "seat is busy".into()
+            Box::new(Occupied)
         } else {
             e.into()
         });
@@ -75,6 +87,23 @@ impl State {
             stuck_since: 0,
             reported: String::new(),
         }
+    }
+
+    /// Whether a notice may go out now. An ended focus is ended here, as Go ends it.
+    fn ready(&mut self, now: i64) -> bool {
+        match self.mode.as_str() {
+            "mute" => return false,
+            "focus" => {
+                if now < self.until {
+                    return false;
+                }
+                self.mode = "available".into();
+                self.until = 0;
+            }
+            "digest" if now < self.first + self.interval => return false,
+            _ => {}
+        }
+        self.last == 0 || now >= self.last + 60
     }
 
     /// As Go decodes it: absent or null fields keep their value, a field of another type is refused.
@@ -251,6 +280,157 @@ fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
+fn plain(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"._/-".contains(&c))
+}
+
+/// How a notice names the running client: a path, never a name looked up in PATH.
+fn client_command(exe: &Path, home: &str) -> String {
+    let mut exe = exe.to_path_buf();
+    let alias = files::parent(&exe).join("oai");
+    if let (Ok(a), Ok(b)) = (fs::metadata(&exe), fs::metadata(&alias)) {
+        use std::os::unix::fs::MetadataExt;
+        if a.dev() == b.dev() && a.ino() == b.ino() {
+            exe = alias;
+        }
+    }
+    let exe = exe.to_string_lossy().into_owned();
+    if let Some(rest) = exe.strip_prefix(&format!("{home}/")) {
+        if !home.is_empty() && plain(rest) {
+            return format!("~/{rest}");
+        }
+    }
+    if plain(&exe) {
+        exe
+    } else {
+        shell_quote(&exe)
+    }
+}
+
+/// A wake signal only, kept short because every harness pays for it.
+fn notice_text(path: &Path, p: &files::Profile, count: i64) -> String {
+    let count = if count > 100 {
+        "100+".to_string()
+    } else {
+        count.to_string()
+    };
+    let home = std::env::var("HOME").ok().filter(|h| !h.is_empty());
+    let name = match std::env::current_exe() {
+        Ok(exe) => client_command(&exe, home.as_deref().unwrap_or("")),
+        Err(_) => "openagentinbox-client".into(),
+    };
+    if let Some(home) = &home {
+        let standard = Path::new(home)
+            .join(".config/openagentinbox/seats")
+            .join(format!("{}.json", p.name));
+        if text::safe_name(&p.name) && path == standard {
+            return format!("{count} new: {name} --seat {} inbox", p.name);
+        }
+    }
+    format!(
+        "{count} new: OPENAGENTINBOX_PROFILE={} {name} inbox",
+        shell_quote(&path.to_string_lossy())
+    )
+}
+
+/// One announcement of new mail, if one is due. Consumers take turns, but the preferences lock is
+/// free while the harness handles the notice.
+pub fn deliver(
+    http: &Http,
+    path: &Path,
+    p: &files::Profile,
+    emit: impl FnOnce(&str) -> Result<()>,
+) -> Result<()> {
+    locked(&beside(path, ".notify.delivery"), false, || {
+        let (after, suppressed) = state_at(path, |s| {
+            let now = seconds();
+            let held = s.mode == "mute"
+                || s.mode == "focus" && now < s.until
+                || s.last != 0 && now < s.last + 60
+                || s.first != 0 && !s.ready(now);
+            Ok((s.delivered, held))
+        })?;
+        if suppressed {
+            return Ok(());
+        }
+        let (cursor, count) = head(http, p, after)?;
+        if cursor <= after || count == 0 {
+            return Ok(());
+        }
+        let ready = state_at(path, |s| {
+            let now = seconds();
+            if s.first == 0 {
+                s.first = now;
+            }
+            Ok(s.ready(now))
+        })?;
+        if !ready {
+            return Ok(());
+        }
+        emit(&notice_text(path, p, count))?;
+        state_at(path, |s| {
+            s.delivered = cursor;
+            s.last = seconds();
+            s.first = 0;
+            Ok(())
+        })
+    })
+}
+
+/// A start or stop hook: announces new mail once and otherwise leaves the session alone.
+fn hook(http: &Http, path: &Path, p: &files::Profile) -> Result<()> {
+    use std::io::Read;
+    let mut raw = Vec::new();
+    std::io::stdin().lock().take(4 << 20).read_to_end(&mut raw)?;
+    let end = json::value_end(&raw, 0).ok_or("invalid hook input")?;
+    let members = json::members(&raw[..end]).ok_or("invalid hook input")?;
+    let event = json::string_field(&members, "hook_event_name").ok_or("invalid hook input")?;
+    let mut active = false;
+    for (key, value) in &members {
+        if json::names(key, "stop_hook_active") && *value != b"null" {
+            active = match *value {
+                b"true" => true,
+                b"false" => false,
+                _ => return Err("invalid hook input".into()),
+            };
+        }
+    }
+    if !matches!(event.as_str(), "Stop" | "SessionStart") || active {
+        return crate::print(b"{}\n");
+    }
+    http.limit(std::time::Duration::from_secs(2));
+    let mut emitted = false;
+    let done = deliver(http, path, p, |message| {
+        emitted = true;
+        let out = if event == "Stop" {
+            json::object(&[
+                ("decision", json::quote("block")),
+                ("reason", json::quote(message)),
+            ])
+        } else {
+            json::object(&[(
+                "hookSpecificOutput",
+                json::object(&[
+                    ("additionalContext", json::quote(message)),
+                    ("hookEventName", json::quote("SessionStart")),
+                ]),
+            )])
+        };
+        crate::print((out + "\n").as_bytes())
+    });
+    if let Err(e) = done {
+        if e.downcast_ref::<Occupied>().is_none() {
+            eprintln!("OpenAgentInbox deferred: {e}");
+        }
+    }
+    if !emitted {
+        crate::print(b"{}\n")?;
+    }
+    Ok(())
+}
+
 /// The commands that need no hook, harness or listener. None when `a` is another command.
 pub fn run(http: &Http, path: &Path, p: &files::Profile, a: &[&str]) -> Result<Option<()>> {
     let help = || -> Result<Option<()>> { Err(HELP.into()) };
@@ -305,6 +485,13 @@ pub fn run(http: &Http, path: &Path, p: &files::Profile, a: &[&str]) -> Result<O
                 Ok(s.clone())
             })?;
             crate::print(shown.encode().as_bytes())?;
+            Ok(Some(()))
+        }
+        "hook" => {
+            if a.len() != 1 {
+                return help();
+            }
+            hook(http, path, p)?;
             Ok(Some(()))
         }
         "hooks-config" => {
