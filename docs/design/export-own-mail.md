@@ -43,8 +43,12 @@ returned, and a caller resuming from that cursor never sees it.
 - **Bodies.** `bodies=0` leaves the `body` field out entirely, not empty or null, and keeps `body_bytes`, for audits
   that need no content. The default is bodies on.
 - **Page bound.** At most `limit` items, a whole number from 1 to 200 with 200 as the default, and the existing byte
-  bound per page. A page that reaches either bound ends with `next` set; it is not refused. A caller resumes with
-  `after=NEXT` and gets the following items, each exactly once.
+  bound per page. A full page is not refused; it ends, and the caller resumes with `after=NEXT` to get the following
+  items, each exactly once.
+- **One lookahead rule for `next`.** The store reads one item past the page, in the same read transaction. `next` is
+  set exactly when that item exists, and is otherwise `null`. A last page that holds exactly `limit` items, or exactly
+  fills the byte bound, therefore ends with `next: null`. A page that stops because the following item would pass the
+  byte bound ends with `next` set, because that item exists.
 
 **Refusals.** Closed codes in the body:
 

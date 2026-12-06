@@ -1,5 +1,5 @@
 {
- "about": "A mailbox exports its own mail: what it sent with every copy, what it received with its own copy only, never mail addressed only to others. Export writes nothing. Without bodies, each item is exactly the other fields, with no body field. A one-item page returns a real next, and resuming from it, across implementations, returns the rest once, including a message that arrived after that page. A bad cursor is refused with its code.",
+ "about": "A mailbox exports its own mail: what it sent with every copy, what it received with its own copy only, never mail addressed only to others. Export writes nothing. Without bodies, each item is exactly the other fields, with no body field. A one-item page returns a real next, and resuming from it, across implementations, returns the rest once, including a message that arrived after that page. A bad cursor is refused with its code. A last page that is exactly full ends with next null.",
  "server": "daemon",
  "steps": [
   {
@@ -205,6 +205,50 @@
      "$match": "[0-9]+",
      "$save": "cursor"
     }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "a",
+    "export",
+    "--limit",
+    "2"
+   ],
+   "stdout_json": {
+    "items": [
+     {
+      "$has": {
+       "post_id": "${to_a}"
+      }
+     },
+     {
+      "$has": {
+       "post_id": "${from_a}"
+      }
+     }
+    ],
+    "next": null
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "a",
+    "export",
+    "${cursor}",
+    "--limit",
+    "1"
+   ],
+   "stdout_json": {
+    "items": [
+     {
+      "$has": {
+       "post_id": "${from_a}"
+      }
+     }
+    ],
+    "next": null
    }
   },
   {
