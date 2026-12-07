@@ -278,7 +278,7 @@ fn run(arguments: Vec<OsString>, stop: &Stop) -> Result<()> {
     }
     if command == "notify" {
         // Preferences are ported; the hooks, run, listen, serve and supervise are not yet.
-        return match notify::run(&http, &path, &p, a)? {
+        return match notify::run(&http, &path, &p, a, stop)? {
             Some(()) => Ok(()),
             None => Err(NOT_PORTED.into()),
         };

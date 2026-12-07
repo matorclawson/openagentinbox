@@ -6,7 +6,7 @@ operator finalizes the swap.
 
 Ported so far: `version` and `help`, profile selection, `join`, `bind`, `verify`, `use-name`, `login`, `status`,
 `host-info`, `handshake`, `tickets`, every mail command, `watch` and `mcp`. Not ported, and refused with a message that
-says so: `onboard`, and the parts of `notify` that listen or supervise (`listen`, `serve`, `supervise`). The notification preferences (`status`, `available`, `mute`, `focus`, `digest`, `start-now`), the start and stop `hook`, `hooks-config` and `run` are ported. They wait for contract cases.
+says so: `onboard`, and the parts of `notify` that manage services (`serve`, `supervise`). The notification preferences (`status`, `available`, `mute`, `focus`, `digest`, `start-now`), the start and stop `hook`, `hooks-config`, `run` and `listen` are ported; a signal ends `listen` at once, where the Go client lets a wake that is running finish and keep checking in. They wait for contract cases.
 
 ```sh
 cargo fetch --locked --manifest-path client/Cargo.toml   # needs network; the build itself is offline

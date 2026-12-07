@@ -109,9 +109,24 @@ fn command(
     if status.success() {
         Ok(())
     } else {
-        Err(format!("{status}").into())
+        Err(Box::new(WakeExit(status.code())))
     }
 }
+
+/// A command that ended with a failing status.
+#[derive(Debug)]
+pub struct WakeExit(Option<i32>);
+
+impl std::fmt::Display for WakeExit {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self.0 {
+            Some(code) => write!(f, "exit status {code}"),
+            None => f.write_str("terminated by a signal"),
+        }
+    }
+}
+
+impl std::error::Error for WakeExit {}
 
 #[derive(Clone, PartialEq)]
 pub struct State {
@@ -309,8 +324,12 @@ fn duration(text: &str) -> Option<i128> {
 
 /// The newest cursor and the count of mail after one the server is asked about.
 fn head(http: &Http, p: &files::Profile, after: i64) -> Result<(i64, i64)> {
-    let raw = http.api(p, &format!("notice?after={after}"), None, None)?;
-    let members = json::members(&raw).ok_or("invalid notice answer")?;
+    head_of(&http.api(p, &format!("notice?after={after}"), None, None)?)
+}
+
+/// The cursor and count in a server's notice answer.
+fn head_of(raw: &[u8]) -> Result<(i64, i64)> {
+    let members = json::members(raw).ok_or("invalid notice answer")?;
     let (mut cursor, mut count) = (0, 0);
     for (key, value) in members {
         if value == b"null" {
@@ -481,8 +500,197 @@ fn hook(http: &Http, path: &Path, p: &files::Profile) -> Result<()> {
     Ok(())
 }
 
+/// A wake that did not reach the harness, by one of a closed set of reasons: the exit status a wake
+/// command ends with to say why.
+fn refusal(outcome: &Result<()>) -> Option<&'static str> {
+    let e = outcome.as_ref().err()?;
+    match e.downcast_ref::<WakeExit>()?.0? {
+        3 => Some("no-session"),
+        4 => Some("busy"),
+        7 => Some("blocked"),
+        8 => Some("not-submitted"),
+        _ => None,
+    }
+}
+
+/// A busy harness is expected to come back; the other reasons need attention sooner.
+fn report_after(reason: &str) -> i64 {
+    if reason == "busy" {
+        30 * 60
+    } else {
+        3 * 60
+    }
+}
+
+/// Records the outcome of one wake. An episode starts at the first refusal and ends only with a
+/// delivered wake. Time counts from its start against the limit of the current reason, and a reason is
+/// reported when it differs from the one last reported.
+fn track_wake(http: &Http, path: &Path, p: &files::Profile, now: i64, outcome: &Result<()>) -> Result<()> {
+    let reason = refusal(outcome);
+    if outcome.is_err() && reason.is_none() {
+        return Ok(());
+    }
+    let (due, since) = state_at(path, |s| {
+        let Some(reason) = reason else {
+            s.stuck_since = 0;
+            s.reported.clear();
+            return Ok((false, 0));
+        };
+        if s.stuck_since == 0 {
+            s.stuck_since = now;
+        }
+        Ok((
+            s.reported != reason && now - s.stuck_since >= report_after(reason),
+            s.stuck_since,
+        ))
+    })?;
+    let Some(reason) = reason.filter(|_| due) else {
+        return Ok(());
+    };
+    // A server without this route answers an error; the report is tried again later.
+    let body = json::object(&[("reason", json::quote(reason)), ("since", since.to_string())]);
+    http.api(p, "wake-problem", Some(body), None)?;
+    state_at(path, |s| {
+        s.reported = reason.into();
+        Ok(())
+    })
+}
+
+const HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(60);
+const LONG_WAKE: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
+/// Runs a wake while telling the server once a minute that the listener is busy, and once, after half an
+/// hour, that the wake has taken too long: a hung one would otherwise check in as busy for ever.
+fn beat_while<T>(p: &files::Profile, wake: impl FnOnce() -> T) -> T {
+    let (done, ticks) = std::sync::mpsc::channel::<()>();
+    let profile = p.clone();
+    let beat = std::thread::spawn(move || {
+        let Ok(http) = Http::new() else { return };
+        let (start, mut told) = (std::time::Instant::now(), false);
+        while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = ticks.recv_timeout(HEARTBEAT) {
+            let _ = http.api(&profile, "listener", Some(json::object(&[("mode", json::quote("busy"))])), None);
+            if !told && start.elapsed() >= LONG_WAKE {
+                let since = seconds() - start.elapsed().as_secs() as i64;
+                let body = json::object(&[("reason", json::quote("long-turn")), ("since", since.to_string())]);
+                told = http.api(&profile, "wake-problem", Some(body), None).is_ok();
+            }
+        }
+    });
+    let out = wake();
+    drop(done);
+    let _ = beat.join();
+    out
+}
+
+/// Whether a seat's notices are held back by its preferences or by the minute between notices.
+fn held(s: &mut State, now: i64) -> bool {
+    s.mode == "mute"
+        || s.mode == "focus" && now < s.until
+        || s.last != 0 && now < s.last + 60
+        || s.first != 0 && !s.ready(now)
+}
+
+/// Keeps checking for new mail and wakes the harness with `wake` when there is some. Ends with an error
+/// when the server refuses the credential; a signal ends the program.
+fn listen(
+    http: &Http,
+    path: &Path,
+    p: &files::Profile,
+    wake: &dyn Fn(&str, &std::fs::File) -> Result<()>,
+) -> Result<()> {
+    use std::time::{Duration, Instant};
+    locked(&beside(path, ".notify.listener"), false, || {
+        let mut delay = 1u64;
+        let mut pending = false;
+        let mut checked: Option<Instant> = None;
+        let mut last_mode = String::new();
+        let mut occupied = false;
+        loop {
+            let mut s = state_at(path, |v| Ok(v.clone()))?;
+            let mut mode = s.mode.clone();
+            if mode == "focus" && s.until <= seconds() {
+                mode = "available".into();
+            }
+            if occupied && mode == "available" {
+                mode = "busy".into();
+            }
+            if mode != last_mode || checked.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {
+                last_mode = mode.clone();
+                checked = Some(Instant::now());
+                let _ = http.api(p, "listener", Some(json::object(&[("mode", json::quote(&mode))])), None);
+            }
+            // Suppressed mail stays on the server. Preferences are rechecked locally without a hot
+            // sequence of watch requests against an old cursor.
+            if held(&mut s, seconds()) {
+                std::thread::sleep(Duration::from_secs(3));
+                continue;
+            }
+            let mut outcome: Result<()> = Ok(());
+            if !pending {
+                match http.api(p, &format!("watch?wait=50&after={}", s.delivered), None, None) {
+                    Ok(raw) => match head_of(&raw) {
+                        Ok((cursor, _)) => pending = cursor > s.delivered,
+                        Err(e) => outcome = Err(e),
+                    },
+                    Err(e) => outcome = Err(e),
+                }
+            }
+            if outcome.is_ok() && pending {
+                let mut attempted = false;
+                outcome = locked_file(&beside(path, ".notify.turn"), false, |lease| {
+                    deliver(http, path, p, |message| {
+                        attempted = true;
+                        beat_while(p, || wake(message, lease))
+                    })
+                });
+                if attempted {
+                    checked = None; // say the current mode again after a wake
+                    if let Err(e) = track_wake(http, path, p, seconds(), &outcome) {
+                        eprintln!("{}: wake report: {e}", p.name);
+                    }
+                }
+                occupied = outcome.as_ref().err().is_some_and(|e| e.downcast_ref::<Occupied>().is_some());
+                if occupied {
+                    std::thread::sleep(Duration::from_secs(3));
+                    continue;
+                }
+                pending = false;
+            }
+            match outcome {
+                Err(e) => {
+                    if matches!(crate::http::status_of(&e), Some(401 | 403)) {
+                        return Err(e);
+                    }
+                    eprintln!("{}: {e}", p.name);
+                    std::thread::sleep(Duration::from_secs(delay));
+                    delay = (2 * delay).min(60);
+                }
+                Ok(()) => delay = 1,
+            }
+        }
+    })
+}
+
+/// The exact session of a managed seat: a UUID as Go reads one, with or without dashes, braces or `urn:uuid:`.
+fn session_uuid(s: &str) -> bool {
+    let s = s.strip_prefix("urn:uuid:").unwrap_or(s);
+    let s = s.strip_prefix('{').and_then(|v| v.strip_suffix('}')).unwrap_or(s);
+    let hex = |t: &str| t.bytes().all(|c| c.is_ascii_hexdigit());
+    match s.len() {
+        32 => hex(s),
+        36 => s.split('-').map(str::len).eq([8, 4, 4, 4, 12]) && hex(&s.replace('-', "")),
+        _ => false,
+    }
+}
+
 /// The commands that need no hook, harness or listener. None when `a` is another command.
-pub fn run(http: &Http, path: &Path, p: &files::Profile, a: &[&str]) -> Result<Option<()>> {
+pub fn run(
+    http: &Http,
+    path: &Path,
+    p: &files::Profile,
+    a: &[&str],
+    stop: &crate::Stop,
+) -> Result<Option<()>> {
     let help = || -> Result<Option<()>> { Err(HELP.into()) };
     let Some(&command) = a.first() else {
         println!("{HELP}");
@@ -544,6 +752,29 @@ pub fn run(http: &Http, path: &Path, p: &files::Profile, a: &[&str]) -> Result<O
             locked_file(&beside(path, ".notify.turn"), false, |lease| {
                 command(path, p, &a[2..], "", lease)
             })?;
+            Ok(Some(()))
+        }
+        "listen" => {
+            stop.watching.store(true, std::sync::atomic::Ordering::SeqCst);
+            if a.len() == 3 && matches!(a[1], "codex" | "claude") {
+                if !session_uuid(a[2]) {
+                    return Err("supply the managed seat\u{2019}s exact session UUID".into());
+                }
+                let resume = a[2];
+                let claude = a[1] == "claude";
+                listen(http, path, p, &|message, lease| {
+                    let args: Vec<&str> = if claude {
+                        vec!["claude", "--resume", resume, "-p", message]
+                    } else {
+                        vec!["codex", "exec", "resume", resume, message]
+                    };
+                    command(path, p, &args, message, lease)
+                })?;
+            } else if a.len() >= 3 && a[1] == "--" {
+                listen(http, path, p, &|message, lease| command(path, p, &a[2..], message, lease))?;
+            } else {
+                return help();
+            }
             Ok(Some(()))
         }
         "hook" => {
