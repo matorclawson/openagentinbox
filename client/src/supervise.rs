@@ -802,6 +802,139 @@ pub fn supervise_status(config_path: &Path) -> Result<(String, bool)> {
     supervise_report(&config, &StatusFile::decode(&raw)?, unix_now())
 }
 
+// ---- serve: one process wakes every agent configured for a user on a host. ----
+
+/// The directory under `home` that holds the profiles `serve` looks at.
+pub fn seats_dir(home: &Path) -> Buf {
+    home.join(".config/openagentinbox/seats")
+}
+
+/// `serve`'s files: the configuration, status and lock all start with this.
+pub fn serve_base(home: &Path) -> Buf {
+    home.join(".config/openagentinbox/serve")
+}
+
+/// The seat files of a directory, in file-name order, each read as a profile.
+pub fn read_seat_files(dir: &Path) -> Result<Vec<SeatFile>> {
+    let mut names: Vec<String> = match std::fs::read_dir(dir) {
+        Ok(entries) => entries.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(e.into()),
+    };
+    names.sort();
+    Ok(names
+        .into_iter()
+        .map(|file_name| {
+            let profile = crate::files::read_profile(&dir.join(&file_name)).map_err(|e| e.to_string());
+            SeatFile { file_name, profile }
+        })
+        .collect())
+}
+
+/// The paired workspaces whose host file belongs where it is: `hosts/*/host.json` with an origin whose
+/// own path it is.
+pub fn paired_origins(home: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let Ok(entries) = std::fs::read_dir(home.join(".config/openagentinbox/hosts")) else {
+        return found;
+    };
+    let mut paths: Vec<Buf> = entries.flatten().map(|e| e.path().join("host.json")).collect();
+    paths.sort();
+    for path in paths {
+        if let Ok(p) = crate::files::read_profile(&path) {
+            if crate::host::path(home, &p.origin) == path {
+                found.push(p.origin);
+            }
+        }
+    }
+    found
+}
+
+/// Wakes one agent through the tmux session that carries its name, or through the configured command.
+pub type ServeAgentRun = Arc<dyn Fn(&str, &ServeConfig, &str, &str, &Ctl) -> Result<()> + Send + Sync>;
+
+/// `serve` until `stop`. The configuration (optional) and the profiles are looked at again every
+/// `every`; a profile that appears or goes starts or ends its listener, and one whose profile, wake
+/// target or socket changed starts again. An unreadable configuration keeps the last good one.
+pub fn serve(home: &Path, stop: &AtomicBool, agent: ServeAgentRun, onboard: Run, every: Duration) -> Result<()> {
+    let base = serve_base(home);
+    let (config_path, lock, status) = (Buf::from(format!("{}.json", base.display())), Buf::from(format!("{}.lock", base.display())), Buf::from(format!("{}.status", base.display())));
+    if let Some(dir) = base.parent() {
+        crate::files::private_dir(dir)?;
+    }
+    let mut config = read_serve(&config_path)?;
+    hold_alone(&lock, stop, || {
+        match std::fs::remove_file(&status) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+        let (mut agents, mut watchers): (HashMap<String, Task>, HashMap<String, Task>) = Default::default();
+        let mut listed: HashMap<String, Vec<String>> = HashMap::new();
+        let mut reported = String::new();
+        while !stop.load(Ordering::SeqCst) {
+            let mut problem = String::new();
+            match read_serve(&config_path) {
+                Ok(next) => config = next,
+                Err(e) => problem = brief(&e),
+            }
+            let mut current = ServeConfig { wake: config.wake.clone(), tmux: config.tmux.clone(), tmux_sockets: config.tmux_sockets.clone(), skip: config.skip.clone(), onboard: config.onboard };
+            if current.tmux.is_empty() {
+                current.tmux = crate::tmux::find_tmux();
+            }
+            let mut idle = std::collections::BTreeMap::new();
+            match read_seat_files(&seats_dir(home)) {
+                Err(e) => problem = brief(&e),
+                Ok(files) => {
+                    let found = if current.wake.is_empty() && !current.tmux.is_empty() {
+                        let sockets = if current.tmux_sockets.is_empty() { crate::tmux::user_sockets() } else { current.tmux_sockets.clone() };
+                        crate::tmux::sessions(&current.tmux, &sockets, &mut listed)
+                    } else {
+                        HashMap::new()
+                    };
+                    let d = discover(&files, &current, &current.tmux, &found);
+                    let origins = if current.onboard != Some(false) { paired_origins(home) } else { Vec::new() };
+                    let start: Run = {
+                        let (agent, current, d_socket) = (agent.clone(), Arc::new(ServeConfig { wake: current.wake.clone(), tmux: current.tmux.clone(), tmux_sockets: Vec::new(), skip: Vec::new(), onboard: None }), d.socket.clone());
+                        Arc::new(move |name, ctl| agent(name, &current, &current.tmux, d_socket.get(name).map_or("", String::as_str), ctl))
+                    };
+                    reconcile(&mut agents, "agent", &d.agents, &|name| d.spec.get(name).cloned().unwrap_or_default(), &start);
+                    reconcile(&mut watchers, "onboarding", &origins, &|_| String::new(), &onboard);
+                    idle = d.idle.into_iter().collect();
+                }
+            }
+            if problem != reported && !problem.is_empty() {
+                eprintln!("{problem}");
+            }
+            reported = problem.clone();
+            let now = unix_now();
+            let file = StatusFile {
+                updated: now,
+                pid: std::process::id(),
+                config_error: problem,
+                agents: agents.iter().map(|(k, t)| (k.clone(), FileTask::from_status(&t.report(), now))).collect(),
+                idle,
+                onboard: watchers.iter().map(|(k, t)| (k.clone(), FileTask::from_status(&t.report(), now))).collect(),
+            };
+            if let Err(e) = write_status(&status, &file.encode(true)) {
+                eprintln!("status: {e}");
+            }
+            sleep_until_stopped(stop, every);
+        }
+        stop_all(agents.into_values().chain(watchers.into_values()).collect(), DRAIN_FOR);
+        Ok(())
+    })
+}
+
+/// What `notify serve status` prints and returns.
+pub fn serve_status(home: &Path) -> Result<(String, bool)> {
+    let base = serve_base(home);
+    if !is_running(&Buf::from(format!("{}.lock", base.display())))? {
+        return Err("notify serve is not running".into());
+    }
+    let raw = std::fs::read(format!("{}.status", base.display())).map_err(|e| format!("no status yet: {e}"))?;
+    serve_report(&StatusFile::decode(&raw)?, unix_now())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1132,5 +1265,54 @@ mod tests {
         thread.join().unwrap().unwrap();
         assert!(supervise_status(&config).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // ---- serve against a home with profiles and a wake command ----
+
+    #[test]
+    fn serve_finds_profiles_runs_them_reports_the_idle_and_stops() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = std::env::temp_dir().join(format!("oai-serve-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let seats = seats_dir(&home);
+        std::fs::create_dir_all(&seats).unwrap();
+        std::fs::set_permissions(&seats, std::fs::Permissions::from_mode(0o700)).unwrap();
+        for (name, letter) in [("a.b", 'a'), ("one", 'c')] {
+            let p = Profile { origin: "https://inbox.example".into(), name: name.into(), token: letter.to_string().repeat(43) };
+            crate::files::install_profile(&seats.join(format!("{name}.json")), &p).unwrap();
+        }
+        std::fs::write(seats.join("broken.json"), "{").unwrap();
+        std::fs::set_permissions(seats.join("broken.json"), std::fs::Permissions::from_mode(0o600)).unwrap();
+        let config = serve_base(&home).with_extension("json");
+        std::fs::write(&config, r#"{"wake":["/bin/wake"],"skip":["one"]}"#).unwrap();
+        std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let woken = Arc::new(Mutex::new(Vec::new()));
+        let agent: ServeAgentRun = {
+            let woken = woken.clone();
+            Arc::new(move |name, c, _tmux, _socket, ctl| {
+                woken.lock().unwrap().push((name.to_string(), c.wake.clone()));
+                ctl.saw(&Ok(()));
+                while !ctl.stopping() {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Ok(())
+            })
+        };
+        let onboard: Run = Arc::new(|_, _| Ok(()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread = {
+            let (home, stop, agent, onboard) = (home.clone(), stop.clone(), agent.clone(), onboard.clone());
+            std::thread::spawn(move || serve(&home, &stop, agent, onboard, Duration::from_millis(20)).map_err(|e| e.to_string()))
+        };
+        wait_for(|| serve_status(&home).is_ok_and(|(_, ok)| ok));
+        let (report, _) = serve_status(&home).unwrap();
+        assert!(report.contains(r#""agents":{"watched":1,"connected":1}"#), "{report}");
+        assert!(report.contains(r#""one":"skipped by the configuration""#), "{report}");
+        assert!(report.contains(r#""broken":"unusable profile"#), "{report}");
+        assert_eq!(woken.lock().unwrap()[0], ("a.b".to_string(), vec!["/bin/wake".to_string()]));
+        stop.store(true, Ordering::SeqCst);
+        thread.join().unwrap().unwrap();
+        assert!(serve_status(&home).is_err());
+        std::fs::remove_dir_all(&home).unwrap();
     }
 }
