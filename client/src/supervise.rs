@@ -364,9 +364,183 @@ pub fn stop_all(tasks: Vec<Task>, drain: Duration) {
     wait(Duration::from_secs(1));
 }
 
+// ---- serve: what one look at the host finds. ----
+
+use crate::files::Profile;
+use sha2::{Digest, Sha256};
+
+/// The tmux session that carries an agent's name.
+pub fn session_name(agent: &str) -> String {
+    agent.replace('.', "_")
+}
+
+/// One file of the seats directory: its name and what reading it gave.
+pub struct SeatFile {
+    pub file_name: String,
+    pub profile: std::result::Result<Profile, String>,
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct Discovered {
+    pub agents: Vec<String>,
+    /// What makes a listener start again when it changes.
+    pub spec: HashMap<String, String>,
+    pub socket: HashMap<String, String>,
+    /// Profiles that are not watched, and why.
+    pub idle: HashMap<String, String>,
+}
+
+/// Decides which profiles are watched and how each is woken. `tmux` is the tmux program found or
+/// configured ("" for none); `found` maps a session name to the sockets that have it, in order.
+pub fn discover(
+    files: &[SeatFile],
+    c: &ServeConfig,
+    tmux: &str,
+    found: &HashMap<String, Vec<String>>,
+) -> Discovered {
+    let mut d = Discovered::default();
+    let readable = |f: &SeatFile| -> Option<(String, Profile)> {
+        let name = f.file_name.strip_suffix(".json")?;
+        if !text::safe_name(name) {
+            return None;
+        }
+        match &f.profile {
+            Ok(p) => Some((name.to_string(), p.clone())),
+            Err(_) => None,
+        }
+    };
+    // Two profiles that would be woken through one session name: neither is, until one of them is
+    // skipped.
+    let mut claimed: HashMap<String, usize> = HashMap::new();
+    for f in files {
+        if let Some((name, p)) = readable(f) {
+            if !c.skip.contains(&name) && p.name == name {
+                *claimed.entry(session_name(&name)).or_default() += 1;
+            }
+        }
+    }
+    for f in files {
+        let Some(name) = f.file_name.strip_suffix(".json").filter(|n| text::safe_name(n)) else {
+            continue;
+        };
+        let name = name.to_string();
+        if c.skip.contains(&name) {
+            d.idle.insert(name, "skipped by the configuration".into());
+            continue;
+        }
+        let p = match &f.profile {
+            Ok(p) => p,
+            Err(e) => {
+                d.idle.insert(name, format!("unusable profile: {}", brief(e)));
+                continue;
+            }
+        };
+        if p.name != name {
+            d.idle.insert(name, "profile name differs from its file name".into());
+            continue;
+        }
+        // A changed profile or target restarts the listener.
+        let digest = Sha256::digest(format!("{}\0{}", p.origin, p.token));
+        let mut spec: Vec<String> = vec![digest.iter().map(|b| format!("{b:02x}")).collect()];
+        if !c.wake.is_empty() {
+            spec.extend(c.wake.iter().cloned());
+        } else {
+            let on = found.get(&session_name(&name)).map(Vec::as_slice).unwrap_or(&[]);
+            // Watching it would tell the server that mail can reach it.
+            let why = if tmux.is_empty() {
+                Some("tmux was not found and no wake command is configured")
+            } else if claimed.get(&session_name(&name)).copied().unwrap_or(0) > 1 {
+                Some("another profile has the same tmux session name; skip one of them")
+            } else if on.is_empty() {
+                Some("no tmux session with its name")
+            } else if on.len() > 1 && c.tmux_sockets.is_empty() {
+                Some("a session with its name is on more than one socket; list tmux_sockets in order")
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                d.idle.insert(name, why.into());
+                continue;
+            }
+            d.socket.insert(name.clone(), on[0].clone());
+            spec.push(tmux.into());
+            spec.push(on[0].clone());
+        }
+        d.spec.insert(name.clone(), spec.join("\0"));
+        d.agents.push(name);
+    }
+    d
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn seat(name: &str, origin: &str) -> SeatFile {
+        let p = Profile { origin: origin.into(), name: name.into(), token: "t".repeat(43) };
+        SeatFile { file_name: format!("{name}.json"), profile: Ok(p) }
+    }
+
+    fn sessions(pairs: &[(&str, &[&str])]) -> HashMap<String, Vec<String>> {
+        pairs
+            .iter()
+            .map(|(n, s)| (n.to_string(), s.iter().map(|s| s.to_string()).collect()))
+            .collect()
+    }
+
+    #[test]
+    fn a_profile_is_watched_when_one_tmux_session_carries_its_name() {
+        let files = [seat("a.b", "https://x.example")];
+        let c = ServeConfig::default();
+        let d = discover(&files, &c, "/usr/bin/tmux", &sessions(&[("a_b", &["/s1"])]));
+        assert_eq!(d.agents, ["a.b"]);
+        assert_eq!(d.socket["a.b"], "/s1");
+        assert!(d.spec["a.b"].ends_with("\0/usr/bin/tmux\0/s1"));
+        assert!(d.idle.is_empty());
+    }
+
+    #[test]
+    fn a_profile_is_left_idle_with_a_reason() {
+        let none = HashMap::new();
+        let c = ServeConfig::default();
+        let idle = |files: &[SeatFile], c: &ServeConfig, tmux: &str, found| {
+            let d = discover(files, c, tmux, found);
+            assert!(d.agents.is_empty());
+            d.idle["a"].clone()
+        };
+        assert_eq!(idle(&[seat("a", "https://x.example")], &c, "", &none), "tmux was not found and no wake command is configured");
+        assert_eq!(idle(&[seat("a", "https://x.example")], &c, "/t", &none), "no tmux session with its name");
+        assert!(idle(&[seat("a", "https://x.example")], &c, "/t", &sessions(&[("a", &["/1", "/2"])])).contains("more than one socket"));
+        let skipped = ServeConfig { skip: vec!["a".into()], ..Default::default() };
+        assert_eq!(idle(&[seat("a", "https://x.example")], &skipped, "/t", &none), "skipped by the configuration");
+        let bad = SeatFile { file_name: "a.json".into(), profile: Err("invalid profile".into()) };
+        assert_eq!(idle(&[bad], &c, "/t", &none), "unusable profile: invalid profile");
+        let wrong = SeatFile { file_name: "a.json".into(), profile: seat("b", "https://x.example").profile };
+        assert_eq!(idle(&[wrong], &c, "/t", &none), "profile name differs from its file name");
+    }
+
+    #[test]
+    fn two_profiles_for_one_session_name_are_both_idle_until_one_is_skipped() {
+        let files = [seat("a.b", "https://x.example"), seat("a_b", "https://x.example")];
+        let found = sessions(&[("a_b", &["/s"])]);
+        let d = discover(&files, &ServeConfig::default(), "/t", &found);
+        assert!(d.agents.is_empty());
+        assert!(d.idle["a.b"].contains("same tmux session name"));
+        let skip = ServeConfig { skip: vec!["a.b".into()], ..Default::default() };
+        assert_eq!(discover(&files, &skip, "/t", &found).agents, ["a_b"]);
+    }
+
+    #[test]
+    fn a_wake_command_replaces_tmux_and_a_changed_token_changes_the_spec() {
+        let c = ServeConfig { wake: vec!["/bin/wake".into()], ..Default::default() };
+        let one = discover(&[seat("a", "https://x.example")], &c, "", &HashMap::new());
+        assert_eq!(one.agents, ["a"]);
+        let mut other = seat("a", "https://x.example");
+        other.profile.as_mut().unwrap().token = "u".repeat(43);
+        let two = discover(&[other], &c, "", &HashMap::new());
+        assert_ne!(one.spec["a"], two.spec["a"]);
+        assert!(one.spec["a"].ends_with("\0/bin/wake"));
+    }
 
     fn run_until_stopped(counter: Arc<Mutex<Vec<String>>>) -> Run {
         Arc::new(move |name, ctl| {
