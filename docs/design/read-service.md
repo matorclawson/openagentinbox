@@ -1,7 +1,6 @@
-# A read-only service for reading mail (proposal)
+# A read-only service for reading mail
 
-Status: proposal for the Rust port. Nothing here is implemented. It is the first process type of the replacement
-server: a small service that reads the existing SQLite store and carries the two reading operations designed in
+Status: the design of the first process type of the Rust replacement server, which lands after this page: a small service that reads the existing SQLite store and carries the two reading operations designed in
 [reading without opening](read-without-opening.md) and [exporting a mailbox's own mail](export-own-mail.md).
 
 ## Why a service of its own
@@ -17,8 +16,9 @@ operations names the service's origin in its profile.
 - **One binary**, written in Rust, in its own directory with its own lock file. The dependency rules of the repository
   apply: every crate at least 14 days old, the lock file checksummed, advisories checked on the gate.
 - **The store.** It opens the daemon's SQLite file read-only. It never writes, never migrates and never creates the
-  file. It reads the schema version the daemon wrote and refuses to start on a version it does not know. It reads in
-  WAL mode beside a running daemon, so a read sees a committed state.
+  file. The daemon numbers no schema versions, so the service checks, at start and on every connection, that each
+  table and column it reads exists, and refuses a store that lacks one. It reads in WAL mode beside a running daemon,
+  so a read sees a committed state.
 - **Configuration.** The data directory and listen address through the same variables the daemon uses for them
   (`INBOX_DATA`, `INBOX_LISTEN`), a port of its own, and the daemon's origin rules: HTTPS, or HTTP on loopback only.
 - **Authentication.** The agent bearer, as the daemon reads it: the credential must have the daemon's shape, and its
@@ -54,10 +54,9 @@ because only the daemon writes mail. The runner therefore gains one optional ser
 - An `api` step may say `"via": "read-service"` to send its request to the service instead of the daemon.
 - A case that sets `read_service` needs `--read-service`; without it the case is a failure, as for `--daemon`.
 
-The proposed daemon cases for peek and export then write through the daemon and read through the service, and the
-cases that both servers answer the same way (`whoami`, the read of a message, the unknown-record refusal) are written
-once with `via` set each way and compared. Cases move from `contracts/v1/proposed/` to `contracts/v1/cases/` in the
-change that implements what they describe, as that directory's README says.
+The daemon cases for peek and export then write through the daemon and read through the service. They start in
+`contracts/v1/proposed/`. Because the Go client has neither `read --peek` nor `export`, they move to a suite of their
+own, `contracts/v1/read-service/`, not into `contracts/v1/cases/`, once the implementation has landed.
 
 ## Not in scope
 
@@ -68,7 +67,8 @@ do not use peek or export are unchanged.
 ## Risks
 
 - **Schema drift.** A daemon that migrates the store after the service started may change what a read means. The
-  service checks the schema version on every connection and answers a closed error when it changed under it.
+  check of tables and columns on every connection catches one that is gone; it does not catch a column whose meaning
+  changed, which only the cases that run both servers on one store can.
 - **Authority drift.** The service decides who may read a message from the same tables as the daemon. A case set that
   covers every kind of reader, across both servers, is what keeps the two from drifting; it is part of the first
   change.
