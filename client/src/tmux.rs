@@ -374,6 +374,223 @@ pub fn after_enter(lines: &[PaneLine], line: &str) -> After {
     }
 }
 
+// ---- The wake: tmux commands, and the order in which the decisions above are used. ----
+
+use crate::Result;
+use std::collections::HashMap;
+use std::io::Read;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+/// A wake that did not reach the harness, by one of the closed set of reasons the listener reports:
+/// no-session, busy, blocked, not-submitted.
+#[derive(Debug)]
+pub struct WakeRefusal(pub &'static str);
+
+impl std::fmt::Display for WakeRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "wake refused: {}", self.0)
+    }
+}
+
+impl std::error::Error for WakeRefusal {}
+
+/// A tmux command that did not answer in time.
+#[derive(Debug)]
+pub struct Timeout;
+
+impl std::fmt::Display for Timeout {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("tmux did not answer in time")
+    }
+}
+
+impl std::error::Error for Timeout {}
+
+/// How long one tmux command may take.
+const TMUX_LIMIT: Duration = Duration::from_secs(5);
+
+/// How long the adapter waits between typing and Enter, and then between looks at whether the line
+/// was taken.
+pub struct Timing {
+    pub type_pause: Duration,
+    pub submit_checks: Vec<Duration>,
+}
+
+impl Default for Timing {
+    fn default() -> Self {
+        Timing {
+            type_pause: Duration::from_millis(1500),
+            submit_checks: [1, 2, 4, 8].map(Duration::from_secs).to_vec(),
+        }
+    }
+}
+
+pub struct Tmux {
+    pub binary: String,
+    pub socket: String,
+}
+
+impl Tmux {
+    fn run(&self, args: &[&str]) -> Result<String> {
+        // -u: a service has no locale, and without it tmux replaces the prompt signs.
+        let mut child = Command::new(&self.binary)
+            .args(["-u", "-S", &self.socket])
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let mut out = child.stdout.take().ok_or("no output pipe")?;
+        let reader = std::thread::spawn(move || {
+            let mut b = Vec::new();
+            let _ = out.read_to_end(&mut b);
+            b
+        });
+        let end = Instant::now() + TMUX_LIMIT;
+        let status = loop {
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            if Instant::now() >= end {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(Box::new(Timeout));
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let text = String::from_utf8_lossy(&reader.join().unwrap_or_default()).into_owned();
+        if status.success() {
+            Ok(text)
+        } else {
+            Err(format!("tmux {}: {status}", args.first().copied().unwrap_or("")).into())
+        }
+    }
+
+    fn capture(&self, pane: &str) -> Result<Vec<PaneLine>> {
+        Ok(screen(&self.run(&["capture-pane", "-p", "-e", "-t", pane])?))
+    }
+
+    /// Types the notice and presses Enter, looking at the screen again before every key. A notice still
+    /// waiting in the input is only ever sent with Enter, never retyped. The detail is a fixed marker,
+    /// never screen content. An abort ends the wake at its next step.
+    pub fn wake(&self, session: &str, notice: &str, timing: &Timing, abort: Option<&AtomicBool>) -> (String, Result<()>) {
+        let refuse = |why: &'static str, detail: &str| -> (String, Result<()>) {
+            (detail.to_string(), Err(Box::new(WakeRefusal(why))))
+        };
+        let aborted = || abort.is_some_and(|a| a.load(Ordering::SeqCst));
+        let pause = |d: Duration| {
+            let end = Instant::now() + d;
+            while !aborted() && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(20).min(end - Instant::now()));
+            }
+        };
+        let ended = |detail: String| -> (String, Result<()>) { (detail, Err("wake ended by the supervisor".into())) };
+        // One pane for the whole wake, whichever pane becomes active meanwhile.
+        let pane = match self.run(&["display-message", "-p", "-t", &format!("={session}:"), "#{pane_id}"]) {
+            Ok(id) if id.trim().starts_with('%') => id.trim().to_string(),
+            _ => return refuse("no-session", ""),
+        };
+        let Ok(mut lines) = self.capture(&pane) else {
+            return refuse("no-session", "");
+        };
+        let line = notice_line(notice);
+        let mut detail = String::new();
+        match before_typing(&lines, &line) {
+            Err(r) => return refuse(r.reason, r.detail),
+            Ok(First::PressOnly) => detail = "an earlier notice was waiting in the input".into(),
+            Ok(First::Type) => {
+                if let Err(e) = self.run(&["send-keys", "-t", &pane, "-l", "--", &line]) {
+                    return ("typing failed".into(), Err(e));
+                }
+                pause(timing.type_pause);
+                if aborted() {
+                    return ended(detail);
+                }
+                lines = match self.capture(&pane) {
+                    Ok(l) => l,
+                    Err(e) => return ("screen unreadable before Enter".into(), Err(e)),
+                };
+            }
+        }
+        if !may_press(&lines, &line) {
+            return refuse("not-submitted", "the screen changed before Enter");
+        }
+        for wait in &timing.submit_checks {
+            if let Err(e) = self.run(&["send-keys", "-t", &pane, "Enter"]) {
+                return ("Enter failed".into(), Err(e));
+            }
+            pause(*wait);
+            if aborted() {
+                return ended(detail);
+            }
+            lines = match self.capture(&pane) {
+                Ok(l) => l,
+                Err(e) => return ("screen unreadable after Enter".into(), Err(e)),
+            };
+            match after_enter(&lines, &line) {
+                After::Taken => return (detail, Ok(())),
+                After::StillWaiting => continue,
+                After::NotSubmitted(why) => return refuse("not-submitted", why),
+            }
+        }
+        refuse("not-submitted", "typed and not taken")
+    }
+}
+
+/// Maps each session name to the sockets that have it, in order. A socket that does not answer in
+/// time keeps what it listed before, so that a slow moment does not stop every listener; one that
+/// answers with an error has no sessions.
+pub fn sessions(binary: &str, sockets: &[String], last: &mut HashMap<String, Vec<String>>) -> HashMap<String, Vec<String>> {
+    let mut found: HashMap<String, Vec<String>> = HashMap::new();
+    for socket in sockets {
+        let tmux = Tmux { binary: binary.into(), socket: socket.clone() };
+        let names: Vec<String> = match tmux.run(&["list-sessions", "-F", "#{session_name}"]) {
+            Ok(out) => out.split_whitespace().map(String::from).collect(),
+            Err(e) if e.downcast_ref::<Timeout>().is_some() => last.get(socket).cloned().unwrap_or_default(),
+            Err(_) => Vec::new(),
+        };
+        last.insert(socket.clone(), names.clone());
+        for name in names {
+            found.entry(name).or_default().push(socket.clone());
+        }
+    }
+    found
+}
+
+/// Looks where tmux is usually installed as well as on PATH, because a service starts with a short
+/// PATH. Empty when there is none.
+pub fn find_tmux() -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let executable = |p: &std::path::Path| p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
+    let on_path = std::env::var_os("PATH").unwrap_or_default();
+    let from_path = std::env::split_paths(&on_path).map(|d| d.join("tmux"));
+    let usual = ["/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux"].map(std::path::PathBuf::from);
+    from_path
+        .chain(usual)
+        .find(|p| executable(p))
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// The sockets in the directory where tmux puts this user's, sorted.
+pub fn user_sockets() -> Vec<String> {
+    use std::os::unix::fs::FileTypeExt;
+    let base = std::env::var("TMUX_TMPDIR").ok().filter(|b| !b.is_empty()).unwrap_or_else(|| "/tmp".into());
+    // SAFETY: geteuid has no preconditions.
+    let dir = std::path::Path::new(&base).join(format!("tmux-{}", unsafe { libc::geteuid() }));
+    let mut found: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| std::fs::symlink_metadata(e.path()).is_ok_and(|m| m.file_type().is_socket()))
+        .map(|e| e.path().to_string_lossy().into_owned())
+        .collect();
+    found.sort();
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -594,5 +811,96 @@ mod tests {
             let read: Vec<PaneLine> = text.trim_end_matches('\n').split('\n').map(read_line).collect();
             assert_eq!(input(&read, l), want, "{text:?}");
         }
+    }
+
+    // ---- The wake against a script that stands in for tmux, as the Go tests do. ----
+
+    const FAKE_TMUX: &str = r#"#!/bin/sh
+dir=$3
+shift 3
+case $1 in
+list-sessions) cat "$dir/sessions" 2>/dev/null || exit 1 ;;
+display-message) echo %0 ;;
+capture-pane) cat "$dir/screen" ;;
+send-keys)
+	if [ "$4" = -l ]; then
+		printf '%s\n' "$6" >> "$dir/typed"
+		printf '──────────────\n❯ %s\n──────────────\n  footer\n' "$6" > "$dir/screen"
+		if [ -e "$dir/then" ]; then sed "s|NOTICE|$6|" "$dir/then" > "$dir/screen"; fi
+	else
+		echo "$4" >> "$dir/pressed"
+		if [ -e "$dir/takes" ]; then printf 'esc to interrupt\n❯ \n' > "$dir/screen"; fi
+	fi ;;
+esac
+"#;
+
+    fn fake_pane(name: &str, screen: &str) -> (Tmux, std::path::PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("oai-tmux-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (file, body) in [("tmux", FAKE_TMUX), ("screen", screen), ("sessions", "one\n")] {
+            std::fs::write(dir.join(file), body).unwrap();
+            std::fs::set_permissions(dir.join(file), std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        (Tmux { binary: dir.join("tmux").to_string_lossy().into(), socket: dir.to_string_lossy().into() }, dir)
+    }
+
+    fn quick() -> Timing {
+        Timing { type_pause: Duration::from_millis(1), submit_checks: vec![Duration::from_millis(1); 2] }
+    }
+
+    fn file_lines(path: std::path::PathBuf) -> Vec<String> {
+        std::fs::read_to_string(path).unwrap_or_default().lines().map(String::from).collect()
+    }
+
+    fn reason(outcome: &Result<()>) -> Option<&'static str> {
+        outcome.as_ref().err()?.downcast_ref::<WakeRefusal>().map(|r| r.0)
+    }
+
+    #[test]
+    fn wake_types_once_and_then_only_presses_enter() {
+        let (pane, dir) = fake_pane("once", &boxed(""));
+        let (_, outcome) = pane.wake("one", "2 new:\nclient inbox", &quick(), None);
+        assert_eq!(reason(&outcome), Some("not-submitted"));
+        assert_eq!(file_lines(dir.join("typed")), ["[mail] 2 new: client inbox"]);
+        assert_eq!(file_lines(dir.join("pressed")).len(), 2);
+        // The next try finds the notice still waiting, wrapped by a narrow pane, and the harness takes it.
+        std::fs::write(dir.join("takes"), "").unwrap();
+        std::fs::write(dir.join("screen"), boxed("[mail] 2 new: cli\n  ent inbox")).unwrap();
+        let (_, outcome) = pane.wake("one", "3 new: client inbox", &quick(), None);
+        assert!(outcome.is_ok(), "{outcome:?}");
+        assert_eq!(file_lines(dir.join("typed")).len(), 1);
+        assert_eq!(file_lines(dir.join("pressed")).len(), 3);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn wake_types_at_an_empty_prompt_and_nothing_into_a_busy_one() {
+        let (pane, dir) = fake_pane("empty", &boxed("\x1b[2mTry this\x1b[0m"));
+        std::fs::write(dir.join("takes"), "").unwrap();
+        let (_, outcome) = pane.wake("one", "1 new: client inbox", &quick(), None);
+        assert!(outcome.is_ok(), "{outcome:?}");
+        assert_eq!(file_lines(dir.join("typed")).len(), 1);
+        assert_eq!(file_lines(dir.join("pressed")).len(), 1);
+        let (pane, dir2) = fake_pane("busy", &boxed("half a sentence"));
+        let (detail, outcome) = pane.wake("one", "1 new: client inbox", &quick(), None);
+        assert_eq!((detail.as_str(), reason(&outcome)), ("text at the prompt", Some("busy")));
+        assert!(!dir2.join("typed").exists() && !dir2.join("pressed").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+        std::fs::remove_dir_all(dir2).unwrap();
+    }
+
+    #[test]
+    fn a_session_that_does_not_exist_is_no_session_and_sessions_are_listed_per_socket() {
+        let (pane, dir) = fake_pane("none", &boxed(""));
+        let mut last = HashMap::new();
+        let found = sessions(&pane.binary, &[pane.socket.clone(), "/nonexistent/socket".into()], &mut last);
+        // The fake answers `one` on its own socket; the other path is not a directory, so its `cat` fails.
+        assert_eq!(found["one"], [pane.socket.clone()]);
+        assert_eq!(found.len(), 1);
+        let (_, outcome) = Tmux { binary: "/nonexistent/tmux".into(), socket: "x".into() }.wake("one", "n", &quick(), None);
+        assert!(outcome.is_err());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

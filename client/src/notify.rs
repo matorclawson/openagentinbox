@@ -517,6 +517,9 @@ fn hook(http: &Http, path: &Path, p: &files::Profile) -> Result<()> {
 /// command ends with to say why.
 fn refusal(outcome: &Result<()>) -> Option<&'static str> {
     let e = outcome.as_ref().err()?;
+    if let Some(r) = e.downcast_ref::<crate::tmux::WakeRefusal>() {
+        return Some(r.0);
+    }
     match e.downcast_ref::<WakeExit>()?.0? {
         3 => Some("no-session"),
         4 => Some("busy"),
