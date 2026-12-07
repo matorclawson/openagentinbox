@@ -1,5 +1,5 @@
 //! openagentinbox-client connects a local harness to one remote workspace. What it does is fixed by
-//! the cases in contracts/v1; onboarding and the service definitions are not ported yet.
+//! the cases in contracts/v1; the service definitions (`install`, `refresh`, `uninstall`, `--install-worker`) are not ported yet.
 
 mod files;
 mod host;
@@ -7,6 +7,7 @@ mod http;
 mod json;
 mod mcp;
 mod notify;
+mod onboard;
 mod supervise;
 mod tmux;
 mod text;
@@ -177,10 +178,10 @@ fn print_report(report: Result<(String, bool)>, bad: &str) -> Result<()> {
     }
 }
 
-/// Until the onboarding watcher is ported, a workspace named for it fails with this and is tried
-/// again by the supervisor's restart delay.
-fn onboarding_not_ported() -> supervise::Run {
-    Arc::new(|_, _| Err("onboarding is not ported yet; use the Go client for it".into()))
+/// The onboarding watcher of one paired workspace, for `serve` and `supervise`.
+fn onboarding_runner(home: &std::path::Path) -> supervise::Run {
+    let home = home.to_path_buf();
+    Arc::new(move |origin, ctl| onboard::onboard(&home, origin, true, Some(ctl)))
 }
 
 fn service_serve(home: &std::path::Path, a: &[&str], stop: &Stop) -> Result<()> {
@@ -190,7 +191,7 @@ fn service_serve(home: &std::path::Path, a: &[&str], stop: &Stop) -> Result<()> 
             let home_owned = home.to_path_buf();
             let agent: supervise::ServeAgentRun =
                 Arc::new(move |name, c, tmux, socket, ctl| notify::serve_agent(&home_owned, name, c, tmux, socket, ctl));
-            supervise::serve(home, &stop.ended, agent, onboarding_not_ported(), std::time::Duration::from_secs(5))
+            supervise::serve(home, &stop.ended, agent, onboarding_runner(home), std::time::Duration::from_secs(5))
         }
         ["status"] => print_report(supervise::serve_status(home), "not everything watched is connected"),
         ["refresh"] | ["install" | "uninstall"] | ["install" | "uninstall", _] => Err(NOT_PORTED.into()),
@@ -209,7 +210,7 @@ fn service_supervise(home: &std::path::Path, a: &[&str], stop: &Stop) -> Result<
                 std::path::Path::new(config),
                 &stop.ended,
                 agent,
-                onboarding_not_ported(),
+                onboarding_runner(home),
                 std::time::Duration::from_secs(5),
             )
         }
@@ -271,8 +272,14 @@ fn run(arguments: Vec<OsString>, stop: &Stop) -> Result<()> {
     if seat.is_empty() && command == "notify" && a.len() >= 2 && a[0] == "supervise" {
         return service_supervise(&home, &a[1..], stop);
     }
-    if command == "onboard" && (1..=2).contains(&a.len()) {
+    if command == "onboard" && a.len() == 2 && a[1] == "--install-worker" {
         return Err(NOT_PORTED.into());
+    }
+    if command == "onboard" && (a.len() == 1 || a.len() == 2 && a[1] == "--watch") {
+        let watch = a.len() == 2;
+        // A signal ends a watching onboard with status 0, as it ends `watch`.
+        stop.watching.store(watch, Ordering::SeqCst);
+        return onboard::onboard(&home, a[0], watch, None);
     }
     let http = http::Http::new()?;
     let origin = |value: &str| -> Result<()> {
