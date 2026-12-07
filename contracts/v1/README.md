@@ -10,6 +10,11 @@ make conformance                       # the Go client against the Go server
 python3 scripts/conformance.py --client go=PATH --client other=PATH --daemon PATH
 ```
 
+A daemon case that sets `"read_service": true` also starts the read-only service (`--read-service PATH`, started as
+`BINARY serve` from the same variables, on a port of its own and the daemon's data directory), so that mail is written
+through the daemon and read through the service; see [the read service](../../docs/design/read-service.md). A case that
+needs it without the option is a failure.
+
 Every case with a `switch` step runs once for each ordered pair of writer and reader, so files and server state left by
 one implementation are used by the other. A case that cannot run is a failure; nothing is skipped.
 
@@ -27,7 +32,7 @@ searched only for a value a caller needs, such as the retry key. MCP errors are 
 answers with what the step lists, in order, and records what it received. A daemon case uses a real server with a fresh
 store and a signed-in owner.
 
-`${name}` stands for a value: `origin`, `alias_origin` (the same server as `localhost`), `dot_origin` (the same server
+`${name}` stands for a value: `origin`, `read_service_origin` (in a case with `read_service`), `alias_origin` (the same server as `localhost`), `dot_origin` (the same server
 as `localhost.`, which is not a loopback name the client accepts over plain HTTP), `home` (the temporary home, also the working directory), `hostname`, `version`
 (from `VERSION`), `origin_id` (SHA-256 of the origin, hex) or a saved one.
 
@@ -39,7 +44,7 @@ as `localhost.`, which is not a loopback name the client accepts over plain HTTP
 | `dir` | `mode`, `entries` (sorted names) |
 | `keep`, `kept` | remember files, then require the same bytes and mode, or the same absence |
 | `do: "switch"` | later runs use the reader |
-| `api` | daemon cases: an owner request, or an agent's with `token`; `data`, `status`, `json` |
+| `api` | daemon cases: an owner request, or an agent's with `token`; `data`, `status`, `json`; `via` (`daemon`, or `read-service` in a case with `read_service`) |
 
 A request is `method`, `target` (path and query, byte for byte), `bearer`, `paired` (the paired client's credential
 header), `headers`, and `json` or `body`. A request that names no `bearer` or `paired` must not carry one. A request that
