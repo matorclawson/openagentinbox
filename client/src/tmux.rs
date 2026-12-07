@@ -327,7 +327,7 @@ pub enum First {
     PressOnly,
 }
 
-pub fn before_typing(lines: &[PaneLine], line: &str) -> Result<First, Refusal> {
+pub fn before_typing(lines: &[PaneLine], line: &str) -> std::result::Result<First, Refusal> {
     if let Some((reason, detail)) = refused(lines) {
         return Err(Refusal { reason, detail });
     }
