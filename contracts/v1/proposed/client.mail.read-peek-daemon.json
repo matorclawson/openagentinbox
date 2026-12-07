@@ -53,8 +53,6 @@
   },
   {
    "run": [
-    "--seat",
-    "a",
     "bind",
     "${read_service_origin}",
     "--token-stdin"
@@ -111,8 +109,6 @@
   },
   {
    "run": [
-    "--seat",
-    "a",
     "read",
     "${id}",
     "--peek"
@@ -132,8 +128,6 @@
   },
   {
    "run": [
-    "--seat",
-    "a",
     "read",
     "${id}",
     "--peek"

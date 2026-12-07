@@ -77,8 +77,6 @@
   },
   {
    "run": [
-    "--seat",
-    "a",
     "bind",
     "${read_service_origin}",
     "--token-stdin"
@@ -147,8 +145,6 @@
   },
   {
    "run": [
-    "--seat",
-    "a",
     "export"
    ],
    "env": {
@@ -204,8 +200,6 @@
   },
   {
    "run": [
-    "--seat",
-    "a",
     "export",
     "--limit",
     "1"
@@ -229,8 +223,6 @@
   },
   {
    "run": [
-    "--seat",
-    "a",
     "export",
     "--limit",
     "2"
@@ -256,8 +248,6 @@
   },
   {
    "run": [
-    "--seat",
-    "a",
     "export",
     "${cursor}",
     "--limit",
@@ -282,8 +272,6 @@
   },
   {
    "run": [
-    "--seat",
-    "a",
     "export",
     "--no-bodies"
    ],
@@ -365,8 +353,6 @@
   },
   {
    "run": [
-    "--seat",
-    "a",
     "export",
     "${cursor}"
    ],
