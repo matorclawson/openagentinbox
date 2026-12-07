@@ -82,7 +82,7 @@ fn health(state: &State) -> Reply {
 }
 
 /// The agent whose credential the request carries, and a connection to read for it.
-fn actor(state: &State, request: &Request<Incoming>) -> std::result::Result<(rusqlite::Connection, String), Reply> {
+fn actor(state: &State, request: &Request<Incoming>) -> std::result::Result<(rusqlite::Connection, String), Box<Reply>> {
     let bearer = request
         .headers()
         .get(AUTHORIZATION)
@@ -90,19 +90,19 @@ fn actor(state: &State, request: &Request<Incoming>) -> std::result::Result<(rus
         .and_then(|v| v.strip_prefix("Bearer "))
         .unwrap_or("");
     let Ok(c) = state.store.open() else {
-        return Err(unavailable());
+        return Err(Box::new(unavailable()));
     };
     match state.store.agent(&c, bearer) {
         Ok(Some(name)) => Ok((c, name)),
-        Ok(None) => Err(failure(StatusCode::UNAUTHORIZED, "Invalid agent credential")),
-        Err(_) => Err(unavailable()),
+        Ok(None) => Err(Box::new(failure(StatusCode::UNAUTHORIZED, "Invalid agent credential"))),
+        Err(_) => Err(Box::new(unavailable())),
     }
 }
 
 fn whoami(state: &State, request: &Request<Incoming>) -> Reply {
     let (c, name) = match actor(state, request) {
         Ok(found) => found,
-        Err(reply) => return reply,
+        Err(reply) => return *reply,
     };
     // A store with a mail domain adds an address to this answer; that is not carried over yet.
     match c.query_row("SELECT count(*) FROM mail_defaults WHERE domain<>''", [], |r| r.get::<_, i64>(0)) {
@@ -155,7 +155,7 @@ fn peek(state: &State, request: &Request<Incoming>, raw: &str) -> Reply {
     };
     let (c, name) = match actor(state, request) {
         Ok(found) => found,
-        Err(reply) => return reply,
+        Err(reply) => return *reply,
     };
     if id.len() > 256 {
         return failure(StatusCode::BAD_REQUEST, "Invalid ID");
