@@ -8,6 +8,7 @@ mod json;
 mod mcp;
 mod notify;
 mod supervise;
+mod tmux;
 mod text;
 mod watch;
 
