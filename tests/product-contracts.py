@@ -584,6 +584,9 @@ class ProductContracts(unittest.TestCase):
         self.assertEqual(seats(), sorted(before + [("reviews", 3, "agent", "active", sent)]))
         moved = impact("editor=reviews")
         self.assertEqual((moved["old_exists"], moved["new_exists"], moved["deliveries"]), (False, True, 2))
+        # A record of exactly 1 MiB is within the limit.
+        record.write_bytes(b"{" + b" " * ((1 << 20) - 2) + b"}")
+        admin("-register-seat", "reviews", "-record", record)
         record.write_bytes(b"{}")
         admin("-register-seat", "reviews", "-record", record)
         registered = seats()
@@ -591,7 +594,7 @@ class ProductContracts(unittest.TestCase):
 
         # Refusals change nothing: a record that is not the registry shape or is over 1 MiB, a missing record,
         # a move that is not two distinct names, and anything but exactly one operation with -db.
-        for body in (b'{"message_generation": "3"}', b'{"message_generation": 2', b"{" + b" " * (1 << 20) + b"}"):
+        for body in (b'{"message_generation": "3"}', b'{"message_generation": 2', b"{" + b" " * ((1 << 20) - 1) + b"}"):
             record.write_bytes(body)
             admin("-register-seat", "reviews", "-record", record, ok=False)
         admin("-register-seat", "reviews", "-record", self.root / "absent.json", ok=False)
@@ -701,9 +704,16 @@ class ProductContracts(unittest.TestCase):
         status, headers, _ = post(ping, seat=None)
         self.assertEqual((status, headers["WWW-Authenticate"]), (401, "Bearer"))
         self.assertEqual(post(ping, headers={"MCP-Protocol-Version": "2024-11-05"})[0], 400)
-        self.assertEqual(rpc(ping, headers={"MCP-Protocol-Version": "2025-06-18"})["result"], {})
+        for version in ("2025-03-26", "2025-06-18", "2025-11-25"):
+            self.assertEqual(rpc(ping, headers={"MCP-Protocol-Version": version})["result"], {}, version)
+        self.assertEqual(rpc(ping, headers={"Content-Type": "application/json; charset=utf-8"})["result"], {})
         self.assertEqual(post(ping, headers={"Content-Type": "text/plain"})[0], 415)
-        self.assertEqual(post(dict(ping, params={"pad": "x" * 240000}))[0], 413)
+        # The body limit is 240000 bytes: that size is served and one byte more is refused.
+        def sized(size):
+            empty = len(json.dumps(dict(ping, params={"pad": ""})))
+            return json.dumps(dict(ping, params={"pad": "x" * (size - empty)})).encode()
+        self.assertEqual(rpc(sized(240000))["result"], {})
+        self.assertEqual(post(sized(240001))[0], 413)
 
         # A request is exactly one JSON-RPC 2.0 object: no name twice at any depth, no unknown field,
         # nothing after it, a version of 2.0 and a method. Names are exact: another spelling is an unknown field.
