@@ -160,3 +160,16 @@ func TestOwnerClosesOneOrAllOpenRequestsOfASeat(t *testing.T) {
 		t.Fatalf("closing all of a seat: n=%d err=%v", n, err)
 	}
 }
+
+// The automatic rule is opt-in: nobody loses mail by surprise.
+func TestAutomaticExpiryIsOptIn(t *testing.T) {
+	for _, c := range []struct {
+		value string
+		want  bool
+	}{{"", false}, {"off", false}, {"0", false}, {"on", true}, {"ON", true}, {"yes", false}} {
+		t.Setenv("INBOX_EXPIRE_REQUESTS", c.value)
+		if got := automaticExpiry(); got != c.want {
+			t.Fatalf("INBOX_EXPIRE_REQUESTS=%q: automaticExpiry()=%v, want %v", c.value, got, c.want)
+		}
+	}
+}
