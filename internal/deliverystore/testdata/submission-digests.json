@@ -116,5 +116,181 @@
       "ExternalPayloadDigest": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
     },
     "sha256": "7ccf61edca540200bea6177c2d50c9d25437ad47e1ffb060c88f82b0b16658a4"
+  },
+  {
+    "name": "final-only",
+    "message": {
+      "ID": "fixture-1",
+      "Sender": "a",
+      "ConversationID": "",
+      "ParentID": "",
+      "Subject": "review",
+      "Priority": 1,
+      "Recipients": [
+        "b"
+      ],
+      "Body": "aGk=",
+      "Final": true
+    },
+    "sha256": "5f1d4c1b76627997760a91d2e03ac634a998ace6e93e2782ef930bd6c70e9004"
+  },
+  {
+    "name": "intent-only",
+    "message": {
+      "ID": "fixture-1",
+      "Sender": "a",
+      "ConversationID": "",
+      "ParentID": "",
+      "Subject": "review",
+      "Priority": 1,
+      "Recipients": [
+        "b"
+      ],
+      "Body": "aGk=",
+      "Intent": "request"
+    },
+    "sha256": "a72f504c8f48029d49a309f58ad6d113741021b257f65008e2a88e76a1b0a5bb"
+  },
+  {
+    "name": "transport-only",
+    "message": {
+      "ID": "fixture-1",
+      "Sender": "a",
+      "ConversationID": "",
+      "ParentID": "",
+      "Subject": "review",
+      "Priority": 1,
+      "Recipients": [
+        "b"
+      ],
+      "Body": "aGk=",
+      "ExternalPayloadDigest": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+    },
+    "sha256": "54194418b5c9d3399ad98928fcb63ff91ccb51a9ba57aaa1a71df453fb17b1d6"
+  },
+  {
+    "name": "final-and-intent",
+    "message": {
+      "ID": "fixture-1",
+      "Sender": "a",
+      "ConversationID": "",
+      "ParentID": "",
+      "Subject": "review",
+      "Priority": 1,
+      "Recipients": [
+        "b"
+      ],
+      "Body": "aGk=",
+      "Final": true,
+      "Intent": "request"
+    },
+    "sha256": "336b2fe549e7f8fe7a2df5126b79c511f548b502d73080b4ddd7a4352c1cc293"
+  },
+  {
+    "name": "intent-and-transport",
+    "message": {
+      "ID": "fixture-1",
+      "Sender": "a",
+      "ConversationID": "",
+      "ParentID": "",
+      "Subject": "review",
+      "Priority": 1,
+      "Recipients": [
+        "b"
+      ],
+      "Body": "aGk=",
+      "Intent": "request",
+      "ExternalPayloadDigest": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+    },
+    "sha256": "c875b90d2cf0efdb01a2a6b4bea452b57ea082d5241feb80454dc4e2be8ea600"
+  },
+  {
+    "name": "priority-zero",
+    "message": {
+      "ID": "fixture-1",
+      "Sender": "a",
+      "ConversationID": "",
+      "ParentID": "",
+      "Subject": "review",
+      "Priority": 0,
+      "Recipients": [
+        "b"
+      ],
+      "Body": "aGk="
+    },
+    "sha256": "ef047526e12f2bd92562658a91d2a36fa70cf9d392752c46ace984b602a4dca3"
+  },
+  {
+    "name": "priority-two",
+    "message": {
+      "ID": "fixture-1",
+      "Sender": "a",
+      "ConversationID": "",
+      "ParentID": "",
+      "Subject": "review",
+      "Priority": 2,
+      "Recipients": [
+        "b"
+      ],
+      "Body": "aGk="
+    },
+    "sha256": "3e8e857f74550c76ab123922d7d7b2e7821933a9820f2afd3f9ce79d8ba20366"
+  },
+  {
+    "name": "empty-subject-and-body",
+    "message": {
+      "ID": "fixture-1",
+      "Sender": "a",
+      "ConversationID": "",
+      "ParentID": "",
+      "Subject": "",
+      "Priority": 1,
+      "Recipients": [
+        "b"
+      ],
+      "Body": ""
+    },
+    "sha256": "19cc39fe4655c76b1723f32286c4b8ad28adfb9da21b3326d4fb73d649baa55e"
+  },
+  {
+    "name": "ten-recipients",
+    "message": {
+      "ID": "fixture-1",
+      "Sender": "a",
+      "ConversationID": "",
+      "ParentID": "",
+      "Subject": "review",
+      "Priority": 1,
+      "Recipients": [
+        "s0",
+        "s1",
+        "s2",
+        "s3",
+        "s4",
+        "s5",
+        "s6",
+        "s7",
+        "s8",
+        "s9"
+      ],
+      "Body": "aGk="
+    },
+    "sha256": "409a761ccdd2d2cf4085d1f0ceb39224d97c3693158f07d3886b13ea548d0e37"
+  },
+  {
+    "name": "multibyte-recipient",
+    "message": {
+      "ID": "fixture-1",
+      "Sender": "a",
+      "ConversationID": "",
+      "ParentID": "",
+      "Subject": "review",
+      "Priority": 1,
+      "Recipients": [
+        "ö"
+      ],
+      "Body": "aGk="
+    },
+    "sha256": "b0ac5ba4ae48c93e464a7366601e4e18c9ef037932da9d49e12420fd0f83cf15"
   }
 ]
