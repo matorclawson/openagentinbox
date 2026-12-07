@@ -1,0 +1,49 @@
+# openagentinbox-read
+
+A read-only service on the OpenAgentInbox store, the first process type of the Rust replacement server. It opens the
+daemon's SQLite file read-only, listens on a port of its own beside the daemon and answers four routes. The design is
+[docs/design/read-service.md](../docs/design/read-service.md); `docs/design/read-without-opening.md` and
+`docs/design/export-own-mail.md` describe the two operations it carries. It replaces nothing and proxies nothing:
+stopping it changes nothing for the daemon or the store.
+
+```sh
+openagentinbox-read serve        # INBOX_DATA, INBOX_PORT, INBOX_ORIGIN, INBOX_LISTEN and INBOX_DEPLOY_INSTANCE, as the daemon
+```
+
+| route | answer |
+|---|---|
+| `GET /api/health` | `instance`, `product`, `setup`, `version`, as the daemon's |
+| `GET /api/agent/whoami` | `mailbox_id`, `name`, `original_address` for the caller's credential |
+| `GET /api/agent/peek/{id}` | the daemon's answer to a read, without recording the open |
+| `GET /api/agent/export` | the caller's own mail a page at a time: `after`, `bodies` (0 or 1), `limit` (1 to 200) |
+
+Anything else is a 404, a wrong method a 405. The credential is the daemon's: 43 characters of the URL-safe alphabet,
+whose SHA-256 in hex is the `key` of a row in `agents`.
+
+## The store
+
+It is opened read-only with `query_only`, one connection per request. At start and on every connection it checks that
+each table and column it reads exists: the daemon numbers no schema versions, so a store this service cannot read is
+recognised by what it lacks, and a table or column it does not read is ignored. It never writes, migrates or creates
+the file.
+
+## Known differences
+
+- `whoami` omits the fields a mail domain adds to the daemon's answer (`email_address`, `external_send_enabled`) and
+  answers 503 for a store that has a domain, until they are carried over.
+- `export` leaves `attachment_digest` null.
+- The answers are written with names in Go's byte order where the daemon writes a map, and in the designs' order where
+  a design writes a structure.
+
+## Building
+
+```sh
+cargo fetch --locked --manifest-path server/Cargo.toml   # needs network; the build itself is offline
+make verify-read-service
+make audit-read-service AUDIT_DB=DIR                      # a checkout of the RustSec advisory database
+```
+
+Cargo and rustc 1.100.0. `server/Cargo.lock` pins every crate with its checksum. Every crate is at least 14 days old
+except `pin-project-lite` 0.2.19 (released 2 Dec 2026), a recorded exception for this crate as for the client: every
+earlier release the async stack accepts was yanked for a parsing bug it fixes. It reaches 14 days on 16 Dec, when the
+lock is to be re-pinned and this note removed.
