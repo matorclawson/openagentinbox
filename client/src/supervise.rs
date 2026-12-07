@@ -472,6 +472,224 @@ pub fn discover(
     d
 }
 
+// ---- The status file a running process writes, and the report that reads it. ----
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+/// What a status file says. Maps are ordered by name, as Go's encoder orders them.
+#[derive(Debug, Default, PartialEq)]
+pub struct StatusFile {
+    pub updated: i64,
+    pub pid: u32,
+    pub config_error: String,
+    pub agents: BTreeMap<String, FileTask>,
+    /// Profiles that are not watched, and why (`serve` only).
+    pub idle: BTreeMap<String, String>,
+    pub onboard: BTreeMap<String, FileTask>,
+}
+
+#[derive(Debug, Default, PartialEq, Clone)]
+pub struct FileTask {
+    pub connected: bool,
+    /// Unix time of the last success; 0 for none.
+    pub last_ok: i64,
+    pub error: String,
+}
+
+impl FileTask {
+    /// A running task's status, with the time written as a Unix time.
+    pub fn from_status(t: &TaskStatus, now: i64) -> Self {
+        FileTask {
+            connected: t.connected,
+            last_ok: t.last_ok_ago.map_or(0, |ago| now - ago as i64),
+            error: t.error.clone(),
+        }
+    }
+
+    fn encode(&self) -> String {
+        let mut fields = vec![("connected", self.connected.to_string())];
+        if self.last_ok != 0 {
+            fields.push(("last_ok", self.last_ok.to_string()));
+        }
+        if !self.error.is_empty() {
+            fields.push(("error", json::quote(&self.error)));
+        }
+        json::object(&fields)
+    }
+
+    fn decode(raw: &[u8]) -> Option<Self> {
+        let m = json::members(raw)?;
+        let mut t = FileTask::default();
+        for (key, value) in &m {
+            if json::names(key, "connected") && *value != b"null" {
+                t.connected = match *value {
+                    b"true" => true,
+                    b"false" => false,
+                    _ => return None,
+                };
+            } else if json::names(key, "last_ok") && *value != b"null" {
+                t.last_ok = std::str::from_utf8(value).ok()?.parse().ok()?;
+            }
+        }
+        t.error = json::string_field(&m, "error")?;
+        Some(t)
+    }
+}
+
+fn map_of<T>(m: &BTreeMap<String, T>, each: impl Fn(&T) -> String) -> String {
+    let pairs: Vec<(&str, String)> = m.iter().map(|(k, v)| (k.as_str(), each(v))).collect();
+    json::object(&pairs)
+}
+
+impl StatusFile {
+    /// The same fields as the Go status file: `idle` only for `serve`.
+    pub fn encode(&self, with_idle: bool) -> String {
+        let mut fields = vec![("updated", self.updated.to_string()), ("pid", self.pid.to_string())];
+        if !self.config_error.is_empty() {
+            fields.push(("config_error", json::quote(&self.config_error)));
+        }
+        fields.push(("agents", map_of(&self.agents, FileTask::encode)));
+        if with_idle {
+            fields.push(("idle", map_of(&self.idle, |v| json::quote(v))));
+        }
+        fields.push(("onboard", map_of(&self.onboard, FileTask::encode)));
+        json::object(&fields) + "\n"
+    }
+
+    pub fn decode(raw: &[u8]) -> Result<Self> {
+        let bad = || "invalid status file";
+        let m = json::members(raw).ok_or_else(bad)?;
+        let mut s = StatusFile::default();
+        let tasks = |raw: &[u8]| -> Result<BTreeMap<String, FileTask>> {
+            if raw == b"null" {
+                return Ok(BTreeMap::new());
+            }
+            json::members(raw)
+                .ok_or_else(bad)?
+                .into_iter()
+                .map(|(k, v)| Ok((k, FileTask::decode(v).ok_or_else(bad)?)))
+                .collect()
+        };
+        for (key, value) in &m {
+            if json::names(key, "updated") && *value != b"null" {
+                s.updated = std::str::from_utf8(value).ok().and_then(|v| v.parse().ok()).ok_or_else(bad)?;
+            } else if json::names(key, "pid") && *value != b"null" {
+                s.pid = std::str::from_utf8(value).ok().and_then(|v| v.parse().ok()).ok_or_else(bad)?;
+            } else if json::names(key, "agents") {
+                s.agents = tasks(value)?;
+            } else if json::names(key, "onboard") {
+                s.onboard = tasks(value)?;
+            } else if json::names(key, "idle") && *value != b"null" {
+                s.idle = json::members(value)
+                    .ok_or_else(bad)?
+                    .into_iter()
+                    .map(|(k, v)| Ok((k, json::text(v).ok_or_else(bad)?)))
+                    .collect::<Result<_>>()?;
+            }
+        }
+        s.config_error = json::string_field(&m, "config_error").ok_or_else(bad)?;
+        Ok(s)
+    }
+}
+
+/// Writes the status whole: a new file beside it, then a rename, so a reader never sees half of one.
+pub fn write_status(path: &std::path::Path, content: &str) -> Result<()> {
+    let dir = crate::files::parent(path);
+    let temporary = crate::files::Temporary::write(&dir, ".supervise-", content.as_bytes(), false)?;
+    std::fs::rename(&temporary.path, path)?;
+    Ok(())
+}
+
+/// A status older than this says nothing about a process that may be hung.
+pub const STATUS_FRESH: i64 = 30;
+
+fn report_object(fields: &[(&str, String)]) -> String {
+    json::object(fields) + "\n"
+}
+
+fn count_json(label: &str, total: usize, connected: usize) -> String {
+    json::object(&[(label, total.to_string()), ("connected", connected.to_string())])
+}
+
+fn reasons(m: &BTreeMap<String, String>) -> String {
+    map_of(m, |v| json::quote(v))
+}
+
+/// Compares what is configured with what the running supervisor last wrote. The report is printed
+/// even when it is not good; the flag says whether everything configured is connected.
+pub fn supervise_report(c: &SuperviseConfig, s: &StatusFile, now: i64) -> Result<(String, bool)> {
+    if now - s.updated > STATUS_FRESH {
+        return Err("supervisor is not responding: its status is old".into());
+    }
+    let mut disconnected = BTreeMap::new();
+    let mut count = |wanted: &[String], have: &BTreeMap<String, FileTask>| {
+        let mut connected = 0;
+        for name in wanted {
+            match have.get(name) {
+                Some(t) if t.connected => connected += 1,
+                None => {
+                    disconnected.insert(name.clone(), "not started".to_string());
+                }
+                Some(t) if !t.error.is_empty() => {
+                    disconnected.insert(name.clone(), t.error.clone());
+                }
+                Some(_) => {
+                    disconnected.insert(name.clone(), "no answer from the server yet".to_string());
+                }
+            }
+        }
+        connected
+    };
+    let agents = count(&c.agents, &s.agents);
+    let onboarding = count(&c.onboard, &s.onboard);
+    let mut fields = vec![("agents", count_json("configured", c.agents.len(), agents))];
+    if !s.config_error.is_empty() {
+        fields.push(("config_error", json::quote(&s.config_error)));
+    }
+    fields.push(("disconnected", reasons(&disconnected)));
+    fields.push(("onboarding", count_json("configured", c.onboard.len(), onboarding)));
+    fields.push(("pid", s.pid.to_string()));
+    Ok((report_object(&fields), disconnected.is_empty() && s.config_error.is_empty()))
+}
+
+/// The same for `serve`, which has no list of what is configured: it reports what it watches.
+pub fn serve_report(s: &StatusFile, now: i64) -> Result<(String, bool)> {
+    if now - s.updated > STATUS_FRESH {
+        return Err("notify serve is not responding: its status is old".into());
+    }
+    let mut disconnected = BTreeMap::new();
+    let mut count = |tasks: &BTreeMap<String, FileTask>| {
+        let mut connected = 0;
+        for (name, t) in tasks {
+            if t.connected {
+                connected += 1;
+            } else if !t.error.is_empty() {
+                disconnected.insert(name.clone(), t.error.clone());
+            } else {
+                disconnected.insert(name.clone(), "no answer from the server yet".to_string());
+            }
+        }
+        (tasks.len(), connected)
+    };
+    let (agents, agents_up) = count(&s.agents);
+    let (watchers, watchers_up) = count(&s.onboard);
+    let mut fields = vec![("agents", count_json("watched", agents, agents_up))];
+    if !s.config_error.is_empty() {
+        fields.push(("config_error", json::quote(&s.config_error)));
+    }
+    fields.push(("disconnected", reasons(&disconnected)));
+    fields.push(("not_watched", reasons(&s.idle)));
+    fields.push(("onboarding", count_json("watched", watchers, watchers_up)));
+    fields.push(("pid", s.pid.to_string()));
+    Ok((report_object(&fields), disconnected.is_empty() && s.config_error.is_empty()))
+}
+
+/// The path of a status file: the configuration's path, or serve's base, with `.status`.
+pub fn status_path(base: &str) -> PathBuf {
+    PathBuf::from(format!("{base}.status"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -689,6 +907,78 @@ mod tests {
         std::os::unix::fs::symlink(&path, &link).unwrap();
         assert!(read_serve(&link).is_err());
         assert_eq!(read_serve(&dir.join("absent.json")).unwrap(), ServeConfig::default());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // ---- Status file and report ----
+
+    fn up() -> FileTask {
+        FileTask { connected: true, last_ok: 100, error: String::new() }
+    }
+
+    #[test]
+    fn a_status_file_round_trips_and_omits_what_is_empty() {
+        let mut s = StatusFile { updated: 1000, pid: 7, ..Default::default() };
+        s.agents.insert("a".into(), up());
+        s.agents.insert("b".into(), FileTask { error: "refused".into(), ..Default::default() });
+        s.idle.insert("c".into(), "no tmux session with its name".into());
+        assert_eq!(StatusFile::decode(s.encode(true).as_bytes()).unwrap(), s);
+        let plain = s.encode(false);
+        assert!(!plain.contains("idle") && plain.contains(r#""b":{"connected":false,"error":"refused"}"#), "{plain}");
+        assert!(plain.contains(r#""a":{"connected":true,"last_ok":100}"#), "{plain}");
+        assert!(StatusFile::decode(b"[1]").is_err());
+    }
+
+    #[test]
+    fn the_supervise_report_names_what_is_not_connected() {
+        let c = parse_supervise(br#"{"agents":["a","b","c"],"wake":["/w"],"onboard":["https://x.example"]}"#).unwrap();
+        let mut s = StatusFile { updated: 1000, pid: 7, ..Default::default() };
+        s.agents.insert("a".into(), up());
+        s.agents.insert("b".into(), FileTask { error: "refused".into(), ..Default::default() });
+        s.onboard.insert("https://x.example".into(), FileTask::default());
+        let (report, ok) = supervise_report(&c, &s, 1010).unwrap();
+        assert!(!ok);
+        assert_eq!(
+            report,
+            "{\"agents\":{\"configured\":3,\"connected\":1},\"disconnected\":{\"b\":\"refused\",\"c\":\"not started\",\"https://x.example\":\"no answer from the server yet\"},\"onboarding\":{\"configured\":1,\"connected\":0},\"pid\":7}\n"
+        );
+        // A status 31 seconds old is not an answer.
+        assert!(supervise_report(&c, &s, 1031).is_err());
+    }
+
+    #[test]
+    fn a_good_supervise_report_has_no_disconnected_and_a_config_error_makes_it_bad() {
+        let c = parse_supervise(br#"{"agents":["a"],"wake":["/w"]}"#).unwrap();
+        let mut s = StatusFile { updated: 1000, pid: 7, ..Default::default() };
+        s.agents.insert("a".into(), up());
+        assert!(supervise_report(&c, &s, 1000).unwrap().1);
+        s.config_error = "configuration: bad".into();
+        let (report, ok) = supervise_report(&c, &s, 1000).unwrap();
+        assert!(!ok && report.contains("config_error"), "{report}");
+    }
+
+    #[test]
+    fn the_serve_report_counts_what_it_watches_and_lists_what_it_does_not() {
+        let mut s = StatusFile { updated: 1000, pid: 9, ..Default::default() };
+        s.agents.insert("a".into(), up());
+        s.idle.insert("z".into(), "no tmux session with its name".into());
+        let (report, ok) = serve_report(&s, 1005).unwrap();
+        assert!(ok);
+        assert_eq!(
+            report,
+            "{\"agents\":{\"watched\":1,\"connected\":1},\"disconnected\":{},\"not_watched\":{\"z\":\"no tmux session with its name\"},\"onboarding\":{\"watched\":0,\"connected\":0},\"pid\":9}\n"
+        );
+    }
+
+    #[test]
+    fn a_status_is_written_whole_and_replaced() {
+        let dir = std::env::temp_dir().join(format!("oai-status-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("serve.status");
+        write_status(&path, "one\n").unwrap();
+        write_status(&path, "two\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "two\n");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
