@@ -11,6 +11,8 @@ tree, venue, tool versions and original output in each receipt.
 | Admitted Linux ARM64 production-03 or production-04 | `make verify-telegram` | Build the standalone Telegram decoder offline with Cargo and rustc 1.90.0. Run the shared runner tests and all Telegram cases. |
 | Admitted Linux ARM64 production-03 or production-04 | `make verify-client-rust` | Build the Rust client offline from `client/Cargo.lock` with Cargo and rustc 1.100.0 (after `cargo fetch --locked`), run its unit tests, then run the contract cases against it alone and in every pairing with the Go client. |
 | Admitted Linux ARM64 production-03 or production-04 | `make audit-client-rust AUDIT_DB=DIR` | Check `client/Cargo.lock` against a checkout of the RustSec advisory database with `cargo audit`, failing on any advisory or warning, and print the database commit for the receipt. |
+| Admitted Linux ARM64 production-03 or production-04 | `make verify-read-service` | Build and test the read-only service (`server/`) offline from `server/Cargo.lock` with Cargo and rustc 1.100.0 (after `cargo fetch --locked`), then run the proposed peek and export cases with the Rust client against the Go daemon and the service. |
+| Admitted Linux ARM64 production-03 or production-04 | `make audit-read-service AUDIT_DB=DIR` | Check `server/Cargo.lock` against a checkout of the RustSec advisory database with `cargo audit`, failing on any advisory or warning; prints the database commit for the receipt. |
 
 Plain `make verify` selects the applicable command on the approved host.
 The full gate requires both receipts. The Architect runs ENG-UK jobs.
