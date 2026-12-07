@@ -860,7 +860,7 @@ pub fn run(
                 return help();
             }
             locked_file(&beside(path, ".notify.turn"), false, |lease| {
-                command(path, p, &a[2..], "", lease, None)
+                self::command(path, p, &a[2..], "", lease, None)
             })?;
             Ok(Some(()))
         }
@@ -878,10 +878,10 @@ pub fn run(
                     } else {
                         vec!["codex", "exec", "resume", resume, message]
                     };
-                    command(path, p, &args, message, lease, None)
+                    self::command(path, p, &args, message, lease, None)
                 }, None)?;
             } else if a.len() >= 3 && a[1] == "--" {
-                listen(http, path, p, &|message, lease| command(path, p, &a[2..], message, lease, None), None)?;
+                listen(http, path, p, &|message, lease| self::command(path, p, &a[2..], message, lease, None), None)?;
             } else {
                 return help();
             }
