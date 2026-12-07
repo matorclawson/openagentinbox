@@ -46,11 +46,13 @@ operations names the service's origin in its profile.
 `scripts/conformance.py` starts the daemon for the cases that need a real server. The service needs the daemon too,
 because only the daemon writes mail. The runner therefore gains one optional server:
 
-- `--reader PATH` names the service's binary. The runner starts it on its own port against the same data directory
-  as the daemon, after the daemon is ready, and stops it with the case.
-- `${reader_origin}` is the new variable for its origin, beside `${origin}`.
-- An `api` step may say `"via": "reader"` to send its request to the service instead of the daemon.
-- A case that uses either needs `--reader`; without it the case is a failure, as for `--daemon`.
+- `--read-service PATH` names the service's binary. For a case that says `"read_service": true` the runner starts it
+  on a port of its own against the same data directory as the daemon, after the daemon is ready, and stops it with
+  the case. Like the daemon it is started as `BINARY serve`, from the same variables, and answers
+  `GET /api/health` with the instance it was given.
+- `${read_service_origin}` is the new variable for its origin, beside `${origin}`.
+- An `api` step may say `"via": "read-service"` to send its request to the service instead of the daemon.
+- A case that sets `read_service` needs `--read-service`; without it the case is a failure, as for `--daemon`.
 
 The proposed daemon cases for peek and export then write through the daemon and read through the service, and the
 cases that both servers answer the same way (`whoami`, the read of a message, the unknown-record refusal) are written
