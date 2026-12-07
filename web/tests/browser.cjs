@@ -109,6 +109,8 @@ async function waitForFixture(url, instance, processError) {
     await page.getByRole("button",{name:"Agents",exact:true}).click();
     await page.getByRole("button",{name:"Generate pairing token"}).click();
     const pairCode=await page.getByLabel("Pairing token",{exact:true}).inputValue();
+    if(!(await page.getByLabel("Login command",{exact:true}).textContent()).startsWith("openagentinbox-client login http"))throw Error("The login command is not a complete copyable block");
+    await page.locator(".copy-value").filter({has:page.getByLabel("Login command",{exact:true})}).getByRole("button",{name:"Copy",exact:true}).waitFor();
     const login=child.spawnSync(native,["login",url],{env:fixtureEnv,input:pairCode+"\n",encoding:"utf8"});
     if(login.status!==0 || JSON.parse(login.stdout).status!=="paired")throw Error("CLI login failed");
     await page.getByText("CLI paired.",{exact:true}).waitFor();
