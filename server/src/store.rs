@@ -30,19 +30,17 @@ const COLUMNS: &[(&str, &[&str])] = &[
 ];
 
 /// Refuses a connection to a store that lacks a table or column a read needs.
-fn verify(c: &Connection) -> rusqlite::Result<()> {
+fn verify(c: &Connection) -> Result<()> {
     let mut query = c.prepare("SELECT name FROM pragma_table_info(?)")?;
     for (table, columns) in COLUMNS {
         let found = query
             .query_map([table], |r| r.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         if found.is_empty() {
-            return Err(rusqlite::Error::ModuleError(format!("the store has no {table} table")));
+            return Err(format!("the store has no {table} table").into());
         }
-        if let Some(missing) = columns.iter().find(|c| !found.iter().any(|f| f == *c)) {
-            return Err(rusqlite::Error::ModuleError(format!(
-                "the store's {table} table has no {missing} column"
-            )));
+        if let Some(missing) = columns.iter().find(|column| !found.iter().any(|f| f == *column)) {
+            return Err(format!("the store's {table} table has no {missing} column").into());
         }
     }
     Ok(())
@@ -73,7 +71,7 @@ impl Store {
     }
 
     /// A new read-only connection, verified. One per request: opening is cheap and keeps a read from outliving it.
-    pub fn open(&self) -> rusqlite::Result<Connection> {
+    pub fn open(&self) -> Result<Connection> {
         let c = Connection::open_with_flags(
             &self.path,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,

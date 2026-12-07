@@ -59,11 +59,12 @@ fn unavailable() -> Reply {
 }
 
 fn health(state: &State) -> Reply {
-    let owners: rusqlite::Result<i64> = state
+    let owners = state
         .store
         .open()
-        .and_then(|c| c.query_row("SELECT count(*) FROM owner", [], |r| r.get(0)));
-    let Ok(owners) = owners else {
+        .ok()
+        .and_then(|c| c.query_row("SELECT count(*) FROM owner", [], |r| r.get::<_, i64>(0)).ok());
+    let Some(owners) = owners else {
         return text(StatusCode::SERVICE_UNAVAILABLE, "store unavailable");
     };
     let mut reply = api(
