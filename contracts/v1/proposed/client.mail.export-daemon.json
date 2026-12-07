@@ -383,6 +383,7 @@
   },
   {
    "api": "agent/export?after=not-a-position",
+   "via": "read-service",
    "token": "${a_token}",
    "status": 400,
    "json": {
