@@ -164,9 +164,308 @@ pub fn read_serve(path: &Path) -> Result<ServeConfig> {
     }
 }
 
+// ---- Tasks: one listener or onboarding watcher each, restarted when it ends. ----
+
+use crate::notify::Occupied;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// How long a stopping supervisor lets running wakes finish. A service manager usually allows 20
+/// seconds before it kills.
+pub const DRAIN_FOR: Duration = Duration::from_secs(15);
+/// How soon to try again for an agent that another listener still holds.
+pub const BUSY_RETRY: Duration = Duration::from_secs(3);
+/// An agent counts as connected while a request of its own has succeeded this recently. An idle
+/// listener asks at least once a minute.
+pub const CONNECTED_FOR: Duration = Duration::from_secs(150);
+
+/// One line of an error, at most 200 bytes.
+pub fn brief(e: &dyn std::fmt::Display) -> String {
+    let s = e.to_string().split_whitespace().collect::<Vec<_>>().join(" ");
+    if s.len() <= 200 {
+        return s;
+    }
+    let mut end = 200;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s[..end].to_string()
+}
+
+#[derive(Default)]
+struct Seen {
+    last_ok: Option<Instant>,
+    last_err: String,
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct TaskStatus {
+    pub connected: bool,
+    /// Seconds since the last success, if there was one.
+    pub last_ok_ago: Option<u64>,
+    pub error: String,
+}
+
+/// What a running task is told, and how it tells what it heard. `stop` ends listening; `abort` also
+/// ends a wake that is still running, which loses the record that its notice was delivered, so it
+/// comes only after the drain.
+#[derive(Clone)]
+pub struct Ctl {
+    pub stop: Arc<AtomicBool>,
+    pub abort: Arc<AtomicBool>,
+    seen: Arc<Mutex<Seen>>,
+}
+
+impl Ctl {
+    /// The outcome of one server request made for this task.
+    pub fn saw(&self, outcome: &crate::Result<()>) {
+        let mut s = self.seen.lock().unwrap_or_else(|p| p.into_inner());
+        match outcome {
+            Ok(()) => {
+                s.last_ok = Some(Instant::now());
+                s.last_err.clear();
+            }
+            Err(e) => s.last_err = brief(e),
+        }
+    }
+
+    pub fn stopping(&self) -> bool {
+        self.stop.load(Ordering::SeqCst)
+    }
+
+    /// Sleeps for `d`, or until the task is told to stop.
+    pub fn pause(&self, d: Duration) {
+        let end = Instant::now() + d;
+        while !self.stopping() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(50).min(end - Instant::now()));
+        }
+    }
+}
+
+pub struct Task {
+    ctl: Ctl,
+    done: Arc<AtomicBool>,
+    spec: String,
+    draining: bool,
+}
+
+type Run = Arc<dyn Fn(&str, &Ctl) -> crate::Result<()> + Send + Sync>;
+
+/// Runs one listener or watcher and starts it again when it ends. `restart_after` is the first delay
+/// between runs; it doubles up to a minute and starts over after a run that lasted a minute.
+fn start_task(label: String, name: String, spec: String, run: Run, restart_after: Duration) -> Task {
+    let ctl = Ctl {
+        stop: Arc::default(),
+        abort: Arc::default(),
+        seen: Arc::default(),
+    };
+    let done = Arc::new(AtomicBool::new(false));
+    let (c, d) = (ctl.clone(), done.clone());
+    std::thread::spawn(move || {
+        let mut delay = restart_after;
+        while !c.stopping() {
+            let started = Instant::now();
+            // One agent's fault must not end the others.
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&name, &c)))
+                .unwrap_or_else(|_| Err("panic".into()));
+            {
+                let mut s = c.seen.lock().unwrap_or_else(|p| p.into_inner());
+                // A stopped task is not connected, whatever it heard before.
+                s.last_ok = None;
+                if let Err(e) = &outcome {
+                    s.last_err = brief(e);
+                }
+            }
+            if c.stopping() {
+                break;
+            }
+            if outcome.as_ref().err().is_some_and(|e| e.downcast_ref::<Occupied>().is_some()) {
+                c.pause(BUSY_RETRY);
+                continue;
+            }
+            if started.elapsed() > Duration::from_secs(60) {
+                delay = restart_after;
+            }
+            let why = match &outcome {
+                Ok(()) => "ended".to_string(),
+                Err(e) => e.to_string(),
+            };
+            eprintln!("{label} stopped: {why}; restarting in {delay:?}");
+            c.pause(delay);
+            delay = (2 * delay).min(Duration::from_secs(60));
+        }
+        d.store(true, Ordering::SeqCst);
+    });
+    Task { ctl, done, spec, draining: false }
+}
+
+impl Task {
+    pub fn report(&self) -> TaskStatus {
+        if self.draining {
+            return TaskStatus { error: "finishing before it restarts".into(), ..Default::default() };
+        }
+        let s = self.ctl.seen.lock().unwrap_or_else(|p| p.into_inner());
+        TaskStatus {
+            connected: s.last_ok.is_some_and(|t| t.elapsed() < CONNECTED_FOR),
+            last_ok_ago: s.last_ok.map(|t| t.elapsed().as_secs()),
+            error: s.last_err.clone(),
+        }
+    }
+
+    pub fn finished(&self) -> bool {
+        self.done.load(Ordering::SeqCst)
+    }
+}
+
+/// Moves tasks towards what is wanted without waiting for any of them. A task that is no longer
+/// wanted, or whose spec changed, stops listening and finishes the wake it is in; its replacement
+/// starts only after it has ended.
+pub fn reconcile(
+    tasks: &mut HashMap<String, Task>,
+    kind: &str,
+    wanted: &[String],
+    spec: &dyn Fn(&str) -> String,
+    run: &Run,
+) {
+    for (name, t) in tasks.iter_mut() {
+        if !t.draining && (!wanted.contains(name) || t.spec != spec(name)) {
+            t.draining = true;
+            t.ctl.stop.store(true, Ordering::SeqCst);
+        }
+    }
+    tasks.retain(|_, t| !(t.draining && t.finished()));
+    for name in wanted {
+        if !tasks.contains_key(name) {
+            let task = start_task(format!("{kind} {name}"), name.clone(), spec(name), run.clone(), Duration::from_secs(1));
+            tasks.insert(name.clone(), task);
+        }
+    }
+}
+
+/// Gives running wakes `drain` to finish, then ends them. A task that still does not return, for one
+/// because another process holds a lock it waits for, is left to end with the process, which
+/// releases its locks.
+pub fn stop_all(tasks: Vec<Task>, drain: Duration) {
+    for t in &tasks {
+        t.ctl.stop.store(true, Ordering::SeqCst);
+    }
+    let wait = |limit: Duration| {
+        let end = Instant::now() + limit;
+        while Instant::now() < end && !tasks.iter().all(Task::finished) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    wait(drain);
+    for t in &tasks {
+        t.ctl.abort.store(true, Ordering::SeqCst);
+    }
+    wait(Duration::from_secs(1));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn run_until_stopped(counter: Arc<Mutex<Vec<String>>>) -> Run {
+        Arc::new(move |name, ctl| {
+            counter.lock().unwrap().push(name.to_string());
+            ctl.saw(&Ok(()));
+            // Slow enough that a test can look at the task while it drains.
+            while !ctl.stopping() {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Ok(())
+        })
+    }
+
+    fn wait_for(mut ok: impl FnMut() -> bool) {
+        let end = Instant::now() + Duration::from_secs(5);
+        while !ok() {
+            assert!(Instant::now() < end, "timed out");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn brief_is_one_short_line_on_a_character_boundary() {
+        assert_eq!(brief(&"a\n  b\tc"), "a b c");
+        let long = "é".repeat(150);
+        let s = brief(&long);
+        assert!(s.len() <= 200 && s.chars().all(|c| c == 'é'));
+    }
+
+    #[test]
+    fn a_changed_spec_stops_the_task_and_starts_its_replacement_only_after_it_ended() {
+        let starts = Arc::new(Mutex::new(Vec::new()));
+        let run = run_until_stopped(starts.clone());
+        let mut tasks = HashMap::new();
+        let wanted = vec!["a".to_string()];
+        reconcile(&mut tasks, "agent", &wanted, &|_| "one".into(), &run);
+        wait_for(|| tasks["a"].report().connected);
+        reconcile(&mut tasks, "agent", &wanted, &|_| "two".into(), &run);
+        assert_eq!(tasks["a"].report().error, "finishing before it restarts");
+        // Until the old one has ended, there is no second start.
+        wait_for(|| {
+            reconcile(&mut tasks, "agent", &wanted, &|_| "two".into(), &run);
+            starts.lock().unwrap().len() == 2
+        });
+        assert_eq!(tasks["a"].spec, "two");
+        stop_all(tasks.into_values().collect(), Duration::from_secs(2));
+    }
+
+    #[test]
+    fn an_unwanted_task_is_stopped_and_dropped() {
+        let run = run_until_stopped(Arc::default());
+        let mut tasks = HashMap::new();
+        reconcile(&mut tasks, "agent", &["a".to_string()], &|_| String::new(), &run);
+        wait_for(|| tasks["a"].report().connected);
+        wait_for(|| {
+            reconcile(&mut tasks, "agent", &[], &|_| String::new(), &run);
+            tasks.is_empty()
+        });
+    }
+
+    #[test]
+    fn a_panic_ends_one_run_not_the_task() {
+        let calls = Arc::new(Mutex::new(0));
+        let c = calls.clone();
+        let run: Run = Arc::new(move |_, ctl| {
+            let n = {
+                let mut n = c.lock().unwrap();
+                *n += 1;
+                *n
+            };
+            if n == 1 {
+                panic!("boom");
+            }
+            ctl.saw(&Ok(()));
+            while !ctl.stopping() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Ok(())
+        });
+        let task = start_task("agent a".into(), "a".into(), String::new(), run, Duration::from_millis(10));
+        wait_for(|| task.report().connected);
+        assert_eq!(*calls.lock().unwrap(), 2);
+        stop_all(vec![task], Duration::from_secs(2));
+    }
+
+    #[test]
+    fn stop_all_aborts_what_does_not_drain() {
+        let run: Run = Arc::new(|_, ctl| {
+            // A wake that ignores the stop and ends only when aborted.
+            while !ctl.abort.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Ok(())
+        });
+        let task = start_task("agent a".into(), "a".into(), String::new(), run, Duration::from_millis(10));
+        let done = task.done.clone();
+        stop_all(vec![task], Duration::from_millis(100));
+        wait_for(|| done.load(Ordering::SeqCst));
+    }
 
     #[test]
     fn supervise_needs_something_to_watch_and_a_wake_command() {
