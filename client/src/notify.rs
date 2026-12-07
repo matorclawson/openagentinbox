@@ -826,6 +826,62 @@ mod tests {
     }
 
     #[test]
+    fn session_uuids() {
+        let canonical = "123e4567-e89b-12d3-a456-426614174000";
+        for good in [
+            canonical.to_string(),
+            canonical.replace('-', ""),
+            format!("{{{canonical}}}"),
+            format!("urn:uuid:{canonical}"),
+        ] {
+            assert!(session_uuid(&good), "{good}");
+        }
+        for bad in ["", "123e4567", "123e4567-e89b-12d3-a456-42661417400", "123e4567e89b-12d3-a456-4266141740000", "g23e4567-e89b-12d3-a456-426614174000", "{123e4567-e89b-12d3-a456-426614174000"] {
+            assert!(!session_uuid(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn notices_are_held_as_the_preferences_say() {
+        let mut s = State::new();
+        assert!(!held(&mut s, 1000));
+        s.mode = "mute".into();
+        assert!(held(&mut s, 1000));
+        s.mode = "focus".into();
+        s.until = 2000;
+        assert!(held(&mut s, 1000));
+        // An ended focus no longer holds; with mail pending it is also ended in the state.
+        assert!(!held(&mut s, 2000));
+        s.first = 1500;
+        assert!(!held(&mut s, 2000));
+        assert_eq!(s.mode, "available");
+        // A second notice inside a minute is held, a later one is not.
+        s.last = 5000;
+        assert!(held(&mut s, 5059));
+        assert!(!held(&mut s, 5060));
+        // A digest waits its interval from the first mail it saw.
+        let mut d = State::new();
+        d.mode = "digest".into();
+        d.interval = 90;
+        d.first = 100;
+        assert!(held(&mut d, 189));
+        assert!(!held(&mut d, 190));
+    }
+
+    #[test]
+    fn only_listed_exit_statuses_are_refusals() {
+        let exit = |code| -> Result<()> { Err(Box::new(WakeExit(Some(code)))) };
+        assert_eq!(refusal(&exit(3)), Some("no-session"));
+        assert_eq!(refusal(&exit(4)), Some("busy"));
+        assert_eq!(refusal(&exit(7)), Some("blocked"));
+        assert_eq!(refusal(&exit(8)), Some("not-submitted"));
+        assert_eq!(refusal(&exit(1)), None);
+        assert_eq!(refusal(&Ok(())), None);
+        assert_eq!(report_after("busy"), 1800);
+        assert_eq!(report_after("blocked"), 180);
+    }
+
+    #[test]
     fn state_round_trip() {
         let raw = br#"{"Mode":"digest","interval_seconds":60,"announced_through":7,"extra":[1]}"#;
         let s = State::decode(raw).unwrap();
