@@ -856,7 +856,10 @@ class ProductContracts(unittest.TestCase):
         instance, or None if the process ended before it answered."""
         binary = self.candidate / "openagentinbox-read"
         if not binary.exists():
-            self.skipTest("openagentinbox-read is not in OAI_BIN_DIR yet")
+            # Skipped only until the service's crate is in the tree; from then the gate must build it.
+            if (Path(__file__).resolve().parent.parent / "server" / "Cargo.toml").exists():
+                self.fail("server/ is in the tree but openagentinbox-read is not in OAI_BIN_DIR")
+            self.skipTest("openagentinbox-read does not exist yet (no server/Cargo.toml)")
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
@@ -973,6 +976,39 @@ class ProductContracts(unittest.TestCase):
                 db.commit()
             self.assertIsNone(self.read_service(data=broken), f"openagentinbox-read served a store without {table}")
         self.assertIsNone(self.read_service(data=self.root / "absent"), "openagentinbox-read served no store")
+
+    def test_read_service_checks_the_columns_it_reads(self):
+        # The store has no schema version; the service detects what it reads (agents.key and name, mailbox_ids.id
+        # and box, addresses.address, box and current for whoami) and ignores what it does not.
+        self.stop()
+        copy = self.root / "copy.db"
+        self.tool("openagentinboxd", "snapshot", self.data / "console.sqlite", copy)
+        def store(name, *changes):
+            folder = self.root / name
+            folder.mkdir(mode=0o700)
+            (folder / "console.sqlite").write_bytes(copy.read_bytes())
+            with contextlib.closing(sqlite3.connect(folder / "console.sqlite")) as db:
+                for change in changes:
+                    db.execute(change)
+                db.commit()
+            return folder
+        read = {"agents": ("key", "name"), "mailbox_ids": ("id", "box"), "addresses": ("address", "box", "current")}
+        for table, columns in read.items():
+            for column in columns:
+                change = f'ALTER TABLE "{table}" RENAME COLUMN "{column}" TO "{column}_old"'
+                renamed = store(f"{table}-{column}", change)
+                self.assertIsNone(self.read_service(data=renamed), f"served a store without {table}.{column}")
+        wider = store("wider", "ALTER TABLE agents ADD COLUMN note TEXT", "CREATE TABLE later_feature(x)")
+        started = self.read_service(data=wider)
+        self.assertIsNotNone(started, "openagentinbox-read refused a store with an extra table and column")
+        origin = started[0]
+        status, _, body = self.fetch(origin, "/api/agent/whoami", seat="editor")
+        self.assertEqual((status, json.loads(body)["original_address"]), (200, "editor"))
+        # A column that disappears while it runs is found on the next connection: whoami no longer answers.
+        with contextlib.closing(sqlite3.connect(wider / "console.sqlite")) as db:
+            db.execute('ALTER TABLE addresses RENAME COLUMN "current" TO "current_old"')
+            db.commit()
+        self.assertNotEqual(self.fetch(origin, "/api/agent/whoami", seat="editor")[0], 200)
 
 
 if __name__ == "__main__":
