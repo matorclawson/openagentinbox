@@ -17,6 +17,7 @@ use tokio::net::TcpListener;
 struct State {
     store: Store,
     instance: String,
+    email: crate::identity::Email,
 }
 
 type Reply = Response<Full<Bytes>>;
@@ -122,35 +123,9 @@ fn whoami(state: &State, request: &Request<Incoming>) -> Reply {
         Ok(found) => found,
         Err(reply) => return *reply,
     };
-    // A store with a mail domain adds an address to this answer; that is not carried over yet.
-    match c.query_row(
-        "SELECT count(*) FROM mail_defaults WHERE domain<>''",
-        [],
-        |r| r.get::<_, i64>(0),
-    ) {
-        Ok(0) => {}
-        Ok(_) => return unavailable(),
-        // No such table: no domain was ever set.
-        Err(rusqlite::Error::SqliteFailure(_, Some(m))) if m.contains("no such table") => {}
-        Err(_) => return unavailable(),
-    }
-    let identity = c.query_row(
-        "SELECT id,address FROM mailbox_ids JOIN addresses USING(box) WHERE box=? AND current=1",
-        [&name],
-        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-    );
-    match identity {
-        Ok((id, address)) => api(
-            StatusCode::OK,
-            json::object(&[
-                ("mailbox_id", json::quote(&id)),
-                ("name", json::quote(&address)),
-                ("original_address", json::quote(&name)),
-            ]),
-        ),
-        Err(rusqlite::Error::QueryReturnedNoRows) => {
-            failure(StatusCode::NOT_FOUND, "Unknown record")
-        }
+    match crate::identity::whoami(&c, &state.email, &name) {
+        Ok(Some(identity)) => api(StatusCode::OK, identity),
+        Ok(None) => failure(StatusCode::NOT_FOUND, "Unknown record"),
         Err(_) => unavailable(),
     }
 }
@@ -260,6 +235,7 @@ pub fn serve(config: Config, store: Store) -> Result<()> {
     let state = Arc::new(State {
         store,
         instance: config.instance,
+        email: crate::identity::Email::from_env(),
     });
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
