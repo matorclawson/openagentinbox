@@ -974,7 +974,8 @@ mod tests {
         };
         assert_eq!(idle(&[seat("a", "https://x.example")], &c, "", &none), "tmux was not found and no wake command is configured");
         assert_eq!(idle(&[seat("a", "https://x.example")], &c, "/t", &none), "no tmux session with its name");
-        assert!(idle(&[seat("a", "https://x.example")], &c, "/t", &sessions(&[("a", &["/1", "/2"])])).contains("more than one socket"));
+        let two_sockets = sessions(&[("a", &["/1", "/2"])]);
+        assert!(idle(&[seat("a", "https://x.example")], &c, "/t", &two_sockets).contains("more than one socket"));
         let skipped = ServeConfig { skip: vec!["a".into()], ..Default::default() };
         assert_eq!(idle(&[seat("a", "https://x.example")], &skipped, "/t", &none), "skipped by the configuration");
         let bad = SeatFile { file_name: "a.json".into(), profile: Err("invalid profile".into()) };
