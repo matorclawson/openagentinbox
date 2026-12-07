@@ -26,7 +26,7 @@ const COLUMNS: &[(&str, &[&str])] = &[
             "record_json",
         ],
     ),
-    ("deliveries", &["seq", "seat", "answered_at"]),
+    ("deliveries", &["seq", "seat", "delivered_at", "noticed_at", "answered_at", "record_json"]),
     ("mail_receipts", &["id", "seat", "opened", "replied", "state", "due"]),
     ("message_readers", &["id", "seat"]),
     ("thread_members", &["seq", "root"]),
@@ -143,7 +143,7 @@ mod tests {
                  CREATE TABLE mailbox_ids(id TEXT, box TEXT);
                  CREATE TABLE addresses(address TEXT, box TEXT, current INTEGER);
                  CREATE TABLE messages(seq INTEGER, id TEXT, sender TEXT, subject TEXT, body BLOB, created_text TEXT, parent_id TEXT, conversation_id TEXT, record_json TEXT);
-                 CREATE TABLE deliveries(seq INTEGER, seat TEXT, answered_at INTEGER);",
+                 CREATE TABLE deliveries(seq INTEGER, seat TEXT, delivered_at INTEGER, noticed_at INTEGER, answered_at INTEGER, record_json TEXT);",
             )
             .unwrap();
         }
