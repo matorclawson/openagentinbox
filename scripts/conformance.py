@@ -139,7 +139,7 @@ def utf8(data, where):
 STEPS = {"run": {"env", "stdin", "exit", "answers", "requests", "stdout", "stdout_json", "stdout_lines", "stderr_has",
                  "lanes", "stop"},
          "write": {"json", "text", "mode"}, "file": {"absent", "mode", "json", "text"}, "dir": {"mode", "entries"},
-         "keep": set(), "kept": set(), "do": set(), "api": {"token", "data", "status", "json"}}
+         "keep": set(), "kept": set(), "do": set(), "api": {"token", "data", "status", "json", "via"}}
 ANSWER = {"status", "json", "text", "headers", "lane", "hold"}
 PLATFORMS = ("darwin", "linux")
 REQUEST = {"method", "target", "bearer", "paired", "headers", "json", "body"}
@@ -227,9 +227,11 @@ def check_strings(value, where):
 
 def validate(spec):
     """Refuse a case before running it if any part of it would be ignored."""
-    fields(spec, {"about", "server", "platform", "steps"}, {"about", "steps"}, "case")
+    fields(spec, {"about", "server", "platform", "steps", "read_service"}, {"about", "steps"}, "case")
     if spec.get("server", "script") not in ("script", "daemon"):
         raise Failed("case: unknown server")
+    if "read_service" in spec and (spec["read_service"] is not True or spec.get("server") != "daemon"):
+        raise Failed("case: read_service is true and needs a daemon case")
     if spec.get("platform", PLATFORMS[0]) not in PLATFORMS:
         raise Failed(f"case: platform is one of {list(PLATFORMS)}")
     steps = spec["steps"]
@@ -299,6 +301,10 @@ def validate(spec):
         if kind == "api":
             need(step["api"], str, where)
             need(step.get("status", 200), int, where + " status")
+            if step.get("via", "daemon") not in ("daemon", "read-service"):
+                raise Failed(f"{where}: via is daemon or read-service")
+            if step.get("via") == "read-service" and not spec.get("read_service"):
+                raise Failed(f"{where}: via read-service needs a case with read_service")
             if "json" in step:
                 check_expected(step["json"], where + " json")
         if kind == "write":
@@ -504,6 +510,58 @@ class Daemon:
             self.process.wait()
 
 
+class Service:
+    """The read-only service, started after the daemon on the same store and a port of its own."""
+
+    def __init__(self, binary, root, daemon):
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        self.origin = f"http://127.0.0.1:{port}"
+        instance = str(uuid4())
+        env = {"HOME": str(root), "PATH": os.defpath, "INBOX_DATA": str(root / "store"),
+               "INBOX_PORT": str(port), "INBOX_ORIGIN": self.origin, "INBOX_DEPLOY_INSTANCE": instance}
+        self.process = subprocess.Popen([binary, "serve"], env=env, stdout=subprocess.DEVNULL,
+                                        stderr=subprocess.DEVNULL)
+        try:
+            for _ in range(200):
+                if self.process.poll() is not None:
+                    raise Failed(f"the read service exited with {self.process.returncode}")
+                with contextlib.suppress(URLError):
+                    health, _ = self.call("health")
+                    if health.get("instance") != instance:
+                        raise Failed("another server answers on the read service's port")
+                    break
+                time.sleep(.05)
+            else:
+                raise Failed("the read service never became ready")
+        except BaseException:
+            self.close()
+            raise
+
+    def call(self, path, data=None, token=None, expected=200):
+        headers = {"Content-Type": "application/json"}
+        if token:
+            headers["Authorization"] = "Bearer " + token
+        request = Request(f"{self.origin}/api/{path}", None if data is None else json.dumps(data).encode(), headers)
+        try:
+            response = build_opener(ProxyHandler({})).open(request, timeout=10)
+        except HTTPError as exc:
+            response = exc
+        with response:
+            if response.status != expected:
+                raise Failed(f"{path}: the read service answered {response.status}, expected {expected}")
+            return json.load(response), response.headers
+
+    def close(self):
+        self.process.terminate()
+        try:
+            self.process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait()
+
+
 def snapshot(path):
     if not path.exists():
         return None
@@ -511,8 +569,9 @@ def snapshot(path):
 
 
 class Case:
-    def __init__(self, spec, writer, reader, daemon_binary, root):
+    def __init__(self, spec, writer, reader, daemon_binary, root, service_binary=None):
         self.spec, self.client, self.reader = spec, writer, reader
+        self.service = None
         self.home = root / "home"
         self.home.mkdir(mode=0o700)
         self.kept = {}
@@ -521,6 +580,15 @@ class Case:
                 raise Failed("this case needs --daemon")
             self.stub, self.daemon = None, Daemon(daemon_binary, root)
             origin = self.daemon.origin
+            if spec.get("read_service"):
+                if not service_binary:
+                    self.daemon.close()
+                    raise Failed("this case needs --read-service")
+                try:
+                    self.service = Service(service_binary, root, self.daemon)
+                except BaseException:
+                    self.daemon.close()
+                    raise
         else:
             self.stub, self.daemon = Stub(), None
             origin = self.stub.origin
@@ -529,6 +597,8 @@ class Case:
                       "home": str(self.home), "hostname": socket.gethostname(),
                       "origin_id": hashlib.sha256(origin.encode()).hexdigest(),
                       "version": (ROOT / "VERSION").read_text(encoding="utf-8").strip()}
+        if self.service:
+            self.names["read_service_origin"] = self.service.origin
 
     def require_dot_origin(self):
         """A refusal of this origin proves nothing unless it would otherwise reach the server."""
@@ -540,6 +610,8 @@ class Case:
             raise Failed("localhost. does not resolve to 127.0.0.1 on this host")
 
     def close(self):
+        if self.service:
+            self.service.close()
         (self.daemon or self.stub).close()
 
     def path(self, name):
@@ -601,7 +673,8 @@ class Case:
             raise Failed("api steps need a daemon case")
         token = substitute(step["token"], self.names) if "token" in step else None
         data = substitute(step["data"], self.names) if "data" in step else None
-        result, _ = self.daemon.call(substitute(step["api"], self.names), data, token, step.get("status", 200))
+        target = self.service if step.get("via") == "read-service" else self.daemon
+        result, _ = target.call(substitute(step["api"], self.names), data, token, step.get("status", 200))
         if "json" in step:
             match(step["json"], result, self.names, step["api"])
 
@@ -745,13 +818,13 @@ def load(path):
     return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=once)
 
 
-def run_case(path, writer, reader, daemon):
+def run_case(path, writer, reader, daemon, service=None):
     spec = load(path)
     validate(spec)
     if spec.get("platform", sys.platform) != sys.platform:
         raise Failed(f"this case is for {spec['platform']}, not {sys.platform}")
     with tempfile.TemporaryDirectory(prefix="oai-conform-") as temp:
-        case = Case(spec, writer, reader, daemon, Path(temp))
+        case = Case(spec, writer, reader, daemon, Path(temp), service)
         try:
             if "${dot_origin}" in json.dumps(spec):
                 case.require_dot_origin()
@@ -768,6 +841,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--client", action="append", required=True, metavar="NAME=PATH")
     parser.add_argument("--daemon", metavar="PATH", help="server binary for cases that need a real one")
+    parser.add_argument("--read-service", metavar="PATH", help="read-only service binary, for cases that read through it")
     parser.add_argument("--case", action="append", metavar="NAME", help="run only these cases")
     parser.add_argument("--case-directory", type=Path, default=CASES, help="run a separate suite")
     options = parser.parse_args()
@@ -778,6 +852,7 @@ def main():
             parser.error(f"--client needs a new NAME and an existing binary: {item}")
         clients[name] = str(Path(path).resolve())
     daemon = str(Path(options.daemon).resolve()) if options.daemon else None
+    service = str(Path(options.read_service).resolve()) if options.read_service else None
     cases = sorted(options.case_directory.glob("*.json"))
     if options.case:
         cases = [c for c in cases if c.stem in options.case]
@@ -804,7 +879,7 @@ def main():
                 total += 1
                 label = f"{path.stem} [{writer} -> {reader}]"
                 try:
-                    run_case(path, clients[writer], clients[reader], daemon)
+                    run_case(path, clients[writer], clients[reader], daemon, service)
                     print("ok  ", label, flush=True)
                 except Exception as exc:  # a broken case or fixture is a failure, never a skip
                     failures += 1

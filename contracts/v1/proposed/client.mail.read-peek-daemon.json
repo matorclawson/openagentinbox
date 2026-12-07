@@ -1,6 +1,7 @@
 {
- "about": "A peek returns the full body and changes nothing: the unread count stays, the sender still sees it unopened and the request still pending. A peek at an unknown id is refused with its code. A later read opens it.",
+ "about": "A peek returns the full body and changes nothing: the unread count stays, the sender still sees it unopened and the request still pending. A peek at an unknown id is refused with its code. A later read opens it. Mail is written through the daemon and read through the read-only service, on the same store.",
  "server": "daemon",
+ "read_service": true,
  "steps": [
   {
    "api": "desk/agents",
@@ -48,6 +49,19 @@
     "${origin}",
     "--token-stdin"
    ],
+   "stdin": "${a_token}"
+  },
+  {
+   "run": [
+    "--seat",
+    "a",
+    "bind",
+    "${read_service_origin}",
+    "--token-stdin"
+   ],
+   "env": {
+    "OPENAGENTINBOX_PROFILE": "${home}/service/a.json"
+   },
    "stdin": "${a_token}"
   },
   {
@@ -103,6 +117,9 @@
     "${id}",
     "--peek"
    ],
+   "env": {
+    "OPENAGENTINBOX_PROFILE": "${home}/service/a.json"
+   },
    "stdout_json": {
     "$has": {
      "body": "Full body λ",
@@ -121,6 +138,9 @@
     "${id}",
     "--peek"
    ],
+   "env": {
+    "OPENAGENTINBOX_PROFILE": "${home}/service/a.json"
+   },
    "stdout_json": {
     "$has": {
      "body": "Full body λ",
@@ -136,7 +156,8 @@
     "$has": {
      "code": "not_found"
     }
-   }
+   },
+   "via": "read-service"
   },
   {
    "run": [
