@@ -276,6 +276,29 @@ async function waitForFixture(url, instance, processError) {
     if(JSON.parse(seatCLI("whoami").stdout).name!=="customer-support")throw Error("Rename did not reach native CLI");
     await page.goto(permalink);
     await page.getByText("The reading list is ready.").waitFor();
+    // A token is copied, never typed: its own line, a Copy button that says what happened, the one-time wording,
+    // and no overlap or overflow from 320 to 1440 px.
+    await page.getByRole("button",{name:"Agents",exact:true}).click();
+    await page.getByLabel("Agent name",{exact:true}).fill("copy-demo");
+    await page.getByRole("button",{name:"Create agent"}).click();
+    const issued=page.getByRole("group",{name:"New agent token"});
+    await issued.getByText(/shown once/).waitFor();
+    const issuedToken=(await issued.getByLabel("Agent token",{exact:true}).textContent()).trim();
+    if(issuedToken.length<20)throw Error("Issued token missing");
+    for(const width of [320,1440]){
+      await page.setViewportSize({width,height:900});
+      const broken=await issued.evaluate(el=>{
+        const b=el.querySelector("button").getBoundingClientRect(),v=el.querySelector("pre").getBoundingClientRect();
+        return (b.top<v.bottom&&b.bottom>v.top&&b.left<v.right&&b.right>v.left)||v.right>innerWidth||document.documentElement.scrollWidth>innerWidth;
+      });
+      if(broken)throw Error("Issued token overlaps its Copy button or overflows at "+width+" px");
+    }
+    await context.grantPermissions(["clipboard-read","clipboard-write"]);
+    await issued.getByRole("button",{name:"Copy",exact:true}).click();
+    await issued.getByRole("button",{name:"Copied",exact:true}).waitFor();
+    if(await page.evaluate(()=>navigator.clipboard.readText())!==issuedToken)throw Error("Copy did not put the token on the clipboard");
+    await page.goto(permalink);
+    await page.getByText("The reading list is ready.").waitFor();
     await page.setViewportSize({ width: 390, height: 844 });
     if (
       await page.evaluate(
