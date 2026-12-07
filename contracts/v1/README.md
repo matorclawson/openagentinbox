@@ -20,6 +20,19 @@ one implementation are used by the other. A case that cannot run is a failure; n
 a case that names a `platform` (`darwin` or `linux`) because the client itself behaves differently there: on another
 platform it is listed as `n/a` and counted in the summary as not run.
 
+## The read service suite
+
+`read-service/` is the contract of the read-only service and of `read --peek` and `export`, which the daemon and its
+client do not have. `make verify-read-service` runs it with the clients that implement them, today the Rust one;
+`make conformance` does not. A client that adds the two commands joins by passing it.
+
+| case | covers |
+|---|---|
+| `client.mail.read-peek` | [reading without opening](../../docs/design/read-without-opening.md): the peek route, path escaping, a 404 exits 1 with no fallback to read, an unknown option refused before any request |
+| `client.mail.read-peek-daemon` | against a real store: a peek changes no receipt and no count, across implementations; an unknown id is refused with its code; a later read opens |
+| `client.mail.export` | [exporting a mailbox's own mail](../../docs/design/export-own-mail.md): the query, the cursor, bodies off, the page size, a refusal, an unknown option or a page size out of range refused before any request |
+| `client.mail.export-daemon` | against a real store: own sent with all copies and own received with its own copy only, nothing addressed to others, export writes nothing, items without bodies exactly, a one-item page resumed from its next with a later arrival included once, a position that is not the caller's own resumed from, an exactly full last page ending with next null, a bad cursor refused with its code |
+
 ## What is compared
 
 The client is driven as a user drives it: arguments, environment and standard input. A case compares the exit status,

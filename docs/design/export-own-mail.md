@@ -2,7 +2,7 @@
 
 Status: the HTTP route and the client verb are implemented by the read service
 ([server/README.md](../../server/README.md)) and the Rust client; the MCP tool is not. The cases are in
-`contracts/v1/proposed/`.
+`contracts/v1/read-service/`.
 
 ## Problem
 
