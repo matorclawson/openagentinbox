@@ -100,7 +100,7 @@ async function freePort() {
     await summary.getByText(/4 overdue/).waitFor();
     await summary.getByText(/3 stale/).waitFor();
     const order = await panel.evaluate(el => [...el.children].map(c => c.tagName + ":" + (c.getAttribute("role") || "")));
-    if (!order[0].endsWith(":status") && !order[1]?.endsWith(":status")) throw Error("the summary is not first: " + order.join(","));
+    if (order[0] !== "P:status") throw Error("the summary is not first: " + order.join(","));
     // Overdue requests are grouped by seat with their age, and the groups start collapsed.
     const worker = panel.locator("details", { hasText: "worker" }).first();
     await worker.getByText(/2 overdue/).waitFor();
@@ -113,9 +113,10 @@ async function freePort() {
     // One request resolved in one click.
     await worker.getByRole("button", { name: "Resolve Review the plan" }).click();
     await summary.getByText(/3 overdue/).waitFor();
+    await summary.getByText(/2 stale/).waitFor();
     // The cleanup: expire every stale request, with a confirmation that says how many.
-    await panel.getByRole("button", { name: /Expire 3 stale requests/ }).click();
-    await panel.getByText(/This closes 3 requests/).waitFor();
+    await panel.getByRole("button", { name: /Expire 2 stale requests/ }).click();
+    await panel.getByText(/This closes 2 requests/).waitFor();
     await panel.getByRole("button", { name: "Confirm", exact: true }).click();
     await summary.getByText(/1 overdue/).waitFor();
     await summary.getByText(/0 stale/).waitFor();
