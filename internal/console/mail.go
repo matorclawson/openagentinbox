@@ -19,6 +19,7 @@ func (s *server) mailRoutes(add func(string, handler)) {
 	add("POST /api/desk/email/reconcile", s.reconcileEmail)
 	add("POST /api/desk/revoke-batch", s.revokeBatch)
 	add("POST /api/desk/expire-requests", s.expireRequests)
+	add("POST /api/desk/close-request", s.closeRequests)
 	add("POST /api/desk/addresses", s.reconcile)
 	add("GET /api/desk/accounts", s.accounts)
 	for _, v := range []string{"agents", "rotate", "revoke"} {

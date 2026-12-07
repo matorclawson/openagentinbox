@@ -23,6 +23,10 @@ const (
 	expiredRetired = "addressed to a seat that is retired"
 )
 
+// staleFrom selects the open requests the rule closes: ?1 is the age cutoff in milliseconds, ?2 the operator.
+const staleFrom = ` FROM mail_receipts r JOIN messages m ON m.id=r.id LEFT JOIN agents a ON a.name=r.seat
+ WHERE r.state IN ('pending','accepted','deferred') AND (m.created_at<=?1 OR (r.seat<>?2 AND a.key IS NULL))`
+
 type expiredRequest struct {
 	ID       string `json:"id"`
 	Seat     string `json:"seat"`
@@ -41,10 +45,7 @@ func (s *server) expireStale(ctx context.Context, at int64, apply bool, actor st
 	}
 	defer tx.Rollback()
 	cutoff := at - int64(staleRequestAge/time.Millisecond)
-	rows, err := tx.QueryContext(ctx, `SELECT r.id,r.seat,m.sender,m.created_at FROM mail_receipts r JOIN messages m ON m.id=r.id
- LEFT JOIN agents a ON a.name=r.seat
- WHERE r.state IN ('pending','accepted','deferred') AND (m.created_at<=?1 OR (r.seat<>?2 AND a.key IS NULL))
- ORDER BY m.created_at,r.id LIMIT 5000`, cutoff, s.operator)
+	rows, err := tx.QueryContext(ctx, "SELECT r.id,r.seat,m.sender,m.created_at"+staleFrom+" ORDER BY m.created_at,r.id LIMIT 5000", cutoff, s.operator)
 	if err != nil {
 		return nil, err
 	}
@@ -156,4 +157,41 @@ func (s *server) expireRequests(_ http.ResponseWriter, r *http.Request) (any, er
 		shown = shown[:100]
 	}
 	return object{"applied": q.Apply, "count": len(rows), "rows": shown}, nil
+}
+
+// closeOpen is the owner closing one open request of a seat (id set) or all of them, as resolved or expired.
+// It never touches a closed request or another seat's.
+func (s *server) closeOpen(ctx context.Context, seat, id, state string) (int64, error) {
+	query := "UPDATE mail_receipts SET state=?,due=NULL WHERE seat=? AND state IN ('pending','accepted','deferred')"
+	args := []any{state, seat}
+	if id != "" {
+		query += " AND id=?"
+		args = append(args, id)
+	}
+	res, err := s.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	if err == nil && n > 0 {
+		_, err = s.db.ExecContext(ctx, "INSERT INTO expiry_log(at,actor,closed) VALUES(?,?,?)", now(), "owner:"+state, n)
+		s.live.signal()
+	}
+	return n, err
+}
+
+func (s *server) closeRequests(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var q struct{ ID, Seat, Action string }
+	if err := input(r, &q); err != nil {
+		return nil, err
+	}
+	state := map[string]string{"resolve": "resolved", "expire": "expired"}[q.Action]
+	if state == "" || q.Seat == "" {
+		return nil, failure{400, "Name a seat and an action: resolve or expire"}
+	}
+	n, err := s.closeOpen(r.Context(), q.Seat, q.ID, state)
+	if err != nil {
+		return nil, err
+	}
+	return object{"closed": n}, nil
 }

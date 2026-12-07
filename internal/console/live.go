@@ -175,7 +175,8 @@ func (s *server) workspace(_ http.ResponseWriter, r *http.Request) (any, error) 
 	for key, query := range map[string]string{
 		"probes":     "SELECT c.label,p.confirmed,p.incident,(SELECT count(*) FROM onboarding WHERE host=c.id AND verified>0),c.id FROM host_probes p JOIN paired_cli c ON c.id=p.host ORDER BY p.incident DESC,c.label LIMIT 512",
 		"listeners":  "SELECT a.name,coalesce(l.at,0),coalesce(l.mode,'unknown') FROM agents a LEFT JOIN listener_checks l ON a.name=l.seat WHERE a.key IS NOT NULL ORDER BY a.name LIMIT 512",
-		"overdue":    "SELECT r.id,r.seat,r.due,r.state FROM mail_receipts r WHERE r.due IS NOT NULL AND r.escalated=r.due ORDER BY r.due LIMIT 100",
+		"overdue":    "SELECT r.id,r.seat,r.due,r.state,m.subject,m.created_at FROM mail_receipts r JOIN messages m ON m.id=r.id WHERE r.due IS NOT NULL AND r.escalated=r.due AND r.state IN ('pending','accepted','deferred') ORDER BY r.seat,r.due LIMIT 500",
+		"requests":   "SELECT state,count(*) FROM mail_receipts WHERE state IN ('pending','accepted','deferred') GROUP BY state ORDER BY state",
 		"onboarding": "SELECT o.name,c.label,o.owner,o.verified,o.expires,o.problem,o.host FROM onboarding o JOIN paired_cli c ON c.id=o.host ORDER BY o.issued DESC,o.name LIMIT 512",
 		"clients":    "SELECT id,label,deadline,coalesce(paired_at,0),(SELECT count(*) FROM roster WHERE host=paired_cli.id AND expires>?1) FROM paired_cli WHERE paired_at IS NOT NULL OR deadline>?1 ORDER BY rowid DESC",
 		"pending":    "SELECT e.name,e.code,e.expires,e.peer,coalesce(r.machine,''),coalesce(c.label,'') FROM enrollments e LEFT JOIN enrollment_requesters r ON r.code=e.code LEFT JOIN paired_cli c ON c.id=r.paired AND c.paired_at IS NOT NULL WHERE e.expires>?1 ORDER BY e.expires,e.code",
@@ -218,6 +219,12 @@ func (s *server) workspace(_ http.ResponseWriter, r *http.Request) (any, error) 
 		}
 		data[key] = items
 	}
+	// How many open requests the expiry rule would close now.
+	var stale int
+	if e := s.store.Reader().QueryRowContext(r.Context(), "SELECT count(*)"+staleFrom, now()-int64(staleRequestAge/time.Millisecond), s.operator).Scan(&stale); e != nil {
+		return nil, e
+	}
+	data["stale"] = stale
 	return data, nil
 }
 
