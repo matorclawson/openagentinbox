@@ -155,3 +155,13 @@ release-check: check-web-venue
 verify-product-contracts:
 	@test -n "$(OAI_BIN_DIR)" || { echo 'Set OAI_BIN_DIR to the candidate binary directory.' >&2; exit 2; }
 	OAI_BIN_DIR="$(OAI_BIN_DIR)" OAI_REFERENCE_BIN_DIR="$(or $(OAI_REFERENCE_BIN_DIR),$(OAI_BIN_DIR))" $(PYTHON) tests/product-contracts.py
+
+# The same contracts with the read-only service in the candidate directory, beside the Go binaries. Needs server/ and
+# Cargo 1.100.0 with its crates fetched; the read-service cases fail rather than skip once server/ is in the tree.
+.PHONY: verify-product-contracts-read
+verify-product-contracts-read:
+	CARGO_TARGET_DIR="$(CURDIR)/build/read-service" cargo build --manifest-path server/Cargo.toml --locked --offline
+	mkdir -p build/product-read
+	go build -o "$(CURDIR)/build/product-read/" ./cmd/...
+	cp build/read-service/debug/openagentinbox-read build/product-read/
+	$(MAKE) verify-product-contracts OAI_BIN_DIR="$(CURDIR)/build/product-read"
