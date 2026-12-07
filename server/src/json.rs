@@ -34,6 +34,15 @@ pub fn object(fields: &[(&str, String)]) -> String {
     format!("{{{}}}", inner.join(","))
 }
 
+/// An object whose names stay in the order given, for answers that are written from a structure.
+pub fn in_order(fields: &[(&str, String)]) -> String {
+    let inner: Vec<String> = fields
+        .iter()
+        .map(|(k, v)| format!("{}:{}", quote(k), v))
+        .collect();
+    format!("{{{}}}", inner.join(","))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

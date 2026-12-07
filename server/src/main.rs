@@ -2,6 +2,7 @@
 //! The store is opened read-only; this program never writes, migrates or creates it.
 
 mod config;
+mod export;
 mod json;
 mod peek;
 mod server;

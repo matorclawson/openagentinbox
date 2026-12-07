@@ -54,6 +54,14 @@ fn failure(status: StatusCode, message: &str) -> Reply {
     api(status, json::object(&[("error", json::quote(message))]))
 }
 
+/// A refusal with a closed code, which a caller can act on without reading the text.
+fn refusal(status: StatusCode, code: &str, message: &str) -> Reply {
+    api(
+        status,
+        json::object(&[("code", json::quote(code)), ("error", json::quote(message))]),
+    )
+}
+
 fn unavailable() -> Reply {
     failure(StatusCode::SERVICE_UNAVAILABLE, "Service unavailable")
 }
@@ -162,7 +170,43 @@ fn peek(state: &State, request: &Request<Incoming>, raw: &str) -> Reply {
     }
     match crate::peek::peek(&c, &name, &id) {
         Ok(Some(message)) => api(StatusCode::OK, message),
-        Ok(None) => failure(StatusCode::NOT_FOUND, "Unknown record"),
+        Ok(None) => refusal(StatusCode::NOT_FOUND, "not_found", "Unknown record"),
+        Err(_) => unavailable(),
+    }
+}
+
+/// The query string as names and values, with %XX and `+` undone.
+fn pairs(query: &str) -> Option<Vec<(String, String)>> {
+    let mut out = Vec::new();
+    for part in query.split('&').filter(|p| !p.is_empty()) {
+        let (name, value) = part.split_once('=').unwrap_or((part, ""));
+        out.push((unescape(&name.replace('+', " "))?, unescape(&value.replace('+', " "))?));
+    }
+    Some(out)
+}
+
+fn export(state: &State, request: &Request<Incoming>) -> Reply {
+    let (c, name) = match actor(state, request) {
+        Ok(found) => found,
+        Err(reply) => return *reply,
+    };
+    let Some(given) = pairs(request.uri().query().unwrap_or("")) else {
+        return refusal(StatusCode::BAD_REQUEST, "invalid_fields", "Invalid query");
+    };
+    let Ok(newest) = crate::export::newest(&c) else {
+        return unavailable();
+    };
+    let query = match crate::export::Query::parse(&given, newest) {
+        Ok(query) => query,
+        Err(crate::export::Refused::Cursor) => {
+            return refusal(StatusCode::BAD_REQUEST, "invalid_cursor", "Invalid cursor")
+        }
+        Err(crate::export::Refused::Fields) => {
+            return refusal(StatusCode::BAD_REQUEST, "invalid_fields", "Invalid fields")
+        }
+    };
+    match crate::export::page(&c, &name, &query) {
+        Ok(page) => api(StatusCode::OK, page),
         Err(_) => unavailable(),
     }
 }
@@ -172,7 +216,8 @@ fn handle(state: &State, request: Request<Incoming>) -> Reply {
     let message = path
         .strip_prefix("/api/agent/peek/")
         .filter(|id| !id.is_empty() && !id.contains('/'));
-    let known = matches!(path.as_str(), "/api/health" | "/api/agent/whoami") || message.is_some();
+    let known = matches!(path.as_str(), "/api/health" | "/api/agent/whoami" | "/api/agent/export")
+        || message.is_some();
     if !known {
         return text(StatusCode::NOT_FOUND, "404 page not found");
     }
@@ -184,6 +229,7 @@ fn handle(state: &State, request: Request<Incoming>) -> Reply {
     match (path.as_str(), message) {
         (_, Some(raw)) => peek(state, &request, raw),
         ("/api/health", _) => health(state),
+        ("/api/agent/export", _) => export(state, &request),
         _ => whoami(state, &request),
     }
 }
