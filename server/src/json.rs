@@ -22,8 +22,11 @@ pub fn quote(s: &str) -> String {
     out
 }
 
-/// An object from names and already encoded values, in the order given.
+/// An object from names and already encoded values. The daemon writes its answers from maps, which Go
+/// encodes with the names in byte order, so the names are put in that order here.
 pub fn object(fields: &[(&str, String)]) -> String {
+    let mut fields: Vec<&(&str, String)> = fields.iter().collect();
+    fields.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
     let inner: Vec<String> = fields
         .iter()
         .map(|(k, v)| format!("{}:{}", quote(k), v))
@@ -38,6 +41,6 @@ mod tests {
     #[test]
     fn quoting_matches_go() {
         assert_eq!(quote("a<b>&\u{2028}\n\"\\"), "\"a\\u003cb\\u003e\\u0026\\u2028\\n\\\"\\\\\"");
-        assert_eq!(object(&[("a", "1".into()), ("b", quote("x"))]), "{\"a\":1,\"b\":\"x\"}");
+        assert_eq!(object(&[("b", quote("x")), ("a", "1".into())]), "{\"a\":1,\"b\":\"x\"}");
     }
 }

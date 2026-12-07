@@ -3,6 +3,7 @@
 
 mod config;
 mod json;
+mod peek;
 mod server;
 mod store;
 

@@ -81,7 +81,8 @@ fn health(state: &State) -> Reply {
     reply
 }
 
-fn whoami(state: &State, request: &Request<Incoming>) -> Reply {
+/// The agent whose credential the request carries, and a connection to read for it.
+fn actor(state: &State, request: &Request<Incoming>) -> std::result::Result<(rusqlite::Connection, String), Reply> {
     let bearer = request
         .headers()
         .get(AUTHORIZATION)
@@ -89,12 +90,19 @@ fn whoami(state: &State, request: &Request<Incoming>) -> Reply {
         .and_then(|v| v.strip_prefix("Bearer "))
         .unwrap_or("");
     let Ok(c) = state.store.open() else {
-        return unavailable();
+        return Err(unavailable());
     };
-    let name = match state.store.agent(&c, bearer) {
-        Ok(Some(name)) => name,
-        Ok(None) => return failure(StatusCode::UNAUTHORIZED, "Invalid agent credential"),
-        Err(_) => return unavailable(),
+    match state.store.agent(&c, bearer) {
+        Ok(Some(name)) => Ok((c, name)),
+        Ok(None) => Err(failure(StatusCode::UNAUTHORIZED, "Invalid agent credential")),
+        Err(_) => Err(unavailable()),
+    }
+}
+
+fn whoami(state: &State, request: &Request<Incoming>) -> Reply {
+    let (c, name) = match actor(state, request) {
+        Ok(found) => found,
+        Err(reply) => return reply,
     };
     // A store with a mail domain adds an address to this answer; that is not carried over yet.
     match c.query_row("SELECT count(*) FROM mail_defaults WHERE domain<>''", [], |r| r.get::<_, i64>(0)) {
@@ -123,10 +131,49 @@ fn whoami(state: &State, request: &Request<Incoming>) -> Reply {
     }
 }
 
+/// A path segment with its %XX escapes undone, or None if one is not valid.
+fn unescape(segment: &str) -> Option<String> {
+    let b = segment.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let hex = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn peek(state: &State, request: &Request<Incoming>, raw: &str) -> Reply {
+    let Some(id) = unescape(raw) else {
+        return text(StatusCode::BAD_REQUEST, "400 Bad Request");
+    };
+    let (c, name) = match actor(state, request) {
+        Ok(found) => found,
+        Err(reply) => return reply,
+    };
+    if id.len() > 256 {
+        return failure(StatusCode::BAD_REQUEST, "Invalid ID");
+    }
+    match crate::peek::peek(&c, &name, &id) {
+        Ok(Some(message)) => api(StatusCode::OK, message),
+        Ok(None) => failure(StatusCode::NOT_FOUND, "Unknown record"),
+        Err(_) => unavailable(),
+    }
+}
+
 fn handle(state: &State, request: Request<Incoming>) -> Reply {
-    let known = |path: &str| matches!(path, "/api/health" | "/api/agent/whoami");
     let path = request.uri().path().to_string();
-    if !known(&path) {
+    let message = path
+        .strip_prefix("/api/agent/peek/")
+        .filter(|id| !id.is_empty() && !id.contains('/'));
+    let known = matches!(path.as_str(), "/api/health" | "/api/agent/whoami") || message.is_some();
+    if !known {
         return text(StatusCode::NOT_FOUND, "404 page not found");
     }
     if request.method() != Method::GET && request.method() != Method::HEAD {
@@ -134,8 +181,9 @@ fn handle(state: &State, request: Request<Incoming>) -> Reply {
         r.headers_mut().insert(ALLOW, HeaderValue::from_static("GET, HEAD"));
         return r;
     }
-    match path.as_str() {
-        "/api/health" => health(state),
+    match (path.as_str(), message) {
+        (_, Some(raw)) => peek(state, &request, raw),
+        ("/api/health", _) => health(state),
         _ => whoami(state, &request),
     }
 }
