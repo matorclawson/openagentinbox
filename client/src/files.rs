@@ -11,15 +11,22 @@ pub struct Profile {
     pub origin: String,
     pub name: String,
     pub token: String,
+    /// Where `read --peek` and `export` go, if not to `origin`: a read-only service on the same host.
+    pub read_origin: String,
 }
 
 impl Profile {
     fn encode(&self) -> String {
-        json::object(&[
+        let mut fields = vec![
             ("origin", json::quote(&self.origin)),
             ("name", json::quote(&self.name)),
             ("token", json::quote(&self.token)),
-        ]) + "\n"
+        ];
+        // A profile rewritten under another name keeps where it reads.
+        if !self.read_origin.is_empty() {
+            fields.push(("read_origin", json::quote(&self.read_origin)));
+        }
+        json::object(&fields) + "\n"
     }
 }
 
@@ -97,6 +104,7 @@ pub fn find_profile(path: &Path) -> Result<Option<Profile>> {
         origin: field("origin")?,
         name: field("name")?,
         token: field("token")?,
+        read_origin: field("read_origin")?,
     };
     if !text::valid_origin(&p.origin) || !text::safe_name(&p.name) || p.token.len() != 43 {
         return Err("invalid profile".into());
@@ -125,6 +133,7 @@ pub fn ensure(path: &Path, origin: &str, name: &str) -> Result<Profile> {
                 origin: origin.into(),
                 name: name.into(),
                 token,
+                read_origin: String::new(),
             };
             // A signal waits here until the private file is linked or removed again.
             let _held = crate::COMMIT.lock().map_err(|_| "lock poisoned")?;

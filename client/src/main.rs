@@ -246,6 +246,7 @@ fn run(arguments: Vec<OsString>, stop: &Stop) -> Result<()> {
             origin: a[0].into(),
             name: seat.into(),
             token: host::secret_from_stdin()?,
+            read_origin: String::new(),
         };
         if !text::credential(&p.token) {
             return Err("invalid credential".into());
@@ -376,6 +377,14 @@ fn run(arguments: Vec<OsString>, stop: &Stop) -> Result<()> {
         }
         _ => return Err(USAGE.into()),
     };
+    let reads = command == "export" || command == "read" && a.len() == 2;
+    if reads && !p.read_origin.is_empty() {
+        // The credential goes there, so the port may differ and the host may not.
+        if !text::same_host(&p.origin, &p.read_origin) {
+            return Err("read_origin must name the same host as origin".into());
+        }
+        p.origin = p.read_origin.clone();
+    }
     print(&http.api(&p, &route, body, None)?)
 }
 

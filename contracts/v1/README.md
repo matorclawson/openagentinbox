@@ -28,6 +28,7 @@ client do not have. `make verify-read-service` runs it with the clients that imp
 
 | case | covers |
 |---|---|
+| `client.mail.read-origin` | a profile's `read_origin` takes `export` and `read --peek` and nothing else, and only on the host of `origin` |
 | `client.mail.read-peek` | [reading without opening](../../docs/design/read-without-opening.md): the peek route, path escaping, a 404 exits 1 with no fallback to read, an unknown option refused before any request |
 | `client.mail.read-peek-daemon` | against a real store: a peek changes no receipt and no count, across implementations; an unknown id is refused with its code; a later read opens |
 | `client.mail.export` | [exporting a mailbox's own mail](../../docs/design/export-own-mail.md): the query, the cursor, bodies off, the page size, a refusal, an unknown option or a page size out of range refused before any request |

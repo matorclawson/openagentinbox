@@ -1,0 +1,102 @@
+{
+ "about": "A profile's read_origin is where `export` and `read --peek` go, and nothing else goes there. It must name the same host as origin, since the credential is sent to it; one that names another host is refused with no request.",
+ "steps": [
+  {
+   "write": ".config/openagentinbox/agent.json",
+   "mode": "0600",
+   "json": {
+    "origin": "http://127.0.0.1:1",
+    "name": "writer",
+    "token": "ttttttttttttttttttttttttttttttttttttttttttt",
+    "read_origin": "${origin}"
+   }
+  },
+  {
+   "run": [
+    "export"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "items": [],
+      "next": null
+     }
+    }
+   ],
+   "stdout_json": {
+    "items": [],
+    "next": null
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/export",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt"
+    }
+   ]
+  },
+  {
+   "run": [
+    "read",
+    "m1",
+    "--peek"
+   ],
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "id": "m1"
+     }
+    }
+   ],
+   "stdout_json": {
+    "id": "m1"
+   },
+   "requests": [
+    {
+     "method": "GET",
+     "target": "/api/agent/peek/m1",
+     "bearer": "ttttttttttttttttttttttttttttttttttttttttttt"
+    }
+   ]
+  },
+  {
+   "run": [
+    "inbox"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "read",
+    "m1"
+   ],
+   "exit": 1
+  },
+  {
+   "write": ".config/openagentinbox/agent.json",
+   "mode": "0600",
+   "json": {
+    "origin": "${alias_origin}",
+    "name": "writer",
+    "token": "ttttttttttttttttttttttttttttttttttttttttttt",
+    "read_origin": "${origin}"
+   }
+  },
+  {
+   "run": [
+    "export"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "read",
+    "m1",
+    "--peek"
+   ],
+   "exit": 1
+  }
+ ]
+}
