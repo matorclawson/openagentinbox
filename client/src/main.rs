@@ -1,5 +1,5 @@
 //! openagentinbox-client connects a local harness to one remote workspace. What it does is fixed by
-//! the cases in contracts/v1; notification hooks, onboarding and the services are not ported yet.
+//! the cases in contracts/v1; onboarding and the service definitions are not ported yet.
 
 mod files;
 mod host;
@@ -29,6 +29,11 @@ pub static COMMIT: Mutex<()> = Mutex::new(());
 /// What a signal has to respect before it ends the program.
 #[derive(Default)]
 pub struct Stop {
+    /// Set by `serve` and `supervise`: a first signal asks them to end after their drain instead of
+    /// ending the program at once.
+    pub service: AtomicBool,
+    /// A signal came while `service` was set.
+    pub ended: AtomicBool,
     pub watching: AtomicBool,
     pub terminal: Mutex<Option<String>>,
 }
@@ -161,6 +166,61 @@ fn message(command: &str, arguments: &[OsString]) -> Result<String> {
     Ok(json::object(&fields))
 }
 
+/// Prints a report and fails unless it is good.
+fn print_report(report: Result<(String, bool)>, bad: &str) -> Result<()> {
+    let (text, good) = report?;
+    print!("{text}");
+    if good {
+        Ok(())
+    } else {
+        Err(bad.into())
+    }
+}
+
+/// Until the onboarding watcher is ported, a workspace named for it fails with this and is tried
+/// again by the supervisor's restart delay.
+fn onboarding_not_ported() -> supervise::Run {
+    Arc::new(|_, _| Err("onboarding is not ported yet; use the Go client for it".into()))
+}
+
+fn service_serve(home: &std::path::Path, a: &[&str], stop: &Stop) -> Result<()> {
+    match a {
+        [] => {
+            stop.service.store(true, Ordering::SeqCst);
+            let home_owned = home.to_path_buf();
+            let agent: supervise::ServeAgentRun =
+                Arc::new(move |name, c, tmux, socket, ctl| notify::serve_agent(&home_owned, name, c, tmux, socket, ctl));
+            supervise::serve(home, &stop.ended, agent, onboarding_not_ported(), std::time::Duration::from_secs(5))
+        }
+        ["status"] => print_report(supervise::serve_status(home), "not everything watched is connected"),
+        ["refresh"] | ["install" | "uninstall"] | ["install" | "uninstall", _] => Err(NOT_PORTED.into()),
+        _ => Err(notify::HELP.into()),
+    }
+}
+
+fn service_supervise(home: &std::path::Path, a: &[&str], stop: &Stop) -> Result<()> {
+    match a {
+        [config] => {
+            stop.service.store(true, Ordering::SeqCst);
+            let home_owned = home.to_path_buf();
+            let agent: supervise::AgentRun =
+                Arc::new(move |name, wake, ctl| notify::listen_agent(&home_owned, name, wake, ctl));
+            supervise::supervise(
+                std::path::Path::new(config),
+                &stop.ended,
+                agent,
+                onboarding_not_ported(),
+                std::time::Duration::from_secs(5),
+            )
+        }
+        ["status", config] => print_report(
+            supervise::supervise_status(std::path::Path::new(config)),
+            "not everything configured is connected",
+        ),
+        _ => Err(notify::HELP.into()),
+    }
+}
+
 fn run(arguments: Vec<OsString>, stop: &Stop) -> Result<()> {
     let words: Vec<String> = arguments
         .iter()
@@ -204,9 +264,12 @@ fn run(arguments: Vec<OsString>, stop: &Stop) -> Result<()> {
     let command = words[0];
     let a = &words[1..];
     let raw = &raw[1..];
-    if seat.is_empty() && command == "notify" && matches!(a.first(), Some(&("serve" | "supervise")))
-    {
-        return Err(NOT_PORTED.into());
+    // These serve many agents, so they read no single profile first.
+    if seat.is_empty() && command == "notify" && a.first() == Some(&"serve") {
+        return service_serve(&home, &a[1..], stop);
+    }
+    if seat.is_empty() && command == "notify" && a.len() >= 2 && a[0] == "supervise" {
+        return service_supervise(&home, &a[1..], stop);
     }
     if command == "onboard" && (1..=2).contains(&a.len()) {
         return Err(NOT_PORTED.into());
@@ -356,7 +419,12 @@ fn main() {
         Ok(mut signals) => {
             let stop = stop.clone();
             std::thread::spawn(move || {
-                if signals.forever().next().is_some() {
+                for _ in signals.forever() {
+                    // The first signal asks serve and supervise to drain and end; another ends the
+                    // program at once.
+                    if stop.service.load(Ordering::SeqCst) && !stop.ended.swap(true, Ordering::SeqCst) {
+                        continue;
+                    }
                     let _held = COMMIT.lock();
                     host::restore_terminal(&stop);
                     std::process::exit(if stop.watching.load(Ordering::SeqCst) {

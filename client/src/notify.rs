@@ -731,6 +731,56 @@ pub fn listen_agent(home: &Path, name: &str, wake: &[String], ctl: &crate::super
     )
 }
 
+/// One line on stderr for a wake that `serve` made: the time, the agent and the outcome.
+fn log_wake(name: &str, detail: &str, outcome: &Result<()>) {
+    let mut what = match (refusal(outcome), outcome) {
+        (Some(reason), _) => reason.to_string(),
+        (None, Ok(())) => "submitted".to_string(),
+        (None, Err(e)) => format!("failed: {}", crate::supervise::brief(e)),
+    };
+    if !detail.is_empty() {
+        what = format!("{what} ({detail})");
+    }
+    eprintln!("{} {name} wake {what}", crate::text::rfc3339_utc(seconds()));
+}
+
+/// One agent's listener under `serve`: woken through the tmux session that carries its name, or
+/// through the configured wake command.
+pub fn serve_agent(
+    home: &Path,
+    name: &str,
+    c: &crate::supervise::ServeConfig,
+    tmux: &str,
+    socket: &str,
+    ctl: &crate::supervise::Ctl,
+) -> Result<()> {
+    let path = home.join(".config/openagentinbox/seats").join(format!("{name}.json"));
+    let p = files::read_profile(&path)?;
+    let http = Http::new()?;
+    let args: Vec<&str> = c.wake.iter().map(String::as_str).collect();
+    let pane = crate::tmux::Tmux { binary: tmux.into(), socket: socket.into() };
+    let timing = crate::tmux::Timing::default();
+    listen(
+        &http,
+        &path,
+        &p,
+        &|message, lease| {
+            // A listener that is stopping starts no new wake.
+            if ctl.stopping() {
+                return Err("stopping".into());
+            }
+            let (detail, outcome) = if args.is_empty() {
+                pane.wake(&crate::supervise::session_name(name), message, &timing, Some(&ctl.abort))
+            } else {
+                (String::new(), command(&path, &p, &args, message, lease, Some(&ctl.abort)))
+            };
+            log_wake(name, &detail, &outcome);
+            outcome
+        },
+        Some(ctl),
+    )
+}
+
 /// The exact session of a managed seat: a UUID as Go reads one, with or without dashes, braces or `urn:uuid:`.
 fn session_uuid(s: &str) -> bool {
     let s = s.strip_prefix("urn:uuid:").unwrap_or(s);

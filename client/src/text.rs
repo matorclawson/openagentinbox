@@ -88,6 +88,27 @@ fn days(year: i64, month: i64, day: i64) -> i64 {
 }
 
 /// Unix milliseconds of an RFC 3339 time.
+/// A Unix time in UTC as Go writes `time.RFC3339`: `2026-12-06T03:04:05Z`.
+pub fn rfc3339_utc(secs: i64) -> String {
+    let (days, rest) = (secs.div_euclid(86400), secs.rem_euclid(86400));
+    // Days since 1970-01-01 to a calendar date (Howard Hinnant's civil_from_days).
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z.rem_euclid(146097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rest / 3600,
+        rest % 3600 / 60,
+        rest % 60
+    )
+}
+
 pub fn rfc3339_millis(s: &str) -> Option<i64> {
     let b = s.as_bytes();
     if b.len() < 19 || b[4] != b'-' || b[7] != b'-' || b[10] != b'T' {
@@ -188,5 +209,15 @@ mod tests {
         );
         assert_eq!(rfc3339_millis("2026-02-29T00:00:00Z"), None);
         assert_eq!(rfc3339_millis("2026-12-06 03:04:05Z"), None);
+    }
+
+    #[test]
+    fn a_unix_time_is_written_as_go_writes_rfc3339() {
+        assert_eq!(rfc3339_utc(0), "1970-01-01T00:00:00Z");
+        assert_eq!(rfc3339_utc(-1), "1969-12-31T23:59:59Z");
+        for stamp in ["2026-12-06T03:04:05Z", "2024-02-29T23:59:59Z", "2000-03-01T00:00:00Z", "1999-12-31T12:00:00Z"] {
+            let secs = rfc3339_millis(stamp).unwrap() / 1000;
+            assert_eq!(rfc3339_utc(secs), stamp);
+        }
     }
 }

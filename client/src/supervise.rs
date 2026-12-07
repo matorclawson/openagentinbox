@@ -251,7 +251,8 @@ pub struct Task {
     draining: bool,
 }
 
-type Run = Arc<dyn Fn(&str, &Ctl) -> crate::Result<()> + Send + Sync>;
+/// Starts one task: its name, and the handle it is told to stop by.
+pub type Run = Arc<dyn Fn(&str, &Ctl) -> crate::Result<()> + Send + Sync>;
 
 /// Runs one listener or watcher and starts it again when it ends. `restart_after` is the first delay
 /// between runs; it doubles up to a minute and starts over after a run that lasted a minute.
