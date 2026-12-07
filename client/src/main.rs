@@ -7,6 +7,7 @@ mod http;
 mod json;
 mod mcp;
 mod notify;
+mod supervise;
 mod text;
 mod watch;
 
