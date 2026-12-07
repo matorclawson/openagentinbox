@@ -978,8 +978,8 @@ class ProductContracts(unittest.TestCase):
         self.assertIsNone(self.read_service(data=self.root / "absent"), "openagentinbox-read served no store")
 
     def test_read_service_checks_the_columns_it_reads(self):
-        # The store has no schema version; the service detects the columns it reads, for whoami and for peek, and
-        # ignores what it does not read. Export's columns join this list when export lands.
+        # The store has no schema version; the service detects the columns it reads, for whoami, peek and export,
+        # and ignores what it does not read.
         self.stop()
         copy = self.root / "copy.db"
         self.tool("openagentinboxd", "snapshot", self.data / "console.sqlite", copy)
@@ -999,7 +999,7 @@ class ProductContracts(unittest.TestCase):
         read = {"agents": ("key", "name"), "mailbox_ids": ("id", "box"), "addresses": ("address", "box", "current"),
                 "messages": ("seq", "id", "sender", "subject", "body", "created_text", "parent_id", "conversation_id",
                              "record_json"),
-                "deliveries": ("seq", "seat", "answered_at"),
+                "deliveries": ("seq", "seat", "answered_at", "delivered_at", "noticed_at", "record_json"),
                 "mail_receipts": ("id", "seat", "opened", "replied", "state", "due"),
                 "message_readers": ("id", "seat"), "thread_members": ("seq", "root"), "email_outbox": ("id", "state")}
         for table, columns in read.items():
