@@ -1,5 +1,5 @@
 {
- "about": "A mailbox exports its own mail: what it sent with every copy, what it received with its own copy only, never mail addressed only to others. Export writes nothing. Without bodies, each item is exactly the other fields, with no body field. A one-item page returns a real next, and resuming from it, across implementations, returns the rest once, including a message that arrived after that page. A bad cursor is refused with its code. A last page that is exactly full ends with next null. Mail is written through the daemon and read through the read-only service, on the same store.",
+ "about": "A mailbox exports its own mail: what it sent with every copy, what it received with its own copy only, never mail addressed only to others. Export writes nothing. Without bodies, each item is exactly the other fields, with no body field. A one-item page returns a real next, and resuming from it, across implementations, returns the rest once, including a message that arrived after that page. A bad cursor is refused with its code. The position of a message that is not the caller's own is a valid cursor. A last page that is exactly full ends with next null. Mail is written through the daemon and read through the read-only service, on the same store.",
  "server": "daemon",
  "read_service": true,
  "steps": [
@@ -177,6 +177,55 @@
          }
         }
        ]
+      }
+     }
+    ],
+    "next": null
+   }
+  },
+  {
+   "api": "agent/export",
+   "token": "${writer_token}",
+   "status": 200,
+   "via": "read-service",
+   "json": {
+    "items": [
+     {
+      "$has": {
+       "post_id": "${to_a}"
+      }
+     },
+     {
+      "$has": {
+       "post_id": "${to_b}",
+       "position": {
+        "$match": "[0-9]+",
+        "$save": "others"
+       }
+      }
+     },
+     {
+      "$has": {
+       "post_id": "${from_a}"
+      }
+     }
+    ],
+    "next": null
+   }
+  },
+  {
+   "run": [
+    "export",
+    "${others}"
+   ],
+   "env": {
+    "OPENAGENTINBOX_PROFILE": "${home}/service/a.json"
+   },
+   "stdout_json": {
+    "items": [
+     {
+      "$has": {
+       "post_id": "${from_a}"
       }
      }
     ],
