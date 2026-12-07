@@ -27,6 +27,7 @@ CREATE TRIGGER IF NOT EXISTS forget_mail_tracking AFTER DELETE ON messages BEGIN
  DELETE FROM mail_receipts WHERE id=OLD.id; DELETE FROM mail_alerts WHERE id=OLD.id;
 END;
 CREATE TABLE IF NOT EXISTS listener_checks(seat TEXT PRIMARY KEY,at INTEGER NOT NULL,mode TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS expiry_log(at INTEGER NOT NULL,actor TEXT NOT NULL,closed INTEGER NOT NULL);
 `
 
 func (s *server) requestAction(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -67,7 +68,7 @@ func (s *server) requestAction(_ http.ResponseWriter, r *http.Request) (any, err
 	if previous == next && (due == q.Until || q.Until == 0 && next == "accepted") {
 		return object{"state": next, "due": due}, nil
 	}
-	if previous == "fyi" || previous == "resolved" || previous == "declined" {
+	if previous == "fyi" || previous == "resolved" || previous == "declined" || previous == "expired" {
 		return nil, failure{409, "Request is closed or informational"}
 	}
 	if next == "accepted" && q.Until == 0 {
@@ -238,7 +239,12 @@ func (s *server) deliveryWorker(ctx context.Context) {
 	// Listeners need a moment to check in again after the server starts.
 	settled := time.Now().Add(listenerSilentAfter)
 	silent := map[string]int64{}
-	for {
+	for tick := 0; ; tick++ {
+		if tick%12 == 0 {
+			if _, err := s.expireStale(ctx, now(), true, "automatic"); err != nil && ctx.Err() == nil {
+				log.Printf("request expiry: %v", err)
+			}
+		}
 		if err := s.recordOverdue(ctx, now()); err != nil && ctx.Err() == nil {
 			log.Printf("deadline check: %v", err)
 		}
