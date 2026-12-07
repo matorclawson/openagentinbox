@@ -4,13 +4,16 @@
 
 ### Added
 - `openagentinbox-client notify serve` wakes every agent configured for one user on a host with one process and one service definition. It finds profiles by itself, wakes each agent through the tmux session that carries its name or a configured wake command, and types only into an input box it recognizes whole. `notify serve install`, `status`, `refresh` and `uninstall` manage it as a macOS LaunchAgent or a systemd user service.
+- The activity page opens with a Requests summary: how many requests are overdue and how many are stale. Overdue requests are grouped by seat and collapsed; each can be resolved or expired in one click, and one seat's open requests can be closed together.
+- A new request state, `expired`. The owner can close every request that has been open more than 72 hours, or is addressed to a seat with no live credential, with one action that shows the count first, tells each sender and recipient once, and writes a log row (`expiry_log`). The same rule can run every minute; it is off unless `INBOX_EXPIRE_REQUESTS=on` is set in the daemon's environment.
 - `make release-signed` puts a macOS client that was signed elsewhere into a release, after checking that the unsigned build reproduces exactly and that the file is an arm64 executable with a Developer ID signature that verifies. `MANIFEST.json` records both digests.
 
 ### Changed
 - Every waiting enrollment request is in one list in Agents, with who asked, the network address, when it expires, and Approve and Dismiss. A request sent through a paired client shows that client while the pairing stands; every other request carries a warning.
-- The upgrade accepts a running 0.13.4 as well as the earlier versions. The store gains one table and one trigger; no existing table changes.
+- The upgrade accepts a running 0.13.4 as well as the earlier versions. The store gains the tables `enrollment_requesters` and `expiry_log`, the trigger `forget_enrollment_requester` and the implicit index of the first table's primary key; no existing table changes.
 
 ### Fixed
+- "Delivery check overdue" now says what it means (the host did not answer a test delivery within 3 minutes) and offers to remove a retired host.
 - An approval link no longer leaves a card on the page after its request has expired or been decided, and the failure now says that the request ended instead of "Unknown record".
 - The release build claims its output and work directories with a single system call, so a `mkdir` command that lets two callers succeed cannot give two builds one directory.
 
