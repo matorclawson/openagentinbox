@@ -77,7 +77,7 @@ async function freePort() {
     }
     const ids = [];
     for (const [seat, subject] of [["worker", "Review the plan"], ["worker", "Approve the spec"], ["gone", "Old question"], ["fresh", "Recent question"]]) {
-      const sent = await api("send", { to: seat, subject, body: "please", intent: "request" });
+      const sent = await api("send", { to: seat, subject, body: "please", intent: "request", key: randomUUID() });
       if (sent.status !== 200) throw Error("could not send to " + seat + ": " + JSON.stringify(sent));
       ids.push([sent.body.id, seat]);
     }
