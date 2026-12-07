@@ -73,6 +73,7 @@ function MailPerformance(){
 }
 export function Workspace({data,connection,review,openBox}:{data:Live|null;connection:string;review:()=>void;openBox:(name:string)=>void}){
  const active=data?.agents.filter(([,on])=>on).length;
+ const [probeMessage,setProbeMessage]=useState("");
  const feed=[
    ...(data?.activity??[]).map(([kind,name,at])=>({title:kind,detail:name,at,mail:false,box:""})),
    ...(data?.mail??[]).map(([subject,src,dst,at])=>({title:subject,detail:src+" → "+dst,at:Date.parse(at),mail:true,box:dst}))
@@ -86,7 +87,8 @@ export function Workspace({data,connection,review,openBox}:{data:Live|null;conne
    </div>
    <MailPerformance/>
    <section className="stream"><h2>Delivery health</h2>
-   {data?.probes?.length?data.probes.map(([host,last,incident,count,id])=><p key={id}><strong>{host}</strong> · {incident?"Delivery check overdue":last?"Delivery verified":"Awaiting first check"} · {count} verified seats{last?" · Last check "+new Date(last).toLocaleTimeString():""}</p>):<p>No paired hosts reporting yet.</p>}
+   {data?.probes?.length?data.probes.map(([host,last,incident,count,id])=><p key={id}><strong>{host}</strong> · {incident?"Delivery check overdue":last?"Delivery verified":"Awaiting first check"} · {count} verified seats{last?" · Last check "+new Date(last).toLocaleTimeString():""}{incident?<><br/><small>This host did not answer a test delivery within 3 minutes, so mail for its seats may wait. If the host should be running, start its host worker again (the command is on the Agents page); if it is retired, remove it.</small> <button aria-label={"Remove host "+host} onClick={()=>void post("pair/revoke",{id}).catch(e=>setProbeMessage((e as Error).message))}>Remove this host</button></>:null}</p>):<p>No paired hosts reporting yet.</p>}
+   {probeMessage&&<p role="alert">{probeMessage}</p>}
    <details><summary>Seat listener checks</summary>{data?.listeners?.map(([seat,at,mode])=><p key={seat}>{seat} · {!at?"No listener check recorded":Date.now()-at>180000?"Check overdue":mode} · {at?new Date(at).toLocaleTimeString():"—"}</p>)}</details>
    <h2>Requests</h2><RequestsPanel overdue={data?.overdue??[]} open={data?.requests??[]} stale={data?.stale??0}/></section>
    <details className="stream" open><summary>Recent activity</summary><ol>{feed.slice(0,5).map((v,i)=><li key={v.at+"-"+i}>{v.mail?<Mail size={16}/>:<Users size={16}/>}<div>{v.mail?<button onClick={()=>openBox(v.box)}>{v.title}</button>:<b>{v.title}</b>}<small>{v.detail}</small></div><time title={new Date(v.at).toLocaleString()}>{new Date(v.at).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}</time></li>)}</ol>{!feed.length&&<p>{data?"Activity will appear when someone joins or sends mail.":"Connecting to your workspace…"}</p>}</details>
