@@ -13,7 +13,7 @@ openagentinbox-read serve        # INBOX_DATA, INBOX_PORT, INBOX_ORIGIN, INBOX_L
 | route | answer |
 |---|---|
 | `GET /api/health` | `instance`, `product`, `setup`, `version`, as the daemon's |
-| `GET /api/agent/whoami` | `mailbox_id`, `name`, `original_address` for the caller's credential |
+| `GET /api/agent/whoami` | `mailbox_id`, `name`, `original_address` for the caller's credential, with `email_address` and `external_send_enabled` when a mail domain is set |
 | `GET /api/agent/peek/{id}` | the daemon's answer to a read, without recording the open |
 | `GET /api/agent/export` | the caller's own mail a page at a time: `after`, `bodies` (0 or 1), `limit` (1 to 200) |
 
@@ -29,8 +29,9 @@ the file.
 
 ## Known differences
 
-- `whoami` omits the fields a mail domain adds to the daemon's answer (`email_address`, `external_send_enabled`) and
-  answers 503 for a store that has a domain, until they are carried over.
+- `whoami` adds an address and a sending right when a mail domain is set, as the daemon does. The daemon takes its email
+  settings from `INBOX_EMAIL_DOMAIN`, `INBOX_EMAIL_SOCKET`, `INBOX_EMAIL_RELAY` and `INBOX_EMAIL_SENDERS`; this service reads
+  the same names, and has to be started with the same values to give the same answer.
 - `export` leaves `attachment_digest` null.
 - The answers are written with names in Go's byte order where the daemon writes a map, and in the designs' order where
   a design writes a structure.
