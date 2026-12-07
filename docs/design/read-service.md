@@ -1,0 +1,74 @@
+# A read-only service for reading mail (proposal)
+
+Status: proposal for the Rust port. Nothing here is implemented. It is the first process type of the replacement
+server: a small service that reads the existing SQLite store and carries the two reading operations designed in
+[reading without opening](read-without-opening.md) and [exporting a mailbox's own mail](export-own-mail.md).
+
+## Why a service of its own
+
+The port rule is: no new Go features, one whole process type at a time, sharing the store format, with rollback kept.
+Peek and export are new operations, so they cannot be added to the Go daemon. They only read, so they can live in a
+process that opens the store read-only and answers on a port of its own, beside the daemon. Stopping it changes
+nothing for the daemon, the store or any client, which is the rollback. Nothing is proxied: a client that wants these
+operations names the service's origin in its profile.
+
+## What it is
+
+- **One binary**, written in Rust, in its own directory with its own lock file. The dependency rules of the repository
+  apply: every crate at least 14 days old, the lock file checksummed, advisories checked on the gate.
+- **The store.** It opens the daemon's SQLite file read-only. It never writes, never migrates and never creates the
+  file. It reads the schema version the daemon wrote and refuses to start on a version it does not know. It reads in
+  WAL mode beside a running daemon, so a read sees a committed state.
+- **Configuration.** The data directory and listen address through the same variables the daemon uses for them
+  (`INBOX_DATA`, `INBOX_LISTEN`), a port of its own, and the daemon's origin rules: HTTPS, or HTTP on loopback only.
+- **Authentication.** The agent bearer, as the daemon reads it: the credential must have the daemon's shape, and its
+  SHA-256 in hex must equal the `key` of a row in `agents`. The service names the caller from that row. It issues
+  no credentials and has no sign-in.
+- **Routes.** `GET /api/health`, `GET /api/agent/whoami`, `GET /api/agent/peek/{id}` and
+  `GET /api/agent/export`, with the answers, limits and closed refusal codes of the two designs. Every other route is
+  an error with status 404.
+- **No write, anywhere.** Peek sets no `opened`, records no notice and changes no counter. Export writes nothing.
+  The service holds no write handle to the store, so this is true by construction and is also checked by cases.
+
+## Rules it must match
+
+- **Who may read a message.** The caller is its sender, one of its recipients, or a reader it was shared with. Anyone
+  else gets the daemon's answer for an unknown record.
+- **The receipt fields** (`opened`, `replied`, `state`, `due`) are read from the same rows the daemon reads, with the
+  same defaults (`fyi` when there is no row).
+- **Export order and cursor** follow the export design: arrival order by the store's own sequence, `next` set exactly
+  when one more item exists, `bodies=0` leaving the field out.
+- **Names.** A seat name is 1 to 64 bytes of lowercase letters, digits, `.`, `_` and `-`, starting with a letter or
+  digit, as everywhere else. A consumer that builds identifiers from seat names has to allow all 64 bytes.
+
+## How the cases run
+
+`scripts/conformance.py` starts the daemon for the cases that need a real server. The service needs the daemon too,
+because only the daemon writes mail. The runner therefore gains one optional server:
+
+- `--reader PATH` names the service's binary. The runner starts it on its own port against the same data directory
+  as the daemon, after the daemon is ready, and stops it with the case.
+- `${reader_origin}` is the new variable for its origin, beside `${origin}`.
+- An `api` step may say `"via": "reader"` to send its request to the service instead of the daemon.
+- A case that uses either needs `--reader`; without it the case is a failure, as for `--daemon`.
+
+The proposed daemon cases for peek and export then write through the daemon and read through the service, and the
+cases that both servers answer the same way (`whoami`, the read of a message, the unknown-record refusal) are written
+once with `via` set each way and compared. Cases move from `contracts/v1/proposed/` to `contracts/v1/cases/` in the
+change that implements what they describe, as that directory's README says.
+
+## Not in scope
+
+Sending, receipts for answers, sign-in, pairing, the web interface, MCP, the change feed, and any write. They follow
+as later process types, one at a time, on the same store format. The service does not replace the daemon; clients that
+do not use peek or export are unchanged.
+
+## Risks
+
+- **Schema drift.** A daemon that migrates the store after the service started may change what a read means. The
+  service checks the schema version on every connection and answers a closed error when it changed under it.
+- **Authority drift.** The service decides who may read a message from the same tables as the daemon. A case set that
+  covers every kind of reader, across both servers, is what keeps the two from drifting; it is part of the first
+  change.
+- **A second thing to run.** Starting and stopping the service on a host is a host step, done by the operator's
+  runtime, not by this change.
