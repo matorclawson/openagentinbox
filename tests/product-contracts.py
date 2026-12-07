@@ -204,6 +204,7 @@ class ProductContracts(unittest.TestCase):
             self.assertRegex(log.read_text(), rf"(?m)^\S+Z {agent} wake submitted$")
 
     def test_mail_counts_are_numbers_only_and_need_the_owners_grant(self):
+        self.cutover()  # with OAI_REFERENCE_BIN_DIR, the candidate daemon answers, not the one that set up the store
         route, grant = "agent/mail-counts", "desk/mail-counts-access"
         self.http(route, "visitor", expected=403)
         self.http(grant, "visitor", {"name": "visitor", "allow": True}, expected=401)
@@ -262,6 +263,7 @@ class ProductContracts(unittest.TestCase):
         reissue("monitor")
 
     def test_a_waiting_request_shows_whether_a_paired_client_asked(self):
+        self.cutover()  # with OAI_REFERENCE_BIN_DIR, the candidate daemon answers, not the one that set up the store
         client = str(self.candidate / "openagentinbox-client")
         pairing, _ = self.http("desk/pair", data={"names": []})
         subprocess.run([client, "login", self.origin], input=pairing["code"] + "\n", env=self.env, timeout=20,
@@ -285,6 +287,7 @@ class ProductContracts(unittest.TestCase):
         self.assertEqual(rows["known"][1], "")
 
     def test_an_ended_enrollment_request_says_so(self):
+        self.cutover()  # with OAI_REFERENCE_BIN_DIR, the candidate daemon answers, not the one that set up the store
         token = "n" * 43
         def ask():
             request = Request(self.origin + "/api/agent/enroll", json.dumps({"name": "newcomer"}).encode(),
@@ -411,6 +414,7 @@ class ProductContracts(unittest.TestCase):
         self.assertEqual([r["id"] for r in self.http("agent/inbox", "writer")[0]["rows"]], [rid])
 
     def test_reply_marks_the_request_answered_in_the_store(self):
+        self.cutover()  # with OAI_REFERENCE_BIN_DIR, the candidate daemon answers, not the one that set up the store
         # Issue 36. The store is the contract here: every implementation must leave it so.
         mid = self.http("agent/send", "writer", self.letter(intent="request"))[0]["id"]
         self.http("agent/send", "editor", self.letter(to="writer", replyTo=mid))
@@ -626,6 +630,7 @@ class ProductContracts(unittest.TestCase):
         self.assertEqual(json.loads(backup("-verify", "-db", made[0]))["sha256"], manifest["sha256"])
 
     def test_mcp_takes_only_strict_json_rpc(self):
+        self.cutover()  # with OAI_REFERENCE_BIN_DIR, the candidate daemon answers, not the one that set up the store
         def post(body, seat="editor", method="POST", headers=None):
             sent = {"Content-Type": "application/json", "Origin": self.origin}
             if seat:
