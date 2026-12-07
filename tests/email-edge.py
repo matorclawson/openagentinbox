@@ -229,7 +229,8 @@ def run(directory, relay):
         state(cancelled, keys[0], "failed")
         assert sum(cancelled.encode() in wire for wire in captured) == 1
         refused(lambda: reconcile(cancelled, 1, "retry"), 409)
-        assert reconcile(retried, 2, "confirmed") == {"state": "relayed"}
+        # Evidence of 256 bytes is within the limit.
+        assert reconcile(retried, 2, "confirmed", evidence="e" * 256) == {"state": "relayed"}
         state(retried, keys[0], "relayed")
         assert unresolved() == {}
         timings = {"inbound": [], "internal": [], "outbound": []}
