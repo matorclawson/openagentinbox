@@ -76,15 +76,13 @@
    "stdin": "${b_token}"
   },
   {
-   "run": [
-    "bind",
-    "${read_service_origin}",
-    "--token-stdin"
-   ],
-   "env": {
-    "OPENAGENTINBOX_PROFILE": "${home}/service/a.json"
+   "write": "service/a.json",
+   "json": {
+    "origin": "${read_service_origin}",
+    "name": "a",
+    "token": "${a_token}"
    },
-   "stdin": "${a_token}"
+   "mode": "0600"
   },
   {
    "run": [
