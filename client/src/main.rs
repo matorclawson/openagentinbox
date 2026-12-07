@@ -9,8 +9,8 @@ mod mcp;
 mod notify;
 mod onboard;
 mod supervise;
-mod tmux;
 mod text;
+mod tmux;
 mod watch;
 
 use files::Profile;
@@ -189,12 +189,24 @@ fn service_serve(home: &std::path::Path, a: &[&str], stop: &Stop) -> Result<()> 
         [] => {
             stop.service.store(true, Ordering::SeqCst);
             let home_owned = home.to_path_buf();
-            let agent: supervise::ServeAgentRun =
-                Arc::new(move |name, c, tmux, socket, ctl| notify::serve_agent(&home_owned, name, c, tmux, socket, ctl));
-            supervise::serve(home, &stop.ended, agent, onboarding_runner(home), std::time::Duration::from_secs(5))
+            let agent: supervise::ServeAgentRun = Arc::new(move |name, c, tmux, socket, ctl| {
+                notify::serve_agent(&home_owned, name, c, tmux, socket, ctl)
+            });
+            supervise::serve(
+                home,
+                &stop.ended,
+                agent,
+                onboarding_runner(home),
+                std::time::Duration::from_secs(5),
+            )
         }
-        ["status"] => print_report(supervise::serve_status(home), "not everything watched is connected"),
-        ["refresh"] | ["install" | "uninstall"] | ["install" | "uninstall", _] => Err(NOT_PORTED.into()),
+        ["status"] => print_report(
+            supervise::serve_status(home),
+            "not everything watched is connected",
+        ),
+        ["refresh"] | ["install" | "uninstall"] | ["install" | "uninstall", _] => {
+            Err(NOT_PORTED.into())
+        }
         _ => Err(notify::HELP.into()),
     }
 }
@@ -429,7 +441,9 @@ fn main() {
                 for _ in signals.forever() {
                     // The first signal asks serve and supervise to drain and end; another ends the
                     // program at once.
-                    if stop.service.load(Ordering::SeqCst) && !stop.ended.swap(true, Ordering::SeqCst) {
+                    if stop.service.load(Ordering::SeqCst)
+                        && !stop.ended.swap(true, Ordering::SeqCst)
+                    {
                         continue;
                     }
                     let _held = COMMIT.lock();

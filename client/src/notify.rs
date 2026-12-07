@@ -48,6 +48,7 @@ fn locked_file<T>(
 ) -> Result<T> {
     let file = OpenOptions::new()
         .create(true)
+        .truncate(false)
         .read(true)
         .write(true)
         .mode(0o600)
@@ -465,7 +466,10 @@ pub fn deliver(
 fn hook(http: &Http, path: &Path, p: &files::Profile) -> Result<()> {
     use std::io::Read;
     let mut raw = Vec::new();
-    std::io::stdin().lock().take(4 << 20).read_to_end(&mut raw)?;
+    std::io::stdin()
+        .lock()
+        .take(4 << 20)
+        .read_to_end(&mut raw)?;
     let end = json::value_end(&raw, 0).ok_or("invalid hook input")?;
     let members = json::members(&raw[..end]).ok_or("invalid hook input")?;
     let event = json::string_field(&members, "hook_event_name").ok_or("invalid hook input")?;
@@ -541,7 +545,13 @@ fn report_after(reason: &str) -> i64 {
 /// Records the outcome of one wake. An episode starts at the first refusal and ends only with a
 /// delivered wake. Time counts from its start against the limit of the current reason, and a reason is
 /// reported when it differs from the one last reported.
-fn track_wake(http: &Http, path: &Path, p: &files::Profile, now: i64, outcome: &Result<()>) -> Result<()> {
+fn track_wake(
+    http: &Http,
+    path: &Path,
+    p: &files::Profile,
+    now: i64,
+    outcome: &Result<()>,
+) -> Result<()> {
     let reason = refusal(outcome);
     if outcome.is_err() && reason.is_none() {
         return Ok(());
@@ -564,7 +574,10 @@ fn track_wake(http: &Http, path: &Path, p: &files::Profile, now: i64, outcome: &
         return Ok(());
     };
     // A server without this route answers an error; the report is tried again later.
-    let body = json::object(&[("reason", json::quote(reason)), ("since", since.to_string())]);
+    let body = json::object(&[
+        ("reason", json::quote(reason)),
+        ("since", since.to_string()),
+    ]);
     http.api(p, "wake-problem", Some(body), None)?;
     state_at(path, |s| {
         s.reported = reason.into();
@@ -584,10 +597,18 @@ fn beat_while<T>(p: &files::Profile, wake: impl FnOnce() -> T) -> T {
         let Ok(http) = Http::new() else { return };
         let (start, mut told) = (std::time::Instant::now(), false);
         while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = ticks.recv_timeout(HEARTBEAT) {
-            let _ = http.api(&profile, "listener", Some(json::object(&[("mode", json::quote("busy"))])), None);
+            let _ = http.api(
+                &profile,
+                "listener",
+                Some(json::object(&[("mode", json::quote("busy"))])),
+                None,
+            );
             if !told && start.elapsed() >= LONG_WAKE {
                 let since = seconds() - start.elapsed().as_secs() as i64;
-                let body = json::object(&[("reason", json::quote("long-turn")), ("since", since.to_string())]);
+                let body = json::object(&[
+                    ("reason", json::quote("long-turn")),
+                    ("since", since.to_string()),
+                ]);
                 told = http.api(&profile, "wake-problem", Some(body), None).is_ok();
             }
         }
@@ -645,7 +666,12 @@ fn listen(
             if mode != last_mode || checked.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {
                 last_mode = mode.clone();
                 checked = Some(Instant::now());
-                let posted = http.api(p, "listener", Some(json::object(&[("mode", json::quote(&mode))])), None);
+                let posted = http.api(
+                    p,
+                    "listener",
+                    Some(json::object(&[("mode", json::quote(&mode))])),
+                    None,
+                );
                 heard(&posted.map(|_| ()));
             }
             // Suppressed mail stays on the server. Preferences are rechecked locally without a hot
@@ -656,7 +682,12 @@ fn listen(
             }
             let mut outcome: Result<()> = Ok(());
             if !pending {
-                match http.api(p, &format!("watch?wait=50&after={}", s.delivered), None, None) {
+                match http.api(
+                    p,
+                    &format!("watch?wait=50&after={}", s.delivered),
+                    None,
+                    None,
+                ) {
                     Ok(raw) => match head_of(&raw) {
                         Ok((cursor, _)) => pending = cursor > s.delivered,
                         Err(e) => outcome = Err(e),
@@ -683,7 +714,10 @@ fn listen(
                         eprintln!("{}: wake report: {e}", p.name);
                     }
                 }
-                occupied = outcome.as_ref().err().is_some_and(|e| e.downcast_ref::<Occupied>().is_some());
+                occupied = outcome
+                    .as_ref()
+                    .err()
+                    .is_some_and(|e| e.downcast_ref::<Occupied>().is_some());
                 if occupied {
                     nap(Duration::from_secs(3));
                     continue;
@@ -708,8 +742,15 @@ fn listen(
 
 /// One agent's listener under a supervisor. The profile is read again at every start. A stop ends
 /// listening and starts no new wake; an abort ends a wake that is still running.
-pub fn listen_agent(home: &Path, name: &str, wake: &[String], ctl: &crate::supervise::Ctl) -> Result<()> {
-    let path = home.join(".config/openagentinbox/seats").join(format!("{name}.json"));
+pub fn listen_agent(
+    home: &Path,
+    name: &str,
+    wake: &[String],
+    ctl: &crate::supervise::Ctl,
+) -> Result<()> {
+    let path = home
+        .join(".config/openagentinbox/seats")
+        .join(format!("{name}.json"));
     let p = files::read_profile(&path)?;
     if p.name != name {
         return Err("profile name differs from configured agent".into());
@@ -754,11 +795,16 @@ pub fn serve_agent(
     socket: &str,
     ctl: &crate::supervise::Ctl,
 ) -> Result<()> {
-    let path = home.join(".config/openagentinbox/seats").join(format!("{name}.json"));
+    let path = home
+        .join(".config/openagentinbox/seats")
+        .join(format!("{name}.json"));
     let p = files::read_profile(&path)?;
     let http = Http::new()?;
     let args: Vec<&str> = c.wake.iter().map(String::as_str).collect();
-    let pane = crate::tmux::Tmux { binary: tmux.into(), socket: socket.into() };
+    let pane = crate::tmux::Tmux {
+        binary: tmux.into(),
+        socket: socket.into(),
+    };
     let timing = crate::tmux::Timing::default();
     listen(
         &http,
@@ -770,9 +816,17 @@ pub fn serve_agent(
                 return Err("stopping".into());
             }
             let (detail, outcome) = if args.is_empty() {
-                pane.wake(&crate::supervise::session_name(name), message, &timing, Some(&ctl.abort))
+                pane.wake(
+                    &crate::supervise::session_name(name),
+                    message,
+                    &timing,
+                    Some(&ctl.abort),
+                )
             } else {
-                (String::new(), command(&path, &p, &args, message, lease, Some(&ctl.abort)))
+                (
+                    String::new(),
+                    command(&path, &p, &args, message, lease, Some(&ctl.abort)),
+                )
             };
             log_wake(name, &detail, &outcome);
             outcome
@@ -784,7 +838,10 @@ pub fn serve_agent(
 /// The exact session of a managed seat: a UUID as Go reads one, with or without dashes, braces or `urn:uuid:`.
 fn session_uuid(s: &str) -> bool {
     let s = s.strip_prefix("urn:uuid:").unwrap_or(s);
-    let s = s.strip_prefix('{').and_then(|v| v.strip_suffix('}')).unwrap_or(s);
+    let s = s
+        .strip_prefix('{')
+        .and_then(|v| v.strip_suffix('}'))
+        .unwrap_or(s);
     let hex = |t: &str| t.bytes().all(|c| c.is_ascii_hexdigit());
     match s.len() {
         32 => hex(s),
@@ -865,23 +922,36 @@ pub fn run(
             Ok(Some(()))
         }
         "listen" => {
-            stop.watching.store(true, std::sync::atomic::Ordering::SeqCst);
+            stop.watching
+                .store(true, std::sync::atomic::Ordering::SeqCst);
             if a.len() == 3 && matches!(a[1], "codex" | "claude") {
                 if !session_uuid(a[2]) {
                     return Err("supply the managed seat\u{2019}s exact session UUID".into());
                 }
                 let resume = a[2];
                 let claude = a[1] == "claude";
-                listen(http, path, p, &|message, lease| {
-                    let args: Vec<&str> = if claude {
-                        vec!["claude", "--resume", resume, "-p", message]
-                    } else {
-                        vec!["codex", "exec", "resume", resume, message]
-                    };
-                    self::command(path, p, &args, message, lease, None)
-                }, None)?;
+                listen(
+                    http,
+                    path,
+                    p,
+                    &|message, lease| {
+                        let args: Vec<&str> = if claude {
+                            vec!["claude", "--resume", resume, "-p", message]
+                        } else {
+                            vec!["codex", "exec", "resume", resume, message]
+                        };
+                        self::command(path, p, &args, message, lease, None)
+                    },
+                    None,
+                )?;
             } else if a.len() >= 3 && a[1] == "--" {
-                listen(http, path, p, &|message, lease| self::command(path, p, &a[2..], message, lease, None), None)?;
+                listen(
+                    http,
+                    path,
+                    p,
+                    &|message, lease| self::command(path, p, &a[2..], message, lease, None),
+                    None,
+                )?;
             } else {
                 return help();
             }
@@ -946,7 +1016,14 @@ mod tests {
         ] {
             assert!(session_uuid(&good), "{good}");
         }
-        for bad in ["", "123e4567", "123e4567-e89b-12d3-a456-42661417400", "123e4567e89b-12d3-a456-4266141740000", "g23e4567-e89b-12d3-a456-426614174000", "{123e4567-e89b-12d3-a456-426614174000"] {
+        for bad in [
+            "",
+            "123e4567",
+            "123e4567-e89b-12d3-a456-42661417400",
+            "123e4567e89b-12d3-a456-4266141740000",
+            "g23e4567-e89b-12d3-a456-426614174000",
+            "{123e4567-e89b-12d3-a456-426614174000",
+        ] {
             assert!(!session_uuid(bad), "{bad}");
         }
     }

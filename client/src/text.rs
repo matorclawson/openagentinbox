@@ -215,7 +215,12 @@ mod tests {
     fn a_unix_time_is_written_as_go_writes_rfc3339() {
         assert_eq!(rfc3339_utc(0), "1970-01-01T00:00:00Z");
         assert_eq!(rfc3339_utc(-1), "1969-12-31T23:59:59Z");
-        for stamp in ["2026-12-06T03:04:05Z", "2024-02-29T23:59:59Z", "2000-03-01T00:00:00Z", "1999-12-31T12:00:00Z"] {
+        for stamp in [
+            "2026-12-06T03:04:05Z",
+            "2024-02-29T23:59:59Z",
+            "2000-03-01T00:00:00Z",
+            "1999-12-31T12:00:00Z",
+        ] {
             let secs = rfc3339_millis(stamp).unwrap() / 1000;
             assert_eq!(rfc3339_utc(secs), stamp);
         }

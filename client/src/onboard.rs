@@ -50,12 +50,17 @@ pub fn connect_seat(http: &Http, home: &Path, host: &Profile, s: &OnboardingSeat
     if !text::safe_name(&s.name) {
         return "invalid-seat";
     }
-    let path = home.join(".config/openagentinbox/seats").join(format!("{}.json", s.name));
+    let path = home
+        .join(".config/openagentinbox/seats")
+        .join(format!("{}.json", s.name));
     let p = if !s.ticket.is_empty() && s.mailbox.is_empty() {
         let Ok(p) = files::ensure(&path, &host.origin, &s.name) else {
             return "profile-conflict";
         };
-        let body = json::object(&[("name", json::quote(&s.name)), ("ticket", json::quote(&s.ticket))]);
+        let body = json::object(&[
+            ("name", json::quote(&s.name)),
+            ("ticket", json::quote(&s.ticket)),
+        ]);
         let active = http
             .api(&p, "enroll", Some(body), None)
             .ok()
@@ -75,7 +80,8 @@ pub fn connect_seat(http: &Http, home: &Path, host: &Profile, s: &OnboardingSeat
     let Ok(answer) = crate::verify(http, &p, &s.name, &s.mailbox) else {
         return "identity-failed";
     };
-    let Some(mailbox) = json::members(&answer).and_then(|m| json::string_field(&m, "mailbox_id")) else {
+    let Some(mailbox) = json::members(&answer).and_then(|m| json::string_field(&m, "mailbox_id"))
+    else {
         return "identity-failed";
     };
     if http.api(&p, "inbox", None, None).is_err() {
@@ -86,7 +92,10 @@ pub fn connect_seat(http: &Http, home: &Path, host: &Profile, s: &OnboardingSeat
         ("mailboxID", json::quote(&mailbox)),
         ("hostCredential", json::quote(&host.token)),
     ]);
-    if http.api(&p, "onboarding/confirm", Some(body), None).is_err() {
+    if http
+        .api(&p, "onboarding/confirm", Some(body), None)
+        .is_err()
+    {
         return "confirmation-failed";
     }
     "verified"
@@ -110,16 +119,27 @@ fn probe_host(host: Profile, done: Arc<AtomicBool>) {
     let mut last = String::new();
     while !done.load(Ordering::SeqCst) {
         let step = || -> Result<Option<String>> {
-            let watch = marker_of(&http.api(&host, &format!("probe/watch?after={}", text::query_escape(last.as_bytes())), None, None)?)
-                .ok_or("invalid probe answer")?;
+            let watch = marker_of(&http.api(
+                &host,
+                &format!("probe/watch?after={}", text::query_escape(last.as_bytes())),
+                None,
+                None,
+            )?)
+            .ok_or("invalid probe answer")?;
             if watch.is_empty() || watch == last {
                 return Ok(None);
             }
-            let fetched = marker_of(&http.api(&host, "probe/fetch", None, None)?).ok_or("invalid probe answer")?;
+            let fetched = marker_of(&http.api(&host, "probe/fetch", None, None)?)
+                .ok_or("invalid probe answer")?;
             if fetched != watch {
                 return Ok(None);
             }
-            http.api(&host, "probe/confirm", Some(json::object(&[("marker", json::quote(&fetched))])), None)?;
+            http.api(
+                &host,
+                "probe/confirm",
+                Some(json::object(&[("marker", json::quote(&fetched))])),
+                None,
+            )?;
             Ok(Some(fetched))
         };
         match step() {
@@ -163,7 +183,12 @@ pub fn onboard(home: &Path, origin: &str, watch: bool, ctl: Option<&Ctl>) -> Res
     while !stopping() {
         let answer = http.api(&host, "onboarding/work", Some("{}".into()), None);
         if let Some(c) = ctl {
-            c.saw(&answer.as_ref().map(|_| ()).map_err(|e| e.to_string().into()));
+            c.saw(
+                &answer
+                    .as_ref()
+                    .map(|_| ())
+                    .map_err(|e| e.to_string().into()),
+            );
         }
         let raw = match answer {
             Ok(raw) => raw,
@@ -185,8 +210,12 @@ pub fn onboard(home: &Path, origin: &str, watch: bool, ctl: Option<&Ctl>) -> Res
             let status = connect_seat(&http, home, &host, s);
             if status != "verified" {
                 failed += 1;
-                let body = json::object(&[("id", json::quote(&s.id)), ("reason", json::quote(status))]);
-                if http.api(&host, "onboarding/problem", Some(body), None).is_err() {
+                let body =
+                    json::object(&[("id", json::quote(&s.id)), ("reason", json::quote(status))]);
+                if http
+                    .api(&host, "onboarding/problem", Some(body), None)
+                    .is_err()
+                {
                     eprintln!("Could not report seat status");
                 }
             }
@@ -213,7 +242,15 @@ mod tests {
         let raw = br#"{"Seats":[{"ID":"1","Name":"a","Ticket":"t","mailbox_id":""},{"id":"2","name":"b","mailbox_id":"abc"}]}"#;
         let seats = parse_work(raw).unwrap();
         assert_eq!(seats.len(), 2);
-        assert_eq!(seats[0], OnboardingSeat { id: "1".into(), name: "a".into(), ticket: "t".into(), mailbox: "".into() });
+        assert_eq!(
+            seats[0],
+            OnboardingSeat {
+                id: "1".into(),
+                name: "a".into(),
+                ticket: "t".into(),
+                mailbox: "".into()
+            }
+        );
         assert_eq!(seats[1].mailbox, "abc");
         assert!(seats[1].ticket.is_empty());
     }
@@ -230,20 +267,39 @@ mod tests {
 
     #[test]
     fn a_status_line_is_one_json_object() {
-        assert_eq!(status_line("a", "verified"), "{\"name\":\"a\",\"status\":\"verified\"}\n");
+        assert_eq!(
+            status_line("a", "verified"),
+            "{\"name\":\"a\",\"status\":\"verified\"}\n"
+        );
     }
 
     #[test]
     fn a_seat_with_an_unsafe_name_is_refused_before_anything_else() {
         let http = Http::new().unwrap();
-        let host = Profile { origin: "https://x.example".into(), name: "host".into(), token: "t".repeat(43) };
-        let s = OnboardingSeat { id: "1".into(), name: "../x".into(), ..Default::default() };
-        assert_eq!(connect_seat(&http, Path::new("/nonexistent"), &host, &s), "invalid-seat");
+        let host = Profile {
+            origin: "https://x.example".into(),
+            name: "host".into(),
+            token: "t".repeat(43),
+        };
+        let s = OnboardingSeat {
+            id: "1".into(),
+            name: "../x".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            connect_seat(&http, Path::new("/nonexistent"), &host, &s),
+            "invalid-seat"
+        );
     }
 
     #[test]
     fn an_invalid_origin_or_a_missing_host_profile_fails_at_once() {
-        assert_eq!(onboard(Path::new("/nonexistent"), "ftp://x", false, None).unwrap_err().to_string(), "invalid workspace origin");
+        assert_eq!(
+            onboard(Path::new("/nonexistent"), "ftp://x", false, None)
+                .unwrap_err()
+                .to_string(),
+            "invalid workspace origin"
+        );
         assert!(onboard(Path::new("/nonexistent"), "https://x.example", false, None).is_err());
     }
 }

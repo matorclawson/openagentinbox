@@ -66,7 +66,11 @@ fn re_space(c: char) -> bool {
 
 /// Go's `\p{Zs}`.
 fn space_separator(c: char) -> bool {
-    matches!(c, ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{202f}' | '\u{205f}' | '\u{3000}')
+    matches!(
+        c,
+        ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
+            ..='\u{200a}' | '\u{202f}' | '\u{205f}' | '\u{3000}'
+    )
 }
 
 /// `^\s*[❯›](?:[\s\p{Zs}](.*))?$`: the text after a prompt sign and the one space that follows it,
@@ -203,7 +207,10 @@ pub fn editor(lines: &[PaneLine]) -> Option<&[PaneLine]> {
             }
         }
         let end = end?;
-        if !rule(above) || lines.len() - end - 1 > 4 || lines[end].text.trim_end_matches(char::is_whitespace) != above {
+        if !rule(above)
+            || lines.len() - end - 1 > 4
+            || lines[end].text.trim_end_matches(char::is_whitespace) != above
+        {
             return None;
         }
         return Some(&lines[i..end]);
@@ -221,7 +228,10 @@ pub fn editor(lines: &[PaneLine]) -> Option<&[PaneLine]> {
         if footer.is_empty() || footer.len() > 3 {
             return None;
         }
-        if footer.iter().any(|l| l.blank() || !l.text.starts_with("  ")) {
+        if footer
+            .iter()
+            .any(|l| l.blank() || !l.text.starts_with("  "))
+        {
             return None;
         }
         return Some(&lines[i..j]);
@@ -304,12 +314,16 @@ pub fn holds_notice(lines: &[PaneLine]) -> bool {
         return false;
     };
     let text = prompt_text(&lines[i].text).unwrap_or("");
-    text.trim_matches(char::is_whitespace).starts_with(NOTICE_PREFIX.trim())
+    text.trim_matches(char::is_whitespace)
+        .starts_with(NOTICE_PREFIX.trim())
 }
 
 /// The line typed for a notice: the prefix, and the notice on one line.
 pub fn notice_line(notice: &str) -> String {
-    format!("{NOTICE_PREFIX}{}", notice.split_whitespace().collect::<Vec<_>>().join(" "))
+    format!(
+        "{NOTICE_PREFIX}{}",
+        notice.split_whitespace().collect::<Vec<_>>().join(" ")
+    )
 }
 
 /// Why a wake was not made: the refusal reason the listener reports, and a fixed marker.
@@ -332,8 +346,14 @@ pub fn before_typing(lines: &[PaneLine], line: &str) -> std::result::Result<Firs
         return Err(Refusal { reason, detail });
     }
     match input(lines, line) {
-        Input::NoPrompt => Err(Refusal { reason: "busy", detail: "no input box recognized" }),
-        Input::OtherText => Err(Refusal { reason: "busy", detail: "text at the prompt" }),
+        Input::NoPrompt => Err(Refusal {
+            reason: "busy",
+            detail: "no input box recognized",
+        }),
+        Input::OtherText => Err(Refusal {
+            reason: "busy",
+            detail: "text at the prompt",
+        }),
         Input::OurNotice => Ok(First::PressOnly),
         Input::Empty => Ok(First::Type),
     }
@@ -469,13 +489,25 @@ impl Tmux {
     }
 
     fn capture(&self, pane: &str) -> Result<Vec<PaneLine>> {
-        Ok(screen(&self.run(&["capture-pane", "-p", "-e", "-t", pane])?))
+        Ok(screen(&self.run(&[
+            "capture-pane",
+            "-p",
+            "-e",
+            "-t",
+            pane,
+        ])?))
     }
 
     /// Types the notice and presses Enter, looking at the screen again before every key. A notice still
     /// waiting in the input is only ever sent with Enter, never retyped. The detail is a fixed marker,
     /// never screen content. An abort ends the wake at its next step.
-    pub fn wake(&self, session: &str, notice: &str, timing: &Timing, abort: Option<&AtomicBool>) -> (String, Result<()>) {
+    pub fn wake(
+        &self,
+        session: &str,
+        notice: &str,
+        timing: &Timing,
+        abort: Option<&AtomicBool>,
+    ) -> (String, Result<()>) {
         let refuse = |why: &'static str, detail: &str| -> (String, Result<()>) {
             (detail.to_string(), Err(Box::new(WakeRefusal(why))))
         };
@@ -486,9 +518,17 @@ impl Tmux {
                 std::thread::sleep(Duration::from_millis(20).min(end - Instant::now()));
             }
         };
-        let ended = |detail: String| -> (String, Result<()>) { (detail, Err("wake ended by the supervisor".into())) };
+        let ended = |detail: String| -> (String, Result<()>) {
+            (detail, Err("wake ended by the supervisor".into()))
+        };
         // One pane for the whole wake, whichever pane becomes active meanwhile.
-        let pane = match self.run(&["display-message", "-p", "-t", &format!("={session}:"), "#{pane_id}"]) {
+        let pane = match self.run(&[
+            "display-message",
+            "-p",
+            "-t",
+            &format!("={session}:"),
+            "#{pane_id}",
+        ]) {
             Ok(id) if id.trim().starts_with('%') => id.trim().to_string(),
             _ => return refuse("no-session", ""),
         };
@@ -542,13 +582,22 @@ impl Tmux {
 /// Maps each session name to the sockets that have it, in order. A socket that does not answer in
 /// time keeps what it listed before, so that a slow moment does not stop every listener; one that
 /// answers with an error has no sessions.
-pub fn sessions(binary: &str, sockets: &[String], last: &mut HashMap<String, Vec<String>>) -> HashMap<String, Vec<String>> {
+pub fn sessions(
+    binary: &str,
+    sockets: &[String],
+    last: &mut HashMap<String, Vec<String>>,
+) -> HashMap<String, Vec<String>> {
     let mut found: HashMap<String, Vec<String>> = HashMap::new();
     for socket in sockets {
-        let tmux = Tmux { binary: binary.into(), socket: socket.clone() };
+        let tmux = Tmux {
+            binary: binary.into(),
+            socket: socket.clone(),
+        };
         let names: Vec<String> = match tmux.run(&["list-sessions", "-F", "#{session_name}"]) {
             Ok(out) => out.split_whitespace().map(String::from).collect(),
-            Err(e) if e.downcast_ref::<Timeout>().is_some() => last.get(socket).cloned().unwrap_or_default(),
+            Err(e) if e.downcast_ref::<Timeout>().is_some() => {
+                last.get(socket).cloned().unwrap_or_default()
+            }
             Err(_) => Vec::new(),
         };
         last.insert(socket.clone(), names.clone());
@@ -563,10 +612,18 @@ pub fn sessions(binary: &str, sockets: &[String], last: &mut HashMap<String, Vec
 /// PATH. Empty when there is none.
 pub fn find_tmux() -> String {
     use std::os::unix::fs::PermissionsExt;
-    let executable = |p: &std::path::Path| p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
+    let executable = |p: &std::path::Path| {
+        p.metadata()
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    };
     let on_path = std::env::var_os("PATH").unwrap_or_default();
     let from_path = std::env::split_paths(&on_path).map(|d| d.join("tmux"));
-    let usual = ["/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux"].map(std::path::PathBuf::from);
+    let usual = [
+        "/opt/homebrew/bin/tmux",
+        "/usr/local/bin/tmux",
+        "/usr/bin/tmux",
+    ]
+    .map(std::path::PathBuf::from);
     from_path
         .chain(usual)
         .find(|p| executable(p))
@@ -577,7 +634,10 @@ pub fn find_tmux() -> String {
 /// The sockets in the directory where tmux puts this user's, sorted.
 pub fn user_sockets() -> Vec<String> {
     use std::os::unix::fs::FileTypeExt;
-    let base = std::env::var("TMUX_TMPDIR").ok().filter(|b| !b.is_empty()).unwrap_or_else(|| "/tmp".into());
+    let base = std::env::var("TMUX_TMPDIR")
+        .ok()
+        .filter(|b| !b.is_empty())
+        .unwrap_or_else(|| "/tmp".into());
     // SAFETY: geteuid has no preconditions.
     let dir = std::path::Path::new(&base).join(format!("tmux-{}", unsafe { libc::geteuid() }));
     let mut found: Vec<String> = std::fs::read_dir(dir)
@@ -634,16 +694,31 @@ mod tests {
         let notice = "[mail] 2 new: ~/.local/bin/zmsg inbox";
         assert_eq!(input(&lines(&claude("❯ ")), notice), Input::Empty);
         assert_eq!(input(&lines(&claude("❯")), notice), Input::Empty);
-        assert_eq!(input(&lines(&claude("❯ [mail] 1 new: ~/.local/bin/zmsg inbox")), notice), Input::OurNotice);
-        assert_eq!(input(&lines(&claude("❯ half a sentence")), notice), Input::OtherText);
-        assert_eq!(input(&lines(&claude("❯ \u{1b}[2mrun the tests\u{1b}[0m")), notice), Input::Empty);
+        assert_eq!(
+            input(
+                &lines(&claude("❯ [mail] 1 new: ~/.local/bin/zmsg inbox")),
+                notice
+            ),
+            Input::OurNotice
+        );
+        assert_eq!(
+            input(&lines(&claude("❯ half a sentence")), notice),
+            Input::OtherText
+        );
+        assert_eq!(
+            input(&lines(&claude("❯ \u{1b}[2mrun the tests\u{1b}[0m")), notice),
+            Input::Empty
+        );
     }
 
     #[test]
     fn codex_box() {
         let notice = "[mail] 1 new: x";
         assert_eq!(input(&lines(&codex("› ")), notice), Input::Empty);
-        assert_eq!(input(&lines(&codex("› [mail] 1 new: x")), notice), Input::OurNotice);
+        assert_eq!(
+            input(&lines(&codex("› [mail] 1 new: x")), notice),
+            Input::OurNotice
+        );
         assert_eq!(input(&lines(&codex("› typed")), notice), Input::OtherText);
     }
 
@@ -653,13 +728,19 @@ mod tests {
         let two = format!("out\n\n{RULE}\n❯ \n{RULE}\n{RULE}\n  ? for shortcuts\n");
         assert_eq!(input(&lines(&two), "n"), Input::NoPrompt);
         // Rules of different length.
-        let uneven = format!("out\n\n{RULE}\n❯ \n{}\n  ? for shortcuts\n", &RULE[..RULE.len() - 3]);
+        let uneven = format!(
+            "out\n\n{RULE}\n❯ \n{}\n  ? for shortcuts\n",
+            &RULE[..RULE.len() - 3]
+        );
         assert_eq!(input(&lines(&uneven), "n"), Input::NoPrompt);
         // An empty row typed into a Codex box.
         let blank_row = "out\n\n› [mail] 1 new: x\n\n\n  gpt\n";
         assert_eq!(input(&lines(blank_row), "[mail] 1 new: x"), Input::NoPrompt);
         // An indented prompt sign.
-        assert_eq!(input(&lines("out\n\n  › \n\n  gpt\n"), "n"), Input::NoPrompt);
+        assert_eq!(
+            input(&lines("out\n\n  › \n\n  gpt\n"), "n"),
+            Input::NoPrompt
+        );
         assert_eq!(input(&lines("no prompt here\n"), "n"), Input::NoPrompt);
     }
 
@@ -704,7 +785,10 @@ mod tests {
     #[test]
     fn go_cases_nothing_is_typed_into_a_pane_that_cannot_take_it() {
         let cases: Vec<(String, &str)> = vec![
-            (format!("✻ Working (3s · esc to interrupt)\n{}", boxed("")), "busy"),
+            (
+                format!("✻ Working (3s · esc to interrupt)\n{}", boxed("")),
+                "busy",
+            ),
             ("Do you want to proceed?\n❯ 1. Yes\n".into(), "busy"),
             (format!("Please run /login\n{}", boxed("")), "blocked"),
             (boxed("half a sentence"), "busy"),
@@ -714,20 +798,35 @@ mod tests {
             (boxed("[mail] a different line"), "busy"),
             (boxed("\n  words on the next row"), "busy"),
             (boxed("\n"), "busy"),
-            (boxed("\x1b[2msuggested\x1b[0m\n  words on the next row"), "busy"),
-            (boxed("[mail] 1 new: client inbox\n  and a row of my own"), "busy"),
+            (
+                boxed("\x1b[2msuggested\x1b[0m\n  words on the next row"),
+                "busy",
+            ),
+            (
+                boxed("[mail] 1 new: client inbox\n  and a row of my own"),
+                "busy",
+            ),
             (boxed("\n  ────────────── and mine"), "busy"),
             (boxed("\n──────────────\n  and mine"), "busy"),
             (boxed("\n  ──────────────\n  and mine"), "busy"),
             (boxed("words\n  ──────────────\n  ❯ "), "busy"),
             ("──────────────\n❯ \n──────────── and mine\n".into(), "busy"),
-            ("──────────────\n❯ \n────────────\n  footer\n".into(), "busy"),
+            (
+                "──────────────\n❯ \n────────────\n  footer\n".into(),
+                "busy",
+            ),
             ("───── name ─────\n❯ \n──────────────\n".into(), "busy"),
             ("──────────────\n  ❯ \n──────────────\n".into(), "busy"),
-            ("──────────────\n❯ \n──────────────\n  a\n  b\n  c\n  d\n  e\n".into(), "busy"),
+            (
+                "──────────────\n❯ \n──────────────\n  a\n  b\n  c\n  d\n  e\n".into(),
+                "busy",
+            ),
             (unboxed("\n  words on the next row"), "busy"),
             (unboxed("\n\n  words after an empty row"), "busy"),
-            (unboxed("[mail] 1 new: client inbox\n  and a row of my own"), "busy"),
+            (
+                unboxed("[mail] 1 new: client inbox\n  and a row of my own"),
+                "busy",
+            ),
             ("$ a shell with no prompt sign\n".into(), "busy"),
             ("❯\n".into(), "busy"),
             ("──────────────\n❯\n".into(), "busy"),
@@ -753,7 +852,11 @@ mod tests {
             format!("❯ [mail] 9 new: sent before\nanswered\n{}", boxed("")),
         ];
         for text in cases {
-            assert_eq!(before_typing(&screen(&text), LINE), Ok(First::Type), "{text:?}");
+            assert_eq!(
+                before_typing(&screen(&text), LINE),
+                Ok(First::Type),
+                "{text:?}"
+            );
         }
     }
 
@@ -761,13 +864,22 @@ mod tests {
     fn go_cases_nothing_is_pressed_once_the_screen_has_changed() {
         let notice = |t: String| t.replace("NOTICE", LINE);
         let cases = [
-            ("a question", format!("Do you want to proceed?\n{}", boxed("NOTICE"))),
+            (
+                "a question",
+                format!("Do you want to proceed?\n{}", boxed("NOTICE")),
+            ),
             ("a turn", format!("esc to interrupt\n{}", boxed("NOTICE"))),
             ("words after it", boxed("NOTICE and mine")),
             ("a row below it", boxed("NOTICE\n  and mine")),
             ("an empty row below", boxed("NOTICE\n")),
-            ("a typed rule", boxed("NOTICE\n  ──────────────\n  and mine")),
-            ("a typed edge", "──────────────\n❯ NOTICE\n──────────── and mine\n".to_string()),
+            (
+                "a typed rule",
+                boxed("NOTICE\n  ──────────────\n  and mine"),
+            ),
+            (
+                "a typed edge",
+                "──────────────\n❯ NOTICE\n──────────── and mine\n".to_string(),
+            ),
             ("other words", boxed("mine")),
             ("no box any longer", "something else\n".to_string()),
         ];
@@ -780,22 +892,40 @@ mod tests {
 
     #[test]
     fn go_cases_the_notice_is_typed_once_and_then_only_enter_is_pressed() {
-        assert_eq!(notice_line("2 new:\nclient inbox"), "[mail] 2 new: client inbox");
+        assert_eq!(
+            notice_line("2 new:\nclient inbox"),
+            "[mail] 2 new: client inbox"
+        );
         // Still waiting, wrapped by a narrow pane, with a newer count: only Enter.
         let wrapped = boxed("[mail] 2 new: cli\n  ent inbox");
-        assert_eq!(before_typing(&screen(&wrapped), "[mail] 3 new: client inbox"), Ok(First::PressOnly));
+        assert_eq!(
+            before_typing(&screen(&wrapped), "[mail] 3 new: client inbox"),
+            Ok(First::PressOnly)
+        );
         // After Enter: taken when the harness works, still waiting when the notice stays.
-        assert_eq!(after_enter(&screen(&format!("esc to interrupt\n{}", boxed(""))), LINE), After::Taken);
-        assert_eq!(after_enter(&screen(&boxed(LINE)), LINE), After::StillWaiting);
+        assert_eq!(
+            after_enter(&screen(&format!("esc to interrupt\n{}", boxed(""))), LINE),
+            After::Taken
+        );
+        assert_eq!(
+            after_enter(&screen(&boxed(LINE)), LINE),
+            After::StillWaiting
+        );
         assert_eq!(after_enter(&screen(&boxed("")), LINE), After::Taken);
-        assert_eq!(after_enter(&screen(&boxed(&format!("{LINE} and mine"))), LINE), After::NotSubmitted("text added after the notice"));
+        assert_eq!(
+            after_enter(&screen(&boxed(&format!("{LINE} and mine"))), LINE),
+            After::NotSubmitted("text added after the notice")
+        );
     }
 
     #[test]
     fn go_cases_the_whole_input_box_is_read() {
         let l = "[mail] 1 new: x";
         let cases: Vec<(String, Input)> = vec![
-            (format!("❯ [mail] 1 new: x\nanswered\n{}", boxed("")), Input::Empty),
+            (
+                format!("❯ [mail] 1 new: x\nanswered\n{}", boxed("")),
+                Input::Empty,
+            ),
             (boxed(" [mail] 7 new: x"), Input::OurNotice),
             (unboxed("[mail] 100+ new: x"), Input::OurNotice),
             (boxed("half a sentence"), Input::OtherText),
@@ -808,7 +938,11 @@ mod tests {
             ("output\n\n› \n\nnot a footer".into(), Input::NoPrompt),
         ];
         for (text, want) in cases {
-            let read: Vec<PaneLine> = text.trim_end_matches('\n').split('\n').map(read_line).collect();
+            let read: Vec<PaneLine> = text
+                .trim_end_matches('\n')
+                .split('\n')
+                .map(read_line)
+                .collect();
             assert_eq!(input(&read, l), want, "{text:?}");
         }
     }
@@ -839,23 +973,45 @@ esac
         let dir = std::env::temp_dir().join(format!("oai-tmux-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        for (file, body) in [("tmux", FAKE_TMUX), ("screen", screen), ("sessions", "one\n")] {
+        for (file, body) in [
+            ("tmux", FAKE_TMUX),
+            ("screen", screen),
+            ("sessions", "one\n"),
+        ] {
             std::fs::write(dir.join(file), body).unwrap();
-            std::fs::set_permissions(dir.join(file), std::fs::Permissions::from_mode(0o700)).unwrap();
+            std::fs::set_permissions(dir.join(file), std::fs::Permissions::from_mode(0o700))
+                .unwrap();
         }
-        (Tmux { binary: dir.join("tmux").to_string_lossy().into(), socket: dir.to_string_lossy().into() }, dir)
+        (
+            Tmux {
+                binary: dir.join("tmux").to_string_lossy().into(),
+                socket: dir.to_string_lossy().into(),
+            },
+            dir,
+        )
     }
 
     fn quick() -> Timing {
-        Timing { type_pause: Duration::from_millis(1), submit_checks: vec![Duration::from_millis(1); 2] }
+        Timing {
+            type_pause: Duration::from_millis(1),
+            submit_checks: vec![Duration::from_millis(1); 2],
+        }
     }
 
     fn file_lines(path: std::path::PathBuf) -> Vec<String> {
-        std::fs::read_to_string(path).unwrap_or_default().lines().map(String::from).collect()
+        std::fs::read_to_string(path)
+            .unwrap_or_default()
+            .lines()
+            .map(String::from)
+            .collect()
     }
 
     fn reason(outcome: &Result<()>) -> Option<&'static str> {
-        outcome.as_ref().err()?.downcast_ref::<WakeRefusal>().map(|r| r.0)
+        outcome
+            .as_ref()
+            .err()?
+            .downcast_ref::<WakeRefusal>()
+            .map(|r| r.0)
     }
 
     #[test]
@@ -863,7 +1019,10 @@ esac
         let (pane, dir) = fake_pane("once", &boxed(""));
         let (_, outcome) = pane.wake("one", "2 new:\nclient inbox", &quick(), None);
         assert_eq!(reason(&outcome), Some("not-submitted"));
-        assert_eq!(file_lines(dir.join("typed")), ["[mail] 2 new: client inbox"]);
+        assert_eq!(
+            file_lines(dir.join("typed")),
+            ["[mail] 2 new: client inbox"]
+        );
         assert_eq!(file_lines(dir.join("pressed")).len(), 2);
         // The next try finds the notice still waiting, wrapped by a narrow pane, and the harness takes it.
         std::fs::write(dir.join("takes"), "").unwrap();
@@ -885,7 +1044,10 @@ esac
         assert_eq!(file_lines(dir.join("pressed")).len(), 1);
         let (pane, dir2) = fake_pane("busy", &boxed("half a sentence"));
         let (detail, outcome) = pane.wake("one", "1 new: client inbox", &quick(), None);
-        assert_eq!((detail.as_str(), reason(&outcome)), ("text at the prompt", Some("busy")));
+        assert_eq!(
+            (detail.as_str(), reason(&outcome)),
+            ("text at the prompt", Some("busy"))
+        );
         assert!(!dir2.join("typed").exists() && !dir2.join("pressed").exists());
         std::fs::remove_dir_all(dir).unwrap();
         std::fs::remove_dir_all(dir2).unwrap();
@@ -895,11 +1057,19 @@ esac
     fn a_session_that_does_not_exist_is_no_session_and_sessions_are_listed_per_socket() {
         let (pane, dir) = fake_pane("none", &boxed(""));
         let mut last = HashMap::new();
-        let found = sessions(&pane.binary, &[pane.socket.clone(), "/nonexistent/socket".into()], &mut last);
+        let found = sessions(
+            &pane.binary,
+            &[pane.socket.clone(), "/nonexistent/socket".into()],
+            &mut last,
+        );
         // The fake answers `one` on its own socket; the other path is not a directory, so its `cat` fails.
-        assert_eq!(found["one"], [pane.socket.clone()]);
+        assert_eq!(found["one"], std::slice::from_ref(&pane.socket));
         assert_eq!(found.len(), 1);
-        let (_, outcome) = Tmux { binary: "/nonexistent/tmux".into(), socket: "x".into() }.wake("one", "n", &quick(), None);
+        let (_, outcome) = Tmux {
+            binary: "/nonexistent/tmux".into(),
+            socket: "x".into(),
+        }
+        .wake("one", "n", &quick(), None);
         assert!(outcome.is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
