@@ -83,8 +83,8 @@ mod tests {
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
         assert!(credential(&"a".repeat(43)));
-        for bad in ["", &"a".repeat(42), &"a".repeat(44), &format!("{}!", "a".repeat(42))] {
-            assert!(!credential(bad));
+        for bad in [String::new(), "a".repeat(42), "a".repeat(44), format!("{}!", "a".repeat(42))] {
+            assert!(!credential(&bad));
         }
     }
 
