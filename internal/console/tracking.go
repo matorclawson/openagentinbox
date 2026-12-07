@@ -233,14 +233,21 @@ func (s *server) sendAlert(ctx context.Context) (bool, error) {
 	return err == nil, err
 }
 
+// automaticExpiry reports whether the every-minute expiry rule is on. It is off unless
+// INBOX_EXPIRE_REQUESTS=on; the owner tool in the desk works either way.
+func automaticExpiry() bool {
+	return strings.EqualFold(env("INBOX_EXPIRE_REQUESTS", ""), "on")
+}
+
 func (s *server) deliveryWorker(ctx context.Context) {
 	timer := time.NewTicker(5 * time.Second)
 	defer timer.Stop()
 	// Listeners need a moment to check in again after the server starts.
 	settled := time.Now().Add(listenerSilentAfter)
 	silent := map[string]int64{}
+	autoExpire := automaticExpiry()
 	for tick := 0; ; tick++ {
-		if tick%12 == 0 {
+		if autoExpire && tick%12 == 0 {
 			if _, err := s.expireStale(ctx, now(), true, "automatic"); err != nil && ctx.Err() == nil {
 				log.Printf("request expiry: %v", err)
 			}
