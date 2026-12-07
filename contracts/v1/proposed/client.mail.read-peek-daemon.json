@@ -97,8 +97,16 @@
      "mailboxes": [
       {
        "$has": {
+        "name": "a",
         "unread": 1,
         "pending": 1
+       }
+      },
+      {
+       "$has": {
+        "name": "writer",
+        "unread": 0,
+        "pending": 0
        }
       }
      ]
@@ -162,8 +170,16 @@
      "mailboxes": [
       {
        "$has": {
+        "name": "a",
         "unread": 1,
         "pending": 1
+       }
+      },
+      {
+       "$has": {
+        "name": "writer",
+        "unread": 0,
+        "pending": 0
        }
       }
      ]
@@ -224,8 +240,16 @@
      "mailboxes": [
       {
        "$has": {
+        "name": "a",
         "unread": 0,
         "pending": 1
+       }
+      },
+      {
+       "$has": {
+        "name": "writer",
+        "unread": 0,
+        "pending": 0
        }
       }
      ]
