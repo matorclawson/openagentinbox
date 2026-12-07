@@ -62,7 +62,10 @@ pub fn peek(c: &Connection, actor: &str, id: &str) -> rusqlite::Result<Option<St
         fields.push(("original_available", (actor == dst).to_string()));
     }
     if dst.contains('@') {
-        let status: String = c.query_row("SELECT state FROM email_outbox WHERE id=?", [id], |r| r.get(0))?;
+        let status: String =
+            c.query_row("SELECT state FROM email_outbox WHERE id=?", [id], |r| {
+                r.get(0)
+            })?;
         fields.push(("email_status", json::quote(&status)));
     }
     Ok(Some(json::object(&fields)))

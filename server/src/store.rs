@@ -26,8 +26,21 @@ const COLUMNS: &[(&str, &[&str])] = &[
             "record_json",
         ],
     ),
-    ("deliveries", &["seq", "seat", "delivered_at", "noticed_at", "answered_at", "record_json"]),
-    ("mail_receipts", &["id", "seat", "opened", "replied", "state", "due"]),
+    (
+        "deliveries",
+        &[
+            "seq",
+            "seat",
+            "delivered_at",
+            "noticed_at",
+            "answered_at",
+            "record_json",
+        ],
+    ),
+    (
+        "mail_receipts",
+        &["id", "seat", "opened", "replied", "state", "due"],
+    ),
     ("message_readers", &["id", "seat"]),
     ("thread_members", &["seq", "root"]),
     ("email_outbox", &["id", "state"]),
@@ -43,7 +56,10 @@ fn verify(c: &Connection) -> Result<()> {
         if found.is_empty() {
             return Err(format!("the store has no {table} table").into());
         }
-        if let Some(missing) = columns.iter().find(|column| !found.iter().any(|f| f == *column)) {
+        if let Some(missing) = columns
+            .iter()
+            .find(|column| !found.iter().any(|f| f == *column))
+        {
             return Err(format!("the store's {table} table has no {missing} column").into());
         }
     }
@@ -88,7 +104,8 @@ impl Store {
 
     /// Refuses to start on a file that is not a store this service can read.
     pub fn check(&self) -> Result<()> {
-        self.open().map_err(|e| format!("cannot use the store: {e}"))?;
+        self.open()
+            .map_err(|e| format!("cannot use the store: {e}"))?;
         Ok(())
     }
 
@@ -97,7 +114,9 @@ impl Store {
         if !credential(bearer) {
             return Ok(None);
         }
-        match c.query_row("SELECT name FROM agents WHERE key=?", [hash(bearer)], |r| r.get(0)) {
+        match c.query_row("SELECT name FROM agents WHERE key=?", [hash(bearer)], |r| {
+            r.get(0)
+        }) {
             Ok(name) => Ok(Some(name)),
             Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
             Err(e) => Err(e),
@@ -116,7 +135,12 @@ mod tests {
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
         assert!(credential(&"a".repeat(43)));
-        for bad in [String::new(), "a".repeat(42), "a".repeat(44), format!("{}!", "a".repeat(42))] {
+        for bad in [
+            String::new(),
+            "a".repeat(42),
+            "a".repeat(44),
+            format!("{}!", "a".repeat(42)),
+        ] {
             assert!(!credential(&bad));
         }
     }
@@ -149,7 +173,10 @@ mod tests {
         }
         let refused = Store::new(&path).check().unwrap_err().to_string();
         assert!(refused.contains("no key column"), "{refused}");
-        Connection::open(&path).unwrap().execute("ALTER TABLE agents ADD COLUMN key TEXT", []).unwrap();
+        Connection::open(&path)
+            .unwrap()
+            .execute("ALTER TABLE agents ADD COLUMN key TEXT", [])
+            .unwrap();
         assert!(Store::new(&path).check().is_ok());
         assert!(Store::new(&dir.join("missing.sqlite")).check().is_err());
         std::fs::remove_dir_all(&dir).unwrap();

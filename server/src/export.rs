@@ -20,7 +20,8 @@ pub struct Query {
 }
 
 fn whole(s: &str) -> Option<u64> {
-    (!s.is_empty() && s.len() < 19 && s.bytes().all(|c| c.is_ascii_digit())).then(|| s.parse().ok())?
+    (!s.is_empty() && s.len() < 19 && s.bytes().all(|c| c.is_ascii_digit()))
+        .then(|| s.parse().ok())?
 }
 
 impl Query {
@@ -51,7 +52,9 @@ impl Query {
                     _ => return Err(Refused::Fields),
                 },
                 "limit" => match whole(value) {
-                    Some(n) if (1..=MAX_LIMIT as u64).contains(&n) && !value.starts_with('0') => q.limit = n as usize,
+                    Some(n) if (1..=MAX_LIMIT as u64).contains(&n) && !value.starts_with('0') => {
+                        q.limit = n as usize
+                    }
                     _ => return Err(Refused::Fields),
                 },
                 _ => return Err(Refused::Fields),
@@ -134,7 +137,12 @@ fn ordered(record: &str) -> Vec<String> {
     let end = list.find(']').unwrap_or(list.len());
     list[..end]
         .split(',')
-        .filter_map(|s| s.trim().strip_prefix('"')?.strip_suffix('"').map(str::to_string))
+        .filter_map(|s| {
+            s.trim()
+                .strip_prefix('"')?
+                .strip_suffix('"')
+                .map(str::to_string)
+        })
         .collect()
 }
 
@@ -165,7 +173,10 @@ fn item(c: &Connection, seat: &str, seq: i64, bodies: bool) -> rusqlite::Result<
         let record = text(r, 4)?;
         let body = json::object(&[
             ("recipient", json::quote(&seat_name)),
-            ("delivered_at", moment(&record, "log_delivered_at", r.get(1)?)),
+            (
+                "delivered_at",
+                moment(&record, "log_delivered_at", r.get(1)?),
+            ),
             ("acked_at", moment(&record, "log_acked_at", r.get(2)?)),
             ("answered_at", moment(&record, "log_answered_at", r.get(3)?)),
             ("opened", r.get::<_, i64>(5)?.to_string()),
@@ -196,14 +207,23 @@ fn item(c: &Connection, seat: &str, seq: i64, bodies: bool) -> rusqlite::Result<
     fields.push(("attachment_digest", "null".into()));
     fields.push((
         "recipients",
-        format!("[{}]", copies.into_iter().map(|(_, b)| b).collect::<Vec<_>>().join(",")),
+        format!(
+            "[{}]",
+            copies
+                .into_iter()
+                .map(|(_, b)| b)
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
     ));
     Ok(json::in_order(&fields))
 }
 
 /// The highest position this store holds.
 pub fn newest(c: &Connection) -> rusqlite::Result<i64> {
-    c.query_row("SELECT coalesce(max(seq),0) FROM messages", [], |r| r.get(0))
+    c.query_row("SELECT coalesce(max(seq),0) FROM messages", [], |r| {
+        r.get(0)
+    })
 }
 
 /// One page: the items after the cursor, and `next` when one more item follows.
@@ -214,7 +234,9 @@ pub fn page(c: &Connection, seat: &str, q: &Query) -> rusqlite::Result<String> {
         "SELECT m.seq FROM messages m WHERE (m.sender=?1 OR EXISTS(SELECT 1 FROM deliveries d WHERE d.seq=m.seq AND d.seat=?1)) AND m.seq>?2 ORDER BY m.seq LIMIT ?3",
     )?;
     let seqs: Vec<i64> = query
-        .query_map(rusqlite::params![seat, q.after, q.limit as i64 + 1], |r| r.get(0))?
+        .query_map(rusqlite::params![seat, q.after, q.limit as i64 + 1], |r| {
+            r.get(0)
+        })?
         .collect::<rusqlite::Result<_>>()?;
     let mut items: Vec<String> = Vec::new();
     let mut weight = 0;
@@ -246,12 +268,19 @@ mod tests {
     use super::*;
 
     fn pairs(s: &[(&str, &str)]) -> Vec<(String, String)> {
-        s.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
+        s.iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect()
     }
 
     #[test]
     fn queries() {
-        let q = Query::parse(&pairs(&[("after", "12"), ("bodies", "0"), ("limit", "5")]), 40).ok().unwrap();
+        let q = Query::parse(
+            &pairs(&[("after", "12"), ("bodies", "0"), ("limit", "5")]),
+            40,
+        )
+        .ok()
+        .unwrap();
         assert_eq!((q.after, q.bodies, q.limit), (12, false, 5));
         let q = Query::parse(&[], 40).ok().unwrap();
         assert_eq!((q.after, q.bodies, q.limit), (0, true, 200));
@@ -280,7 +309,14 @@ mod tests {
         assert_eq!(stamp(0), "1970-01-01T00:00:00Z");
         assert_eq!(stamp(1_796_520_845_678), "2026-12-06T01:34:05.678Z");
         assert_eq!(stamp(1_796_520_845_670), "2026-12-06T01:34:05.67Z");
-        assert_eq!(moment("{\"log_acked_at\":\"2026-01-01T00:00:00.123456789Z\"}", "log_acked_at", 5), "\"2026-01-01T00:00:00.123456789Z\"");
+        assert_eq!(
+            moment(
+                "{\"log_acked_at\":\"2026-01-01T00:00:00.123456789Z\"}",
+                "log_acked_at",
+                5
+            ),
+            "\"2026-01-01T00:00:00.123456789Z\""
+        );
         assert_eq!(moment("{}", "log_acked_at", 0), "null");
     }
 }

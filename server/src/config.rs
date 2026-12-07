@@ -77,10 +77,22 @@ mod tests {
 
     #[test]
     fn origins() {
-        for good in ["https://a.example", "http://localhost:1", "http://127.0.0.1", "http://[::1]:80"] {
+        for good in [
+            "https://a.example",
+            "http://localhost:1",
+            "http://127.0.0.1",
+            "http://[::1]:80",
+        ] {
             assert!(valid_origin(good), "{good}");
         }
-        for bad in ["http://a.example", "https://", "https://a/", "https://u@a", "ftp://a", "HTTPS://a"] {
+        for bad in [
+            "http://a.example",
+            "https://",
+            "https://a/",
+            "https://u@a",
+            "ftp://a",
+            "HTTPS://a",
+        ] {
             assert!(!valid_origin(bad), "{bad}");
         }
     }

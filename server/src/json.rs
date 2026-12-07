@@ -13,7 +13,9 @@ pub fn quote(s: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            '<' | '>' | '&' | '\u{2028}' | '\u{2029}' => out.push_str(&format!("\\u{:04x}", c as u32)),
+            '<' | '>' | '&' | '\u{2028}' | '\u{2029}' => {
+                out.push_str(&format!("\\u{:04x}", c as u32))
+            }
             c if c < ' ' => out.push_str(&format!("\\u{:04x}", c as u32)),
             c => out.push(c),
         }
@@ -49,7 +51,13 @@ mod tests {
 
     #[test]
     fn quoting_matches_go() {
-        assert_eq!(quote("a<b>&\u{2028}\n\"\\"), "\"a\\u003cb\\u003e\\u0026\\u2028\\n\\\"\\\\\"");
-        assert_eq!(object(&[("b", quote("x")), ("a", "1".into())]), "{\"a\":1,\"b\":\"x\"}");
+        assert_eq!(
+            quote("a<b>&\u{2028}\n\"\\"),
+            "\"a\\u003cb\\u003e\\u0026\\u2028\\n\\\"\\\\\""
+        );
+        assert_eq!(
+            object(&[("b", quote("x")), ("a", "1".into())]),
+            "{\"a\":1,\"b\":\"x\"}"
+        );
     }
 }

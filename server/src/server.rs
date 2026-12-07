@@ -24,7 +24,10 @@ type Reply = Response<Full<Bytes>>;
 /// What the daemon sends on every answer.
 fn finish(mut r: Reply) -> Reply {
     let h = r.headers_mut();
-    h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
+    h.insert(
+        "x-content-type-options",
+        HeaderValue::from_static("nosniff"),
+    );
     h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
     h.insert("x-frame-options", HeaderValue::from_static("DENY"));
     r
@@ -67,11 +70,10 @@ fn unavailable() -> Reply {
 }
 
 fn health(state: &State) -> Reply {
-    let owners = state
-        .store
-        .open()
-        .ok()
-        .and_then(|c| c.query_row("SELECT count(*) FROM owner", [], |r| r.get::<_, i64>(0)).ok());
+    let owners = state.store.open().ok().and_then(|c| {
+        c.query_row("SELECT count(*) FROM owner", [], |r| r.get::<_, i64>(0))
+            .ok()
+    });
     let Some(owners) = owners else {
         return text(StatusCode::SERVICE_UNAVAILABLE, "store unavailable");
     };
@@ -85,12 +87,17 @@ fn health(state: &State) -> Reply {
         ]),
     );
     // The daemon's health answer is not marked as an agent API answer, but it is never cached either.
-    reply.headers_mut().insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    reply
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     reply
 }
 
 /// The agent whose credential the request carries, and a connection to read for it.
-fn actor(state: &State, request: &Request<Incoming>) -> std::result::Result<(rusqlite::Connection, String), Box<Reply>> {
+fn actor(
+    state: &State,
+    request: &Request<Incoming>,
+) -> std::result::Result<(rusqlite::Connection, String), Box<Reply>> {
     let bearer = request
         .headers()
         .get(AUTHORIZATION)
@@ -102,7 +109,10 @@ fn actor(state: &State, request: &Request<Incoming>) -> std::result::Result<(rus
     };
     match state.store.agent(&c, bearer) {
         Ok(Some(name)) => Ok((c, name)),
-        Ok(None) => Err(Box::new(failure(StatusCode::UNAUTHORIZED, "Invalid agent credential"))),
+        Ok(None) => Err(Box::new(failure(
+            StatusCode::UNAUTHORIZED,
+            "Invalid agent credential",
+        ))),
         Err(_) => Err(Box::new(unavailable())),
     }
 }
@@ -113,7 +123,11 @@ fn whoami(state: &State, request: &Request<Incoming>) -> Reply {
         Err(reply) => return *reply,
     };
     // A store with a mail domain adds an address to this answer; that is not carried over yet.
-    match c.query_row("SELECT count(*) FROM mail_defaults WHERE domain<>''", [], |r| r.get::<_, i64>(0)) {
+    match c.query_row(
+        "SELECT count(*) FROM mail_defaults WHERE domain<>''",
+        [],
+        |r| r.get::<_, i64>(0),
+    ) {
         Ok(0) => {}
         Ok(_) => return unavailable(),
         // No such table: no domain was ever set.
@@ -134,7 +148,9 @@ fn whoami(state: &State, request: &Request<Incoming>) -> Reply {
                 ("original_address", json::quote(&name)),
             ]),
         ),
-        Err(rusqlite::Error::QueryReturnedNoRows) => failure(StatusCode::NOT_FOUND, "Unknown record"),
+        Err(rusqlite::Error::QueryReturnedNoRows) => {
+            failure(StatusCode::NOT_FOUND, "Unknown record")
+        }
         Err(_) => unavailable(),
     }
 }
@@ -180,7 +196,10 @@ fn pairs(query: &str) -> Option<Vec<(String, String)>> {
     let mut out = Vec::new();
     for part in query.split('&').filter(|p| !p.is_empty()) {
         let (name, value) = part.split_once('=').unwrap_or((part, ""));
-        out.push((unescape(&name.replace('+', " "))?, unescape(&value.replace('+', " "))?));
+        out.push((
+            unescape(&name.replace('+', " "))?,
+            unescape(&value.replace('+', " "))?,
+        ));
     }
     Some(out)
 }
@@ -216,14 +235,17 @@ fn handle(state: &State, request: Request<Incoming>) -> Reply {
     let message = path
         .strip_prefix("/api/agent/peek/")
         .filter(|id| !id.is_empty() && !id.contains('/'));
-    let known = matches!(path.as_str(), "/api/health" | "/api/agent/whoami" | "/api/agent/export")
-        || message.is_some();
+    let known = matches!(
+        path.as_str(),
+        "/api/health" | "/api/agent/whoami" | "/api/agent/export"
+    ) || message.is_some();
     if !known {
         return text(StatusCode::NOT_FOUND, "404 page not found");
     }
     if request.method() != Method::GET && request.method() != Method::HEAD {
         let mut r = text(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed");
-        r.headers_mut().insert(ALLOW, HeaderValue::from_static("GET, HEAD"));
+        r.headers_mut()
+            .insert(ALLOW, HeaderValue::from_static("GET, HEAD"));
         return r;
     }
     match (path.as_str(), message) {
