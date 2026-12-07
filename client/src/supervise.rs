@@ -690,6 +690,118 @@ pub fn status_path(base: &str) -> PathBuf {
     PathBuf::from(format!("{base}.status"))
 }
 
+// ---- The supervisor: one process keeps every listener of a host. ----
+
+use std::path::PathBuf as Buf;
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// Runs `run` while holding the lock at `path`. A status command takes the lock for an instant to see
+/// whether it is held, so this tries for a moment before concluding that another such process runs.
+pub fn hold_alone<T>(path: &Path, stop: &AtomicBool, run: impl FnOnce() -> Result<T>) -> Result<T> {
+    let mut run = Some(run);
+    let end = Instant::now() + Duration::from_secs(1);
+    loop {
+        let e = match crate::notify::locked(path, false, || (run.take().expect("run once"))()) {
+            Ok(v) => return Ok(v),
+            Err(e) => e,
+        };
+        let occupied = e.downcast_ref::<Occupied>().is_some();
+        if run.is_none() || !occupied || stop.load(Ordering::SeqCst) || Instant::now() > end {
+            return Err(e);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Whether another process holds the lock at `path`. Only a running process holds it, however recent
+/// its status is.
+pub fn is_running(path: &Path) -> Result<bool> {
+    match crate::notify::locked(path, false, || Ok(())) {
+        Ok(()) => Ok(false),
+        Err(e) if e.downcast_ref::<Occupied>().is_some() => Ok(true),
+        Err(e) => Err(e),
+    }
+}
+
+/// Starts one agent's listener with the wake command of the configuration it was started under.
+pub type AgentRun = Arc<dyn Fn(&str, &[String], &Ctl) -> Result<()> + Send + Sync>;
+
+fn sleep_until_stopped(stop: &AtomicBool, d: Duration) {
+    let end = Instant::now() + d;
+    while !stop.load(Ordering::SeqCst) && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20).min(end - Instant::now()));
+    }
+}
+
+/// Keeps a listener for every configured agent and a watcher for every workspace until `stop`, which
+/// a signal sets. The configuration is read again every `every`; an unreadable edit keeps the last
+/// good one running. Ends after the drain.
+pub fn supervise(config_path: &Path, stop: &AtomicBool, agent: AgentRun, onboard: Run, every: Duration) -> Result<()> {
+    let mut config = read_supervise(config_path)?;
+    let lock = Buf::from(format!("{}.lock", config_path.display()));
+    let status = status_path(&config_path.to_string_lossy());
+    hold_alone(&lock, stop, || {
+        // A status left by an earlier run says nothing about this one.
+        match std::fs::remove_file(&status) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+        let (mut agents, mut watchers): (HashMap<String, Task>, HashMap<String, Task>) = Default::default();
+        let (mut config_error, mut reported) = (String::new(), String::new());
+        while !stop.load(Ordering::SeqCst) {
+            match read_supervise(config_path) {
+                Ok(next) => {
+                    config = next;
+                    config_error.clear();
+                }
+                Err(e) => config_error = brief(&e),
+            }
+            if config_error != reported && !config_error.is_empty() {
+                eprintln!("{config_error}");
+            }
+            reported = config_error.clone();
+            let wake = config.wake.clone();
+            let spec = wake.join("\0");
+            let start: Run = {
+                let agent = agent.clone();
+                Arc::new(move |name, ctl| agent(name, &wake, ctl))
+            };
+            reconcile(&mut agents, "agent", &config.agents, &|_| spec.clone(), &start);
+            reconcile(&mut watchers, "onboarding", &config.onboard, &|_| String::new(), &onboard);
+            let now = unix_now();
+            let file = StatusFile {
+                updated: now,
+                pid: std::process::id(),
+                config_error: config_error.clone(),
+                agents: agents.iter().map(|(k, t)| (k.clone(), FileTask::from_status(&t.report(), now))).collect(),
+                idle: Default::default(),
+                onboard: watchers.iter().map(|(k, t)| (k.clone(), FileTask::from_status(&t.report(), now))).collect(),
+            };
+            if let Err(e) = write_status(&status, &file.encode(false)) {
+                eprintln!("status: {e}");
+            }
+            sleep_until_stopped(stop, every);
+        }
+        stop_all(agents.into_values().chain(watchers.into_values()).collect(), DRAIN_FOR);
+        Ok(())
+    })
+}
+
+/// What `notify supervise status CONFIG` prints and returns: the report, and whether it is good.
+pub fn supervise_status(config_path: &Path) -> Result<(String, bool)> {
+    let config = read_supervise(config_path)?;
+    if !is_running(&Buf::from(format!("{}.lock", config_path.display())))? {
+        return Err("supervisor is not running".into());
+    }
+    let raw = std::fs::read(status_path(&config_path.to_string_lossy())).map_err(|e| format!("no supervisor status: {e}"))?;
+    supervise_report(&config, &StatusFile::decode(&raw)?, unix_now())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -979,6 +1091,46 @@ mod tests {
         write_status(&path, "two\n").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "two\n");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // ---- The supervisor against agents that only report ----
+
+    #[test]
+    fn the_supervisor_runs_each_agent_reports_status_holds_alone_and_stops() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("oai-supervise-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = dir.join("supervise.json");
+        std::fs::write(&config, r#"{"agents":["a"],"wake":["/bin/wake","--x"]}"#).unwrap();
+        std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let wakes = Arc::new(Mutex::new(Vec::new()));
+        let agent: AgentRun = {
+            let wakes = wakes.clone();
+            Arc::new(move |name, wake, ctl| {
+                wakes.lock().unwrap().push((name.to_string(), wake.to_vec()));
+                ctl.saw(&Ok(()));
+                while !ctl.stopping() {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Ok(())
+            })
+        };
+        let onboard: Run = Arc::new(|_, _| Ok(()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread = {
+            let (config, stop, agent, onboard) = (config.clone(), stop.clone(), agent.clone(), onboard.clone());
+            std::thread::spawn(move || supervise(&config, &stop, agent, onboard, Duration::from_millis(20)).map_err(|e| e.to_string()))
+        };
+        wait_for(|| supervise_status(&config).is_ok_and(|(_, ok)| ok));
+        assert_eq!(wakes.lock().unwrap()[0], ("a".to_string(), vec!["/bin/wake".to_string(), "--x".to_string()]));
+        // A second supervisor on the same configuration does not start.
+        let other = supervise(&config, &AtomicBool::new(true), agent, onboard, Duration::from_millis(20));
+        assert!(other.is_err());
+        stop.store(true, Ordering::SeqCst);
+        thread.join().unwrap().unwrap();
+        assert!(supervise_status(&config).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

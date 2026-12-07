@@ -67,7 +67,7 @@ fn locked_file<T>(
     done
 }
 
-fn locked<T>(path: &Path, wait: bool, f: impl FnOnce() -> Result<T>) -> Result<T> {
+pub(crate) fn locked<T>(path: &Path, wait: bool, f: impl FnOnce() -> Result<T>) -> Result<T> {
     locked_file(path, wait, |_| f())
 }
 
@@ -704,6 +704,31 @@ fn listen(
         }
         Ok(())
     })
+}
+
+/// One agent's listener under a supervisor. The profile is read again at every start. A stop ends
+/// listening and starts no new wake; an abort ends a wake that is still running.
+pub fn listen_agent(home: &Path, name: &str, wake: &[String], ctl: &crate::supervise::Ctl) -> Result<()> {
+    let path = home.join(".config/openagentinbox/seats").join(format!("{name}.json"));
+    let p = files::read_profile(&path)?;
+    if p.name != name {
+        return Err("profile name differs from configured agent".into());
+    }
+    let http = Http::new()?;
+    let args: Vec<&str> = wake.iter().map(String::as_str).collect();
+    listen(
+        &http,
+        &path,
+        &p,
+        &|message, lease| {
+            // A listener that is stopping starts no new wake.
+            if ctl.stopping() {
+                return Err("stopping".into());
+            }
+            command(&path, &p, &args, message, lease, Some(&ctl.abort))
+        },
+        Some(ctl),
+    )
 }
 
 /// The exact session of a managed seat: a UUID as Go reads one, with or without dashes, braces or `urn:uuid:`.
