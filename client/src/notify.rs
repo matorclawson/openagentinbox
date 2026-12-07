@@ -79,6 +79,7 @@ fn command(
     args: &[&str],
     notice: &str,
     lease: &std::fs::File,
+    abort: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<()> {
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
@@ -105,7 +106,19 @@ fn command(
             Ok(())
         });
     }
-    let status = c.status()?;
+    let mut child = c.spawn()?;
+    // An abort, which a supervisor gives only after its drain, ends a wake that is still running.
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if abort.is_some_and(|a| a.load(std::sync::atomic::Ordering::SeqCst)) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("wake ended by the supervisor".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
     if status.success() {
         Ok(())
     } else {
@@ -597,15 +610,27 @@ fn listen(
     path: &Path,
     p: &files::Profile,
     wake: &dyn Fn(&str, &std::fs::File) -> Result<()>,
+    ctl: Option<&crate::supervise::Ctl>,
 ) -> Result<()> {
     use std::time::{Duration, Instant};
+    // Under a supervisor, a stop ends listening between two steps; a wake already running finishes.
+    let stopping = || ctl.is_some_and(|c| c.stopping());
+    let nap = |d: Duration| match ctl {
+        Some(c) => c.pause(d),
+        None => std::thread::sleep(d),
+    };
+    let heard = |r: &Result<()>| {
+        if let Some(c) = ctl {
+            c.saw(r);
+        }
+    };
     locked(&beside(path, ".notify.listener"), false, || {
         let mut delay = 1u64;
         let mut pending = false;
         let mut checked: Option<Instant> = None;
         let mut last_mode = String::new();
         let mut occupied = false;
-        loop {
+        while !stopping() {
             let mut s = state_at(path, |v| Ok(v.clone()))?;
             let mut mode = s.mode.clone();
             if mode == "focus" && s.until <= seconds() {
@@ -617,12 +642,13 @@ fn listen(
             if mode != last_mode || checked.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {
                 last_mode = mode.clone();
                 checked = Some(Instant::now());
-                let _ = http.api(p, "listener", Some(json::object(&[("mode", json::quote(&mode))])), None);
+                let posted = http.api(p, "listener", Some(json::object(&[("mode", json::quote(&mode))])), None);
+                heard(&posted.map(|_| ()));
             }
             // Suppressed mail stays on the server. Preferences are rechecked locally without a hot
             // sequence of watch requests against an old cursor.
             if held(&mut s, seconds()) {
-                std::thread::sleep(Duration::from_secs(3));
+                nap(Duration::from_secs(3));
                 continue;
             }
             let mut outcome: Result<()> = Ok(());
@@ -634,6 +660,11 @@ fn listen(
                     },
                     Err(e) => outcome = Err(e),
                 }
+                heard(&outcome);
+            }
+            // A stopping listener starts no new wake.
+            if stopping() {
+                break;
             }
             if outcome.is_ok() && pending {
                 let mut attempted = false;
@@ -651,7 +682,7 @@ fn listen(
                 }
                 occupied = outcome.as_ref().err().is_some_and(|e| e.downcast_ref::<Occupied>().is_some());
                 if occupied {
-                    std::thread::sleep(Duration::from_secs(3));
+                    nap(Duration::from_secs(3));
                     continue;
                 }
                 pending = false;
@@ -662,12 +693,13 @@ fn listen(
                         return Err(e);
                     }
                     eprintln!("{}: {e}", p.name);
-                    std::thread::sleep(Duration::from_secs(delay));
+                    nap(Duration::from_secs(delay));
                     delay = (2 * delay).min(60);
                 }
                 Ok(()) => delay = 1,
             }
         }
+        Ok(())
     })
 }
 
@@ -750,7 +782,7 @@ pub fn run(
                 return help();
             }
             locked_file(&beside(path, ".notify.turn"), false, |lease| {
-                command(path, p, &a[2..], "", lease)
+                command(path, p, &a[2..], "", lease, None)
             })?;
             Ok(Some(()))
         }
@@ -768,10 +800,10 @@ pub fn run(
                     } else {
                         vec!["codex", "exec", "resume", resume, message]
                     };
-                    command(path, p, &args, message, lease)
-                })?;
+                    command(path, p, &args, message, lease, None)
+                }, None)?;
             } else if a.len() >= 3 && a[1] == "--" {
-                listen(http, path, p, &|message, lease| command(path, p, &a[2..], message, lease))?;
+                listen(http, path, p, &|message, lease| command(path, p, &a[2..], message, lease, None), None)?;
             } else {
                 return help();
             }
