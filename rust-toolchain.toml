@@ -1,0 +1,4 @@
+# The one toolchain the Rust crates (client/, server/) are built and gated with.
+[toolchain]
+channel = "1.100.0"
+profile = "minimal"

@@ -3,7 +3,7 @@ export CHROME_PATH
 
 PYTHON ?= python3
 
-.PHONY: conformance verify verify-go verify-web verify-harness release release-signed release-check check-go-venue check-web-venue
+.PHONY: build clean conformance verify verify-go verify-web verify-harness release release-signed release-check check-go-venue check-web-venue
 
 # Full verification requires a receipt from each venue. Dispatch only the
 # portion eligible to run on the current machine.
@@ -149,6 +149,16 @@ release-check: check-web-venue
 	diff build/release-check-$(COMMIT)-a/MANIFEST.json build/release-check-$(COMMIT)-b/MANIFEST.json
 	diff build/release-check-$(COMMIT)-a/SHA256SUMS build/release-check-$(COMMIT)-b/SHA256SUMS
 	@echo 'reproducible: both builds have identical checksums'
+
+# Release builds of both Rust crates, locked and offline, into build/ (run `cargo fetch --locked` for each first).
+build:
+	@cargo --version | grep -Eq '^cargo 1\.100\.0([[:space:]]|$$)' || { echo 'Use Cargo 1.100.0.' >&2; exit 2; }
+	CARGO_TARGET_DIR="$(CURDIR)/build/client-rust" cargo build --release --manifest-path client/Cargo.toml --locked --offline
+	CARGO_TARGET_DIR="$(CURDIR)/build/read-service" cargo build --release --manifest-path server/Cargo.toml --locked --offline
+
+# Everything this Makefile builds lives under build/ and dist/.
+clean:
+	rm -rf build dist
 
 # Language-independent mailbox behavior. Supply already built binaries in OAI_BIN_DIR.
 .PHONY: verify-product-contracts
