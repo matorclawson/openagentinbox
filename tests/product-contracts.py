@@ -978,8 +978,8 @@ class ProductContracts(unittest.TestCase):
         self.assertIsNone(self.read_service(data=self.root / "absent"), "openagentinbox-read served no store")
 
     def test_read_service_checks_the_columns_it_reads(self):
-        # The store has no schema version; the service detects what it reads (agents.key and name, mailbox_ids.id
-        # and box, addresses.address, box and current for whoami) and ignores what it does not.
+        # The store has no schema version; the service detects the columns it reads, for whoami and for peek, and
+        # ignores what it does not read. Export's columns join this list when export lands.
         self.stop()
         copy = self.root / "copy.db"
         self.tool("openagentinboxd", "snapshot", self.data / "console.sqlite", copy)
@@ -988,11 +988,20 @@ class ProductContracts(unittest.TestCase):
             folder.mkdir(mode=0o700)
             (folder / "console.sqlite").write_bytes(copy.read_bytes())
             with contextlib.closing(sqlite3.connect(folder / "console.sqlite")) as db:
+                # The service reads tables and columns only; triggers and views would block a rename.
+                found = "SELECT type, name FROM sqlite_master WHERE type IN ('trigger', 'view')"
+                for kind, name in db.execute(found).fetchall():
+                    db.execute(f'DROP {kind.upper()} "{name}"')
                 for change in changes:
                     db.execute(change)
                 db.commit()
             return folder
-        read = {"agents": ("key", "name"), "mailbox_ids": ("id", "box"), "addresses": ("address", "box", "current")}
+        read = {"agents": ("key", "name"), "mailbox_ids": ("id", "box"), "addresses": ("address", "box", "current"),
+                "messages": ("seq", "id", "sender", "subject", "body", "created_text", "parent_id", "conversation_id",
+                             "record_json"),
+                "deliveries": ("seq", "seat", "answered_at"),
+                "mail_receipts": ("id", "seat", "opened", "replied", "state", "due"),
+                "message_readers": ("id", "seat"), "thread_members": ("seq", "root"), "email_outbox": ("id", "state")}
         for table, columns in read.items():
             for column in columns:
                 change = f'ALTER TABLE "{table}" RENAME COLUMN "{column}" TO "{column}_old"'
