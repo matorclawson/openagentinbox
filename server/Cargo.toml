@@ -1,0 +1,25 @@
+[package]
+name = "openagentinbox-read-service"
+version = "0.14.0"
+edition = "2021"
+rust-version = "1.100"
+publish = false
+description = "A read-only service on the OpenAgentInbox store: whoami, peek and export"
+
+[[bin]]
+name = "openagentinbox-read"
+path = "src/main.rs"
+
+[dependencies]
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
+sha2 = "0.10"
+tokio = { version = "1", features = ["net", "rt", "time"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
