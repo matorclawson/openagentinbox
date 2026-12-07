@@ -307,6 +307,73 @@ pub fn holds_notice(lines: &[PaneLine]) -> bool {
     text.trim_matches(char::is_whitespace).starts_with(NOTICE_PREFIX.trim())
 }
 
+/// The line typed for a notice: the prefix, and the notice on one line.
+pub fn notice_line(notice: &str) -> String {
+    format!("{NOTICE_PREFIX}{}", notice.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// Why a wake was not made: the refusal reason the listener reports, and a fixed marker.
+#[derive(Debug, PartialEq)]
+pub struct Refusal {
+    pub reason: &'static str,
+    pub detail: &'static str,
+}
+
+/// What to do first, from the screen: type the line, or only press Enter for a notice that is still
+/// waiting in the input (it is never typed twice).
+#[derive(Debug, PartialEq)]
+pub enum First {
+    Type,
+    PressOnly,
+}
+
+pub fn before_typing(lines: &[PaneLine], line: &str) -> Result<First, Refusal> {
+    if let Some((reason, detail)) = refused(lines) {
+        return Err(Refusal { reason, detail });
+    }
+    match input(lines, line) {
+        Input::NoPrompt => Err(Refusal { reason: "busy", detail: "no input box recognized" }),
+        Input::OtherText => Err(Refusal { reason: "busy", detail: "text at the prompt" }),
+        Input::OurNotice => Ok(First::PressOnly),
+        Input::Empty => Ok(First::Type),
+    }
+}
+
+/// Whether Enter may be pressed: the box holds the notice and nothing else, and nothing has come up
+/// on the screen since.
+pub fn may_press(lines: &[PaneLine], line: &str) -> bool {
+    refused(lines).is_none() && input(lines, line) == Input::OurNotice
+}
+
+/// What the screen says after Enter.
+#[derive(Debug, PartialEq)]
+pub enum After {
+    /// The harness took it.
+    Taken,
+    /// The notice is still in the input and nothing is wrong: press again after the next wait.
+    StillWaiting,
+    /// It was not submitted, for this fixed reason.
+    NotSubmitted(&'static str),
+}
+
+pub fn after_enter(lines: &[PaneLine], line: &str) -> After {
+    if working(&foot(lines)) {
+        return After::Taken;
+    }
+    if input(lines, line) == Input::OurNotice {
+        return match refused(lines) {
+            Some(_) => After::NotSubmitted("typed, then the screen refused"),
+            None => After::StillWaiting,
+        };
+    }
+    // A notice still on the prompt line with more around it is theirs to send; otherwise it was taken.
+    if holds_notice(lines) {
+        After::NotSubmitted("text added after the notice")
+    } else {
+        After::Taken
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -403,5 +470,129 @@ mod tests {
         assert!(holds_notice(&lines(&claude("❯ [mail] 1 new: x and more"))));
         assert!(!holds_notice(&lines(&claude("❯ "))));
         assert!(!holds_notice(&lines("nothing\n")));
+    }
+
+    // ---- The Go adapter's cases, on the screens they use. ----
+
+    fn boxed(rows: &str) -> String {
+        format!("output\n──────────────\n❯ {rows}\n──────────────\n  footer\n")
+    }
+
+    fn unboxed(rows: &str) -> String {
+        format!("output\n\n› {rows}\n\n  model · folder\n  hints\n")
+    }
+
+    const LINE: &str = "[mail] 1 new: client inbox";
+
+    #[test]
+    fn go_cases_nothing_is_typed_into_a_pane_that_cannot_take_it() {
+        let cases: Vec<(String, &str)> = vec![
+            (format!("✻ Working (3s · esc to interrupt)\n{}", boxed("")), "busy"),
+            ("Do you want to proceed?\n❯ 1. Yes\n".into(), "busy"),
+            (format!("Please run /login\n{}", boxed("")), "blocked"),
+            (boxed("half a sentence"), "busy"),
+            (unboxed("\x1b[2msuggested\x1b[0m typed"), "busy"),
+            (unboxed("\x1b[7man entry in a menu\x1b[0m"), "busy"),
+            (boxed("[mail] 1 new: client inbox and my own words"), "busy"),
+            (boxed("[mail] a different line"), "busy"),
+            (boxed("\n  words on the next row"), "busy"),
+            (boxed("\n"), "busy"),
+            (boxed("\x1b[2msuggested\x1b[0m\n  words on the next row"), "busy"),
+            (boxed("[mail] 1 new: client inbox\n  and a row of my own"), "busy"),
+            (boxed("\n  ────────────── and mine"), "busy"),
+            (boxed("\n──────────────\n  and mine"), "busy"),
+            (boxed("\n  ──────────────\n  and mine"), "busy"),
+            (boxed("words\n  ──────────────\n  ❯ "), "busy"),
+            ("──────────────\n❯ \n──────────── and mine\n".into(), "busy"),
+            ("──────────────\n❯ \n────────────\n  footer\n".into(), "busy"),
+            ("───── name ─────\n❯ \n──────────────\n".into(), "busy"),
+            ("──────────────\n  ❯ \n──────────────\n".into(), "busy"),
+            ("──────────────\n❯ \n──────────────\n  a\n  b\n  c\n  d\n  e\n".into(), "busy"),
+            (unboxed("\n  words on the next row"), "busy"),
+            (unboxed("\n\n  words after an empty row"), "busy"),
+            (unboxed("[mail] 1 new: client inbox\n  and a row of my own"), "busy"),
+            ("$ a shell with no prompt sign\n".into(), "busy"),
+            ("❯\n".into(), "busy"),
+            ("──────────────\n❯\n".into(), "busy"),
+            ("output\n\n›\n".into(), "busy"),
+        ];
+        for (text, reason) in cases {
+            match before_typing(&screen(&text), LINE) {
+                Err(r) => assert_eq!(r.reason, reason, "{text:?}"),
+                Ok(first) => panic!("{text:?}: {first:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn go_cases_an_empty_prompt_is_typed_at() {
+        let cases = [
+            boxed(""),
+            boxed(" "),
+            boxed("\x1b[2mTry this\x1b[0m"),
+            boxed("\x1b[2ma suggestion long enough\x1b[0m\n  \x1b[2mto wrap\x1b[0m"),
+            "──────────────\n\x1b[38;5;246m❯ \x1b[39m\n──────────────\n".to_string(),
+            unboxed("\x1b[2mAsk for anything\x1b[0m"),
+            format!("❯ [mail] 9 new: sent before\nanswered\n{}", boxed("")),
+        ];
+        for text in cases {
+            assert_eq!(before_typing(&screen(&text), LINE), Ok(First::Type), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn go_cases_nothing_is_pressed_once_the_screen_has_changed() {
+        let notice = |t: String| t.replace("NOTICE", LINE);
+        let cases = [
+            ("a question", format!("Do you want to proceed?\n{}", boxed("NOTICE"))),
+            ("a turn", format!("esc to interrupt\n{}", boxed("NOTICE"))),
+            ("words after it", boxed("NOTICE and mine")),
+            ("a row below it", boxed("NOTICE\n  and mine")),
+            ("an empty row below", boxed("NOTICE\n")),
+            ("a typed rule", boxed("NOTICE\n  ──────────────\n  and mine")),
+            ("a typed edge", "──────────────\n❯ NOTICE\n──────────── and mine\n".to_string()),
+            ("other words", boxed("mine")),
+            ("no box any longer", "something else\n".to_string()),
+        ];
+        for (name, after) in cases {
+            assert!(!may_press(&screen(&notice(after)), LINE), "{name}");
+        }
+        // And the screen the fake harness leaves after the typing is one Enter may be pressed on.
+        assert!(may_press(&screen(&notice(boxed("NOTICE"))), LINE));
+    }
+
+    #[test]
+    fn go_cases_the_notice_is_typed_once_and_then_only_enter_is_pressed() {
+        assert_eq!(notice_line("2 new:\nclient inbox"), "[mail] 2 new: client inbox");
+        // Still waiting, wrapped by a narrow pane, with a newer count: only Enter.
+        let wrapped = boxed("[mail] 2 new: cli\n  ent inbox");
+        assert_eq!(before_typing(&screen(&wrapped), "[mail] 3 new: client inbox"), Ok(First::PressOnly));
+        // After Enter: taken when the harness works, still waiting when the notice stays.
+        assert_eq!(after_enter(&screen(&format!("esc to interrupt\n{}", boxed(""))), LINE), After::Taken);
+        assert_eq!(after_enter(&screen(&boxed(LINE)), LINE), After::StillWaiting);
+        assert_eq!(after_enter(&screen(&boxed("")), LINE), After::Taken);
+        assert_eq!(after_enter(&screen(&boxed(&format!("{LINE} and mine"))), LINE), After::NotSubmitted("text added after the notice"));
+    }
+
+    #[test]
+    fn go_cases_the_whole_input_box_is_read() {
+        let l = "[mail] 1 new: x";
+        let cases: Vec<(String, Input)> = vec![
+            (format!("❯ [mail] 1 new: x\nanswered\n{}", boxed("")), Input::Empty),
+            (boxed(" [mail] 7 new: x"), Input::OurNotice),
+            (unboxed("[mail] 100+ new: x"), Input::OurNotice),
+            (boxed("half a sentence"), Input::OtherText),
+            (boxed("[mail] 1 new: x\n──────────────"), Input::NoPrompt),
+            (boxed("[mail] 1 new: x\n  and more"), Input::OtherText),
+            ("nothing here".into(), Input::NoPrompt),
+            ("❯ [mail] 1 new: x".into(), Input::NoPrompt),
+            (unboxed("x\n\n  after an empty row"), Input::NoPrompt),
+            ("output\n\n› \n\n  a\n  b\n  c\n  d".into(), Input::NoPrompt),
+            ("output\n\n› \n\nnot a footer".into(), Input::NoPrompt),
+        ];
+        for (text, want) in cases {
+            let read: Vec<PaneLine> = text.trim_end_matches('\n').split('\n').map(read_line).collect();
+            assert_eq!(input(&read, l), want, "{text:?}");
+        }
     }
 }
