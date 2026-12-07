@@ -732,6 +732,23 @@ class ProductContracts(unittest.TestCase):
         self.assertTrue(refused["isError"])
         respelled = rpc(dict(call, params={"name": "inbox", "arguments": {"Before": ""}}))["result"]
         self.assertTrue(respelled["isError"])
+
+        # Every tool takes its arguments as its schema spells them, and no other way.
+        def tool(name, arguments, **options):
+            return rpc(dict(call, params={"name": name, "arguments": arguments}), **options)["result"]
+        for name, arguments in (("inbox", {"before": ""}), ("sent", {}), ("threads", {"folder": "inbox"}), ("alerts", {})):
+            self.assertFalse(tool(name, arguments)["isError"], name)
+        letter = {"to": "editor", "subject": "Names", "body": "as spelled",
+                  "key": "22222222-0000-4000-8000-000000000001", "intent": "request"}
+        self.assertTrue(tool("send", {k.title(): v for k, v in letter.items()}, seat="writer")["isError"])
+        sent = tool("send", letter, seat="writer")
+        self.assertFalse(sent["isError"], sent)
+        mid = json.loads(sent["content"][0]["text"])["id"]
+        for name in ("read", "receipt"):
+            self.assertTrue(tool(name, {"ID": mid})["isError"], name)
+            self.assertFalse(tool(name, {"id": mid})["isError"], name)
+        self.assertTrue(tool("request", {"Id": mid, "Action": "accept"})["isError"])
+        self.assertFalse(tool("request", {"id": mid, "action": "accept"})["isError"])
         answered = rpc(dict(call, params={"name": "whoami", "arguments": {}}))["result"]
         self.assertFalse(answered["isError"])
         self.assertEqual(json.loads(answered["content"][0]["text"])["name"], "editor")

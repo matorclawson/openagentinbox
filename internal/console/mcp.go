@@ -117,7 +117,11 @@ func (s *server) agentTool(r *http.Request, actor string, p mcprpc.Call) (any, e
 		}
 		return s.mailboxIdentity(actor)
 	case "threads":
-		var args struct{ Folder, Root, Before string }
+		var args struct {
+			Folder string `json:"folder"`
+			Root   string `json:"root"`
+			Before string `json:"before"`
+		}
 		if mcprpc.Decode(raw, &args) != nil {
 			return nil, bad
 		}
@@ -126,7 +130,9 @@ func (s *server) agentTool(r *http.Request, actor string, p mcprpc.Call) (any, e
 		req.SetPathValue("root", args.Root)
 		return s.threads(nil, req)
 	case "inbox", "sent":
-		var args struct{ Before string }
+		var args struct {
+			Before string `json:"before"`
+		}
 		if mcprpc.Decode(raw, &args) != nil {
 			return nil, bad
 		}
@@ -134,7 +140,9 @@ func (s *server) agentTool(r *http.Request, actor string, p mcprpc.Call) (any, e
 		req.URL.RawQuery = url.Values{"before": {args.Before}, "folder": {p.Name}}.Encode()
 		return s.list(nil, req)
 	case "read":
-		var args struct{ ID string }
+		var args struct {
+			ID string `json:"id"`
+		}
 		if mcprpc.Decode(raw, &args) != nil || args.ID == "" {
 			return nil, bad
 		}
@@ -142,7 +150,9 @@ func (s *server) agentTool(r *http.Request, actor string, p mcprpc.Call) (any, e
 		req.SetPathValue("id", args.ID)
 		return s.detail(nil, req)
 	case "receipt":
-		var args struct{ ID string }
+		var args struct {
+			ID string `json:"id"`
+		}
 		if mcprpc.Decode(raw, &args) != nil || args.ID == "" {
 			return nil, bad
 		}
@@ -153,10 +163,30 @@ func (s *server) agentTool(r *http.Request, actor string, p mcprpc.Call) (any, e
 		req.URL.Path = "/api/agent/alerts"
 		return s.alerts(nil, req)
 	case "request":
+		// The route's own decoder takes any spelling, so the names are judged here first.
+		if mcprpc.Decode(raw, &struct {
+			ID     string `json:"id"`
+			Action string `json:"action"`
+			Until  int64  `json:"until"`
+		}{}) != nil {
+			return nil, bad
+		}
 		req.URL.Path = "/api/agent/request"
 		req.Body = io.NopCloser(bytes.NewReader(raw))
 		return s.requestAction(nil, req)
 	case "send":
+		if mcprpc.Decode(raw, &struct {
+			To       string `json:"to"`
+			Subject  string `json:"subject"`
+			Body     string `json:"body"`
+			Key      string `json:"key"`
+			Intent   string `json:"intent"`
+			ReplyTo  string `json:"replyTo"`
+			FileName string `json:"fileName"`
+			FileData []byte `json:"fileData"`
+		}{}) != nil {
+			return nil, bad
+		}
 		req.URL.Path = "/api/agent/send"
 		req.Body = io.NopCloser(bytes.NewReader(raw))
 		return s.send(nil, req)
