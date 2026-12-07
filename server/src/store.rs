@@ -27,6 +27,10 @@ const COLUMNS: &[(&str, &[&str])] = &[
         ],
     ),
     ("deliveries", &["seq", "seat", "answered_at"]),
+    ("mail_receipts", &["id", "seat", "opened", "replied", "state", "due"]),
+    ("message_readers", &["id", "seat"]),
+    ("thread_members", &["seq", "root"]),
+    ("email_outbox", &["id", "state"]),
 ];
 
 /// Refuses a connection to a store that lacks a table or column a read needs.
@@ -131,7 +135,11 @@ mod tests {
             // Every table, but one column a read needs is missing.
             let c = Connection::open(&path).unwrap();
             c.execute_batch(
-                "CREATE TABLE agents(name TEXT);
+                "CREATE TABLE mail_receipts(id TEXT, seat TEXT, opened INTEGER, replied INTEGER, state TEXT, due INTEGER);
+                 CREATE TABLE message_readers(id TEXT, seat TEXT);
+                 CREATE TABLE thread_members(seq INTEGER, root TEXT);
+                 CREATE TABLE email_outbox(id TEXT, state TEXT);
+                 CREATE TABLE agents(name TEXT);
                  CREATE TABLE mailbox_ids(id TEXT, box TEXT);
                  CREATE TABLE addresses(address TEXT, box TEXT, current INTEGER);
                  CREATE TABLE messages(seq INTEGER, id TEXT, sender TEXT, subject TEXT, body BLOB, created_text TEXT, parent_id TEXT, conversation_id TEXT, record_json TEXT);
