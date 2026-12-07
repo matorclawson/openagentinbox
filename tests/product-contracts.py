@@ -850,6 +850,130 @@ class ProductContracts(unittest.TestCase):
         backup("restore-drill", *common, "-drill-id", "drill2", "-receipt", unverified, "-identity", identity, ok=False)
         self.assertEqual(log(), drilled)
 
+    # The read-only service (docs/design/read-service.md) beside the daemon, on the daemon's own store.
+    def read_service(self, data=None):
+        """Start openagentinbox-read on the daemon's variables and a port of its own. Returns its origin and
+        instance, or None if the process ended before it answered."""
+        binary = self.candidate / "openagentinbox-read"
+        if not binary.exists():
+            self.skipTest("openagentinbox-read is not in OAI_BIN_DIR yet")
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        origin, instance = f"http://127.0.0.1:{port}", str(uuid4())
+        env = dict(self.env, INBOX_PORT=str(port), INBOX_ORIGIN=origin, INBOX_DEPLOY_INSTANCE=instance,
+                   INBOX_DATA=str(data or self.data))
+        process = subprocess.Popen([binary, "serve"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        def stop():
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+        self.addCleanup(stop)
+        for _ in range(200):
+            if process.poll() is not None:
+                return None
+            try:
+                if self.fetch(origin, "/api/health")[0] == 200:
+                    return origin, instance, stop
+            except URLError:
+                pass
+            time.sleep(.05)
+        self.fail("openagentinbox-read never answered and never exited")
+
+    def fetch(self, origin, path, seat=None, method="GET"):
+        headers = {"Origin": origin}
+        if seat:
+            headers["Authorization"] = "Bearer " + self.tokens[seat]
+        request = Request(origin + path, b"{}" if method == "POST" else None, headers, method=method)
+        try:
+            response = build_opener(ProxyHandler({})).open(request, timeout=6)
+        except HTTPError as exc:
+            response = exc
+        with response:
+            return response.status, response.headers, response.read()
+
+    def store_state(self):
+        """Every table's rows and the bytes of the store files that hold data, read without writing (no checkpoint).
+        A reader may leave an empty -wal and a -shm index beside a WAL store; neither holds data."""
+        files = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(self.data.glob("console.sqlite*"))
+                 if not p.name.endswith("-shm") and p.stat().st_size > 0}
+        uri = "file:" + str(self.data / "console.sqlite") + "?mode=ro"
+        with contextlib.closing(sqlite3.connect(uri, uri=True)) as db:
+            names = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")]
+            rows = {n: sorted(db.execute(f'SELECT * FROM "{n}"').fetchall(), key=repr) for n in names}
+        return files, rows
+
+    def test_read_service_answers_beside_a_running_daemon(self):
+        mid = self.http("agent/send", "writer", self.letter())[0]["id"]
+        started = self.read_service()
+        self.assertIsNotNone(started, "openagentinbox-read exited instead of serving the daemon's store")
+        origin, instance, _ = started
+        status, _, body = self.fetch(origin, "/api/health")
+        health = json.loads(body)
+        self.assertEqual((status, health["product"], health["instance"]), (200, "openagentinbox", instance))
+        self.assertIn("version", health)
+        self.assertEqual(health["setup"], self.http("health")[0]["setup"])
+        status, headers, _ = self.fetch(origin, "/api/no-such-route")
+        self.assertEqual((status, headers.get_content_type()), (404, "text/plain"))
+        status, headers, _ = self.fetch(origin, "/api/health", method="POST")
+        self.assertEqual(status, 405)
+        self.assertIn("GET", headers["Allow"])
+        # whoami answers for the same mailbox as the daemon (no mail domain is set in this fixture).
+        status, _, body = self.fetch(origin, "/api/agent/whoami", seat="editor")
+        own = self.http("agent/whoami", "editor")[0]
+        fields = ("mailbox_id", "name", "original_address")
+        self.assertEqual((status, {k: json.loads(body)[k] for k in fields}), (200, {k: own[k] for k in fields}))
+        self.assertEqual(self.fetch(origin, "/api/agent/whoami")[0], 401)
+        # It keeps answering while the daemon takes a burst of sends on the same store.
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            sends = [pool.submit(self.http, "agent/send", "writer", self.letter()) for _ in range(40)]
+            reads = [self.fetch(origin, "/api/agent/whoami", seat="editor")[0] for _ in range(40)]
+            for send in sends:
+                send.result()
+        self.assertEqual(set(reads), {200})
+        self.assertEqual(self.http("agent/message/" + mid, "editor")[0]["id"], mid)
+
+    def test_read_service_writes_nothing_and_reads_a_fenced_store(self):
+        self.http("agent/send", "writer", self.letter())
+        self.stop()
+        before = self.store_state()
+        started = self.read_service()
+        self.assertIsNotNone(started, "openagentinbox-read did not start on a stopped daemon's store")
+        origin, _, stop = started
+        for seat in ("writer", "editor", None):
+            self.fetch(origin, "/api/agent/whoami", seat=seat)
+        self.fetch(origin, "/api/health")
+        stop()
+        self.assertEqual(self.store_state(), before)
+        # A fenced store (moved elsewhere) is still readable, and stays unchanged.
+        self.tool("openagentinbox-store-admin", "-db", self.data / "console.sqlite", "-fence", "moved-to-B")
+        fenced = self.store_state()
+        started = self.read_service()
+        self.assertIsNotNone(started, "openagentinbox-read did not start on a fenced store")
+        origin, _, stop = started
+        self.assertEqual(self.fetch(origin, "/api/health")[0], 200)
+        self.fetch(origin, "/api/agent/whoami", seat="editor")
+        stop()
+        self.assertEqual(self.store_state(), fenced)
+
+    def test_read_service_refuses_a_store_without_its_tables(self):
+        self.stop()
+        copy = self.root / "copy.db"
+        self.tool("openagentinboxd", "snapshot", self.data / "console.sqlite", copy)
+        for table in ("owner", "agents", "mailbox_ids", "addresses", "messages", "deliveries"):
+            broken = self.root / ("without-" + table)
+            broken.mkdir(mode=0o700)
+            (broken / "console.sqlite").write_bytes(copy.read_bytes())
+            with contextlib.closing(sqlite3.connect(broken / "console.sqlite")) as db:
+                db.execute(f'DROP TABLE "{table}"')
+                db.commit()
+            self.assertIsNone(self.read_service(data=broken), f"openagentinbox-read served a store without {table}")
+        self.assertIsNone(self.read_service(data=self.root / "absent"), "openagentinbox-read served no store")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
