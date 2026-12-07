@@ -482,6 +482,47 @@ class ProductContracts(unittest.TestCase):
         self.http("agent/notice?after=-1", "editor", expected=400)
         self.assertEqual(self.http("agent/receipt/" + mid, "editor")[0]["opened"], 0)
 
+    def test_a_seat_holds_eight_watchers_and_the_ninth_is_refused(self):
+        self.cutover()  # with OAI_REFERENCE_BIN_DIR, the candidate daemon answers, not the one that set up the store
+        def watch(seat, after, timeout):
+            request = Request(f"{self.origin}/api/agent/watch?after={after}",
+                              headers={"Origin": self.origin, "Authorization": "Bearer " + self.tokens[seat]})
+            try:
+                with build_opener(ProxyHandler({})).open(request, timeout=timeout) as response:
+                    return response.status, json.load(response)
+            except HTTPError as exc:
+                with exc:
+                    return exc.code, None
+            except (TimeoutError, URLError):
+                return None, None  # admitted and still waiting when the client gave up
+        self.http("agent/send", "writer", self.letter())
+        self.http("agent/send", "editor", self.letter(to="writer"))
+        status, body = watch("editor", 0, 6)
+        self.assertEqual((status, body["name"]), (200, "editor"))
+        latest = body["cursor"]
+        self.assertGreater(latest, 0)
+        for bad in ("-1", "x", ""):
+            self.assertEqual(watch("editor", bad, 6)[0], 400)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=9) as pool:
+            # Nine waiters at once: whichever arrives last is refused, the other eight wait.
+            waiters = [pool.submit(watch, "editor", latest, 30) for _ in range(9)]
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline and not any(f.done() for f in waiters):
+                time.sleep(0.05)
+            time.sleep(0.5)  # a second refusal, if there were one, would arrive as fast as the first
+            refused = [f.result() for f in waiters if f.done()]
+            self.assertEqual([status for status, _ in refused], [429], "exactly one of nine waiters on one seat is refused")
+            held = [f for f in waiters if not f.done()]
+            # The limit is per seat: another seat is still served.
+            self.assertEqual(watch("writer", 0, 6)[0], 200)
+            # A commit wakes every waiter with a cursor past the one it waited on.
+            self.http("agent/send", "writer", self.letter())
+            woken = [f.result(timeout=10) for f in held]
+        self.assertEqual(len(woken), 8)
+        self.assertTrue(all(status == 200 and body["cursor"] > latest for status, body in woken), woken)
+        # The slots are released: the seat is served again.
+        self.assertEqual(watch("editor", 0, 6)[0], 200)
+
     def test_external_send_requires_separate_grant(self):
         self.cutover()
         msg = self.letter(to="human@outside.example")
