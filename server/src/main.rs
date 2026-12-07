@@ -3,6 +3,7 @@
 
 mod config;
 mod export;
+mod identity;
 mod json;
 mod peek;
 mod server;
