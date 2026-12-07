@@ -5,8 +5,48 @@ use rusqlite::{Connection, OpenFlags};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
-/// The tables a read needs. A file without them is not a store this service can serve.
-const TABLES: &[&str] = &["owner", "agents", "mailbox_ids", "addresses", "messages", "deliveries"];
+/// The tables and columns a read needs. The daemon numbers no schema versions: its migrations are detected,
+/// so a store this service cannot read is recognised by what it lacks. Extra tables and columns are ignored.
+const COLUMNS: &[(&str, &[&str])] = &[
+    ("owner", &[]),
+    ("agents", &["name", "key"]),
+    ("mailbox_ids", &["id", "box"]),
+    ("addresses", &["address", "box", "current"]),
+    (
+        "messages",
+        &[
+            "seq",
+            "id",
+            "sender",
+            "subject",
+            "body",
+            "created_text",
+            "parent_id",
+            "conversation_id",
+            "record_json",
+        ],
+    ),
+    ("deliveries", &["seq", "seat", "answered_at"]),
+];
+
+/// Refuses a connection to a store that lacks a table or column a read needs.
+fn verify(c: &Connection) -> rusqlite::Result<()> {
+    let mut query = c.prepare("SELECT name FROM pragma_table_info(?)")?;
+    for (table, columns) in COLUMNS {
+        let found = query
+            .query_map([table], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if found.is_empty() {
+            return Err(rusqlite::Error::ModuleError(format!("the store has no {table} table")));
+        }
+        if let Some(missing) = columns.iter().find(|c| !found.iter().any(|f| f == *c)) {
+            return Err(rusqlite::Error::ModuleError(format!(
+                "the store's {table} table has no {missing} column"
+            )));
+        }
+    }
+    Ok(())
+}
 
 #[derive(Clone)]
 pub struct Store {
@@ -32,7 +72,7 @@ impl Store {
         Store { path: path.into() }
     }
 
-    /// A new read-only connection. One per request: opening is cheap and keeps a read from outliving it.
+    /// A new read-only connection, verified. One per request: opening is cheap and keeps a read from outliving it.
     pub fn open(&self) -> rusqlite::Result<Connection> {
         let c = Connection::open_with_flags(
             &self.path,
@@ -40,22 +80,13 @@ impl Store {
         )?;
         c.busy_timeout(std::time::Duration::from_secs(5))?;
         c.pragma_update(None, "query_only", true)?;
+        verify(&c)?;
         Ok(c)
     }
 
-    /// Refuses to start on a file that lacks the tables a read needs.
+    /// Refuses to start on a file that is not a store this service can read.
     pub fn check(&self) -> Result<()> {
-        let c = self.open().map_err(|e| format!("cannot open the store: {e}"))?;
-        for table in TABLES {
-            let found: i64 = c.query_row(
-                "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",
-                [table],
-                |r| r.get(0),
-            )?;
-            if found == 0 {
-                return Err(format!("the store has no {table} table").into());
-            }
-        }
+        self.open().map_err(|e| format!("cannot use the store: {e}"))?;
         Ok(())
     }
 
@@ -98,6 +129,22 @@ mod tests {
             c.execute("CREATE TABLE owner(id INTEGER)", []).unwrap();
         }
         assert!(Store::new(&path).check().is_err());
+        {
+            // Every table, but one column a read needs is missing.
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch(
+                "CREATE TABLE agents(name TEXT);
+                 CREATE TABLE mailbox_ids(id TEXT, box TEXT);
+                 CREATE TABLE addresses(address TEXT, box TEXT, current INTEGER);
+                 CREATE TABLE messages(seq INTEGER, id TEXT, sender TEXT, subject TEXT, body BLOB, created_text TEXT, parent_id TEXT, conversation_id TEXT, record_json TEXT);
+                 CREATE TABLE deliveries(seq INTEGER, seat TEXT, answered_at INTEGER);",
+            )
+            .unwrap();
+        }
+        let refused = Store::new(&path).check().unwrap_err().to_string();
+        assert!(refused.contains("no key column"), "{refused}");
+        Connection::open(&path).unwrap().execute("ALTER TABLE agents ADD COLUMN key TEXT", []).unwrap();
+        assert!(Store::new(&path).check().is_ok());
         assert!(Store::new(&dir.join("missing.sqlite")).check().is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
