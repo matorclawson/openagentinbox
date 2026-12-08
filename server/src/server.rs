@@ -237,11 +237,17 @@ pub fn serve(config: Config, store: Store) -> Result<()> {
         instance: config.instance,
         email: crate::identity::Email::from_env(),
     });
+    let listener = std::net::TcpListener::bind((config.listen.as_str(), config.port))?;
+    run(listener, state)
+}
+
+fn run(listener: std::net::TcpListener, state: Arc<State>) -> Result<()> {
+    listener.set_nonblocking(true)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
     runtime.block_on(async move {
-        let listener = TcpListener::bind((config.listen.as_str(), config.port)).await?;
+        let listener = TcpListener::from_std(listener)?;
         loop {
             let (stream, _) = listener.accept().await?;
             let state = state.clone();
@@ -258,4 +264,68 @@ pub fn serve(config: Config, store: Store) -> Result<()> {
             });
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::{SocketAddr, TcpStream};
+
+    fn send(address: SocketAddr, path: &str) -> TcpStream {
+        let mut s = TcpStream::connect(address).unwrap();
+        write!(
+            s,
+            "GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        s
+    }
+
+    fn answer(mut s: TcpStream, within: Duration) -> std::io::Result<String> {
+        s.set_read_timeout(Some(within))?;
+        let mut out = String::new();
+        s.read_to_string(&mut out)?;
+        Ok(out)
+    }
+
+    #[test]
+    fn a_waiting_read_does_not_stall_other_requests() {
+        let dir = std::env::temp_dir().join(format!("oai-read-busy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("console.sqlite");
+        let writer = rusqlite::Connection::open(&path).unwrap();
+        for (table, columns) in crate::store::COLUMNS {
+            let columns = if columns.is_empty() {
+                "x".to_string()
+            } else {
+                columns.join(",")
+            };
+            writer
+                .execute_batch(&format!("CREATE TABLE {table}({columns})"))
+                .unwrap();
+        }
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let state = Arc::new(State {
+            store: Store::new(&path),
+            instance: "test".into(),
+            email: crate::identity::Email::default(),
+        });
+        std::thread::spawn(move || run(listener, state));
+
+        // Outside WAL mode an exclusive writer makes every read wait for it.
+        writer.execute_batch("BEGIN EXCLUSIVE").unwrap();
+        let waiting = send(address, "/api/health");
+        std::thread::sleep(Duration::from_millis(300));
+        let other = answer(send(address, "/nothing-here"), Duration::from_secs(2));
+        writer.execute_batch("ROLLBACK").unwrap();
+        let held = answer(waiting, Duration::from_secs(10));
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let other = other.expect("an unrelated request waited behind a database read");
+        assert!(other.starts_with("HTTP/1.1 404"), "{other}");
+        let held = held.unwrap();
+        assert!(held.starts_with("HTTP/1.1 200"), "{held}");
+    }
 }
