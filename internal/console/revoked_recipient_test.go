@@ -54,12 +54,17 @@ func TestSendToRevokedAgentIsRefused(t *testing.T) {
 	check(err)
 	_, err = s.db.Exec("UPDATE agents SET key=NULL WHERE name='retired'")
 	check(err)
+	// A rename leaves the old address pointing at the same mailbox.
+	_, err = s.db.Exec("UPDATE addresses SET current=0 WHERE address='retired'; INSERT INTO addresses VALUES('renamed','retired',1)")
+	check(err)
 
 	before := rows()
-	for _, intent := range []string{"fyi", "request", "urgent"} {
-		var refused failure
-		if _, err := send("retired", intent, uuid.NewString()); !errors.As(err, &refused) || refused.code != 410 {
-			t.Errorf("%s to a revoked agent: %v, want status 410", intent, err)
+	for _, to := range []string{"retired", "renamed"} {
+		for _, intent := range []string{"fyi", "request", "urgent"} {
+			var refused failure
+			if _, err := send(to, intent, uuid.NewString()); !errors.As(err, &refused) || refused.code != 410 {
+				t.Errorf("%s to a revoked agent as %s: %v, want status 410", intent, to, err)
+			}
 		}
 	}
 	if after := rows(); after != before {

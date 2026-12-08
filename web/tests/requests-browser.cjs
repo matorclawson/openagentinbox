@@ -145,6 +145,8 @@ async function freePort() {
         headers: { "Content-Type": "application/json", Origin: url, Authorization: "Bearer " + tokens[name] } });
       if (r.status !== 200) throw Error("listener report for " + name + ": " + r.status);
     };
+    // The browser's clock runs ten minutes ahead from here: a check's age must come from the server's.
+    await page.evaluate(() => { const real = Date.now; Date.now = () => real() + 600000; });
     await report("worker", "available");
     await report("fresh", "available");
     await page.getByText("Seat listener checks").click();
@@ -157,6 +159,7 @@ async function freePort() {
     aged.close();
     await page.getByText(/^fresh · busy · /).waitFor(slow);
     await page.getByText(/^worker · Offline · /).waitFor(slow);
+    if (shots) await page.screenshot({ path: path.join(shots, "activity-listener-checks.png"), fullPage: true });
     // The listener-and-delivery lines stay on the page, and a mobile width does not overflow.
     await page.setViewportSize({ width: 390, height: 844 });
     if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw Error("the activity page overflows at 390 px");
