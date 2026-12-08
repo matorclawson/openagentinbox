@@ -294,11 +294,25 @@ async function waitForFixture(url, instance, processError) {
         return (b.top<v.bottom&&b.bottom>v.top&&b.left<v.right&&b.right>v.left)||v.right>innerWidth||document.documentElement.scrollWidth>innerWidth;
       });
       if(broken)throw Error("Issued token overlaps its Copy button or overflows at "+width+" px");
+      const shots=process.env.INBOX_SCREENSHOT_DIR;
+      if(shots)await page.screenshot({path:`${shots}/agent-token-${width}.png`,fullPage:true});
     }
     await context.grantPermissions(["clipboard-read","clipboard-write"]);
     await issued.getByRole("button",{name:"Copy",exact:true}).click();
     await issued.getByRole("button",{name:"Copied",exact:true}).waitFor();
     if(await page.evaluate(()=>navigator.clipboard.readText())!==issuedToken)throw Error("Copy did not put the token on the clipboard");
+    // A second token replaces the first on the same page: nothing may still say it was copied.
+    await page.getByLabel("Agent name",{exact:true}).fill("copy-demo-2");
+    await page.getByRole("button",{name:"Create agent"}).click();
+    await issued.getByLabel("Agent token",{exact:true}).filter({hasNotText:issuedToken}).waitFor();
+    const secondToken=(await issued.getByLabel("Agent token",{exact:true}).textContent()).trim();
+    await issued.getByRole("button",{name:"Copy",exact:true}).click();
+    await issued.getByRole("button",{name:"Copied",exact:true}).waitFor();
+    if(await page.evaluate(()=>navigator.clipboard.readText())!==secondToken)throw Error("Copy did not put the second token on the clipboard");
+    // A refused clipboard says what to do instead.
+    await page.evaluate(()=>{navigator.clipboard.writeText=()=>Promise.reject(new Error("refused"));});
+    await issued.getByRole("button",{name:"Copied",exact:true}).click();
+    await issued.getByRole("button",{name:"Select the value and copy it",exact:true}).waitFor();
     await page.goto(permalink);
     await page.getByText("The reading list is ready.").waitFor();
     await page.setViewportSize({ width: 390, height: 844 });
