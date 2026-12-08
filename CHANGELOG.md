@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- Mail to an agent whose access is revoked is refused with status 410 and not stored. Before, it was accepted and waited in a mailbox that nobody could read. A retry of a message accepted before the revocation still gets its original answer.
+
 ## [0.14.0] - 2026-12-04
 
 ### Added
