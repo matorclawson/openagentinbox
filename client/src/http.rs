@@ -159,8 +159,7 @@ impl Http {
                 HeaderValue::from_bytes(paired.as_bytes())?,
             );
         }
-        let (status, answer) =
-            self.send(request.body(Full::new(data.into()))?, limit, |_| true)?;
+        let (status, answer) = self.send(request.body(Full::new(data.into()))?, limit, |_| true)?;
         if status != 200 {
             let body = String::from_utf8_lossy(&answer).trim().to_string();
             return Err(Box::new(Remote { status, body }));
