@@ -123,3 +123,30 @@ func TestDeliveryWorkerExpiresOnlyWhenOn(t *testing.T) {
 		}
 	}
 }
+
+// Detached from the caller, the notices are still bounded: when the limit passes they are given up and logged,
+// and the requests stay closed. The limit fits inside the time a stopping server waits.
+func TestExpiryNoticesAreBounded(t *testing.T) {
+	if expiryNoticeLimit <= 0 || expiryNoticeLimit >= shutdownGrace {
+		t.Fatalf("notice limit %v must be positive and under the shutdown grace %v", expiryNoticeLimit, shutdownGrace)
+	}
+	s, db := expiryFixture(t)
+	defer func(limit time.Duration) { expiryNoticeLimit = limit }(expiryNoticeLimit)
+	expiryNoticeLimit = 0
+	var logged strings.Builder
+	previous := log.Writer()
+	defer log.SetOutput(previous)
+	log.SetOutput(&logged)
+	closed, err := s.expireStale(context.Background(), now(), true, "owner")
+	if err != nil || len(closed) != 1 {
+		t.Fatalf("closed %d: %v", len(closed), err)
+	}
+	if number(t, db, expiryNotices) != 0 || number(t, db, "SELECT count(*) FROM mail_receipts WHERE state='expired'") != 1 {
+		t.Fatal("past the limit: want the request closed and no notice")
+	}
+	for _, target := range []string{"boss", "worker"} {
+		if !strings.Contains(logged.String(), "expiry notice for "+target+": ") {
+			t.Fatalf("the notice given up for %s is not logged: %q", target, logged.String())
+		}
+	}
+}

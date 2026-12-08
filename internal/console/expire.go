@@ -24,6 +24,10 @@ var staleBatch = 5000
 
 const overdueShown = 500
 
+// expiryNoticeLimit bounds the sending of all notices of one run. It is shorter than shutdownGrace, which a
+// stopping server gives the requests in flight (a variable so a test can lower it).
+var expiryNoticeLimit = 10 * time.Second
+
 const (
 	expiredByAge   = "open more than 72 hours"
 	expiredRetired = "addressed to a seat that is retired"
@@ -110,8 +114,10 @@ func (s *server) expireStale(ctx context.Context, at int64, apply bool, actor st
 		return nil, err
 	}
 	log.Printf("expired %d stale requests (%s)", len(closed), actor)
-	// The requests are closed. A caller that leaves now must not take the notices with it.
-	ctx = context.WithoutCancel(ctx)
+	// The requests are closed. A caller that leaves now must not take the notices with it,
+	// but they may not outlast a stopping server either, so they share one time limit.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), expiryNoticeLimit)
+	defer cancel()
 	lines := map[string][]string{}
 	for _, v := range closed {
 		line := fmt.Sprintf("%s/messages/%s · to %s · %s · %d h old", s.origin, v.ID, v.Seat, v.Reason, v.AgeHours)
