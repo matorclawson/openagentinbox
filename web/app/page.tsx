@@ -688,8 +688,8 @@ export default function Home() {
                   <div className="issued-credential" role="group" aria-label="New agent token">
                     <p>
                       Copy this token to your harness now. It is shown once and
-                      disappears when you leave this page; to get another,
-                      revoke this agent and create it again.
+                      disappears when you leave this page; to get another, use
+                      Replace token on this agent below.
                     </p>
                     <CopyValue value={credential} label="Agent token" />
                   </div>
