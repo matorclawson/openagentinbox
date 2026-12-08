@@ -12,7 +12,10 @@ test("a seat that stopped checking in shows Offline, not its last mode", () => {
 });
 
 test("a snapshot is fetched again within 30 seconds, or sooner when something in it expires", () => {
-  assert.equal(snapshotExpiry(1_000_000, []), 1_030_000);
-  assert.equal(snapshotExpiry(1_000_000, [2_000_000]), 1_030_000);
-  assert.equal(snapshotExpiry(1_000_000, [1_010_000, 1_020_000]), 1_010_000);
+  assert.equal(snapshotExpiry(1_000_000, 1_000_000, []), 1_030_000);
+  assert.equal(snapshotExpiry(1_000_000, 1_000_000, [2_000_000]), 1_030_000);
+  assert.equal(snapshotExpiry(1_000_000, 1_000_000, [1_010_000, 1_020_000]), 1_010_000);
+  // A browser clock ten minutes ahead or behind keeps the time the server's expiry has left.
+  for (const taken of [1_600_000, 400_000])
+    assert.equal(snapshotExpiry(taken, 1_000_000, [1_010_000]), taken + 10_000);
 });

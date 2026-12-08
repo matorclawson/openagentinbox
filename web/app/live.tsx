@@ -44,7 +44,7 @@ export function useWorkspace(owner?: string|null) {
           if(!r.ok) throw Error("disconnected");
           const snapshot:Live & {unchanged?:boolean}=await r.json();
           if(abort.signal.aborted)return;
-          cursor=snapshot.cursor;if(!snapshot.unchanged){setData(snapshot);expiry=snapshotExpiry(Date.now(),[...snapshot.pending.map(v=>v[2]),...snapshot.roster.map(v=>v[2]),...snapshot.clients.filter(v=>!v[3]).map(v=>v[2])])}setConnection("Live");delay=800;
+          cursor=snapshot.cursor;if(!snapshot.unchanged){setData(snapshot);expiry=snapshotExpiry(Date.now(),snapshot.now,[...snapshot.pending.map(v=>v[2]),...snapshot.roster.map(v=>v[2]),...snapshot.clients.filter(v=>!v[3]).map(v=>v[2])])}setConnection("Live");delay=800;
         }catch{if(abort.signal.aborted)return;setConnection("Reconnecting");delay=Math.min(15000,delay*2)}
         await new Promise(resolve=>setTimeout(resolve,delay));
       }
