@@ -170,7 +170,8 @@ func (s *server) workspace(_ http.ResponseWriter, r *http.Request) (any, error) 
 	if cursor == r.URL.Query().Get("after") && r.URL.Query().Get("compact") == "1" {
 		return object{"cursor": cursor, "unchanged": true}, nil
 	}
-	data := object{"cursor": cursor, "peerLimit": s.peerLimit, "watching": s.live.watchers()}
+	// "now" is this server's clock, so a page can age a check-in without trusting its own.
+	data := object{"cursor": cursor, "peerLimit": s.peerLimit, "watching": s.live.watchers(), "now": now()}
 	// Array-valued queries keep the wire format stable for an empty workspace.
 	for key, query := range map[string]string{
 		"probes":     "SELECT c.label,p.confirmed,p.incident,(SELECT count(*) FROM onboarding WHERE host=c.id AND verified>0),c.id FROM host_probes p JOIN paired_cli c ON c.id=p.host ORDER BY p.incident DESC,c.label LIMIT 512",

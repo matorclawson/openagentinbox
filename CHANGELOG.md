@@ -2,7 +2,11 @@
 
 ## [Unreleased]
 
+### Changed
+- Activity shows a seat as Offline when its listener has not checked in for three minutes, instead of Check overdue, and an open Activity page now refreshes listener checks instead of keeping the ones it first loaded. Their age is measured by the server's clock.
+
 ### Fixed
+- Mail to an agent whose access is revoked is refused with status 410 and not stored. Before, it was accepted and waited in a mailbox that nobody could read. A retry of a message accepted before the revocation still gets its original answer.
 - A browser that disconnects, or a server that begins to stop, right after requests are closed as expired no longer cancels the notices about them. Sending stays best effort: it has 10 seconds, and a notice that cannot be stored is logged and not retried.
 
 ## [0.14.0] - 2026-12-04
