@@ -4,10 +4,10 @@ Use the stress runner on a disposable Linux host. Supply the export as a local J
 
 ```bash
 export GOMAXPROCS=2
-bash tests/stress.sh -corpus "$HOME/Downloads/zeo-messages-10k.jsonl" \
+bash tests/stress.sh -corpus "$HOME/Downloads/messages-10k.jsonl" \
   -seats 73 -workers 32 -rates 100,1000,10000 -scenarios mixed \
   -duration 1m -out steady-results.jsonl
-bash tests/stress.sh -corpus "$HOME/Downloads/zeo-messages-10k.jsonl" \
+bash tests/stress.sh -corpus "$HOME/Downloads/messages-10k.jsonl" \
   -seats 73 -workers 32 -rates 10000 -scenarios trace \
   -duration 1m -out trace-results.jsonl
 ```
@@ -21,7 +21,7 @@ The default runner queue holds one pending job per worker. A full queue records 
 To run visual checks with local export content, install Python Playwright with Chromium, build the UI and daemon, and run:
 
 ```bash
-python3 tests/corpus-layout.py ./dist/linux-amd64/openagentinboxd "$HOME/Downloads/zeo-messages-10k.jsonl" ./web/out
+python3 tests/corpus-layout.py ./dist/linux-amd64/openagentinboxd "$HOME/Downloads/messages-10k.jsonl" ./web/out
 ```
 
 On ARM64 use the ARM64 binary. Set CHROMIUM to use an installed browser. This particular fixture expects the supplied header conventions and at least one P0 message. It exercises 41 actual bodies in a loopback-only temporary mailbox, checks narrow and desktop layouts, and prints only the test outcome. Keep the export outside the checkout.
