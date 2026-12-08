@@ -91,6 +91,9 @@ async function freePort() {
       store.prepare("UPDATE mail_receipts SET due=?,escalated=? WHERE id=?").run(nowMs - age + 900000, nowMs - age + 900000, id);
     }
     store.close();
+    // A request of the same agent that is open but not overdue: the agent's button must leave it alone.
+    const later = await api("send", { to: "worker", subject: "Not yet due", body: "please", intent: "request", key: randomUUID() });
+    if (later.status !== 200) throw Error("could not send the later request: " + JSON.stringify(later));
 
     await page.goto(url + "/activity");
     const panel = page.getByRole("region", { name: "Requests" });
@@ -122,6 +125,18 @@ async function freePort() {
     await summary.getByText(/0 stale/).waitFor();
     await page.getByRole("link", { name: "Old question" }).waitFor({ state: "detached" });
     if (shots) await page.screenshot({ path: path.join(shots, "activity-after-cleanup.png"), fullPage: true });
+    // The agent's button closes exactly the overdue requests it lists, after saying so.
+    const fresh = panel.locator("details", { hasText: "fresh" }).first();
+    await fresh.locator("summary").click();
+    await fresh.getByRole("button", { name: "Expire all 1 for fresh" }).click();
+    await fresh.getByText(/This closes the 1 overdue requests listed here for fresh/).waitFor();
+    await fresh.getByRole("button", { name: "Confirm", exact: true }).click();
+    await summary.getByText(/0 overdue/).waitFor();
+    await summary.getByText(/1 pending/).waitFor();
+    const check = new DatabaseSync(path.join(data, "console.sqlite"));
+    const kept = check.prepare("SELECT state FROM mail_receipts WHERE id=?").get(later.body.id);
+    check.close();
+    if (kept.state !== "pending") throw Error("the request that was not overdue is " + kept.state);
     // The listener-and-delivery lines stay on the page, and a mobile width does not overflow.
     await page.setViewportSize({ width: 390, height: 844 });
     if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw Error("the activity page overflows at 390 px");

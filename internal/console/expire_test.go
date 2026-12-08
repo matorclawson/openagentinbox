@@ -108,7 +108,7 @@ func TestStaleRequestsExpire(t *testing.T) {
 	}
 }
 
-func TestOwnerClosesOneOrAllOpenRequestsOfASeat(t *testing.T) {
+func TestOwnerClosesExactlyTheListedRequests(t *testing.T) {
 	ctx := context.Background()
 	dbpath := filepath.Join(t.TempDir(), "inbox.db")
 	st, err := deliverystore.Open(dbpath)
@@ -126,7 +126,7 @@ func TestOwnerClosesOneOrAllOpenRequestsOfASeat(t *testing.T) {
 	s := &server{db: db, store: st, operator: "operator"}
 	defer func() { db.Close(); st.Close() }()
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
-	for _, v := range [][2]string{{"a", "worker"}, {"b", "worker"}, {"c", "worker"}, {"d", "other"}} {
+	for _, v := range [][2]string{{"a", "worker"}, {"b", "worker"}, {"c", "worker"}, {"d", "other"}, {"e", "worker"}} {
 		id, seat := v[0], v[1]
 		_, err = st.AcceptWithReceipt(ctx, id, deliverystore.Message{ID: id, Sender: "boss", Recipients: []string{seat}, Subject: "S " + id, Body: []byte("x")}, now, func(tx *sql.Tx) error {
 			_, e := tx.Exec("INSERT INTO mail_receipts(id,seat,state,due) VALUES(?,?,'pending',?)", id, seat, now.UnixMilli())
@@ -144,20 +144,42 @@ func TestOwnerClosesOneOrAllOpenRequestsOfASeat(t *testing.T) {
 		}
 		return v
 	}
-	n, err := s.closeOpen(ctx, "worker", "a", "resolved")
+	n, err := s.closeOpen(ctx, "worker", []string{"a"}, "resolved")
 	if err != nil || n != 1 || state("a") != "resolved" || state("b") != "pending" {
 		t.Fatalf("closing one: n=%d err=%v a=%s b=%s", n, err, state("a"), state("b"))
 	}
 	// Closing a request that is already closed changes nothing, and it never reaches another seat's.
-	if n, err = s.closeOpen(ctx, "worker", "a", "expired"); err != nil || n != 0 || state("a") != "resolved" {
+	if n, err = s.closeOpen(ctx, "worker", []string{"a"}, "expired"); err != nil || n != 0 || state("a") != "resolved" {
 		t.Fatalf("closing a closed request: n=%d err=%v a=%s", n, err, state("a"))
 	}
-	if n, err = s.closeOpen(ctx, "worker", "d", "expired"); err != nil || n != 0 || state("d") != "pending" {
+	if n, err = s.closeOpen(ctx, "worker", []string{"d"}, "expired"); err != nil || n != 0 || state("d") != "pending" {
 		t.Fatalf("closing another seat's request: n=%d err=%v d=%s", n, err, state("d"))
 	}
-	n, err = s.closeOpen(ctx, "worker", "", "expired")
-	if err != nil || n != 2 || state("b") != "expired" || state("c") != "expired" || state("d") != "pending" {
-		t.Fatalf("closing all of a seat: n=%d err=%v", n, err)
+	// Naming nothing closes nothing: there is no "every open request" form.
+	if n, err = s.closeOpen(ctx, "worker", nil, "expired"); err != nil || n != 0 || state("b") != "pending" {
+		t.Fatalf("closing no request: n=%d err=%v b=%s", n, err, state("b"))
+	}
+	// The change and its log are one transaction: when the log cannot be written, nothing is closed.
+	if _, err = db.Exec("CREATE TRIGGER refuse_log BEFORE INSERT ON expiry_log BEGIN SELECT RAISE(ABORT,'refused'); END"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err = s.closeOpen(ctx, "worker", []string{"b", "c"}, "expired"); err == nil || n != 0 || state("b") != "pending" || state("c") != "pending" {
+		t.Fatalf("closing without a log: n=%d err=%v b=%s c=%s", n, err, state("b"), state("c"))
+	}
+	if _, err = db.Exec("DROP TRIGGER refuse_log"); err != nil {
+		t.Fatal(err)
+	}
+	// Only the listed requests close; another open request of the same seat stays open.
+	n, err = s.closeOpen(ctx, "worker", []string{"b", "c", "d"}, "expired")
+	if err != nil || n != 2 || state("b") != "expired" || state("c") != "expired" || state("d") != "pending" || state("e") != "pending" {
+		t.Fatalf("closing the listed requests: n=%d err=%v e=%s", n, err, state("e"))
+	}
+	// One run of the expiry closes at most one batch; the rest stay for the next run.
+	defer func(batch int) { staleBatch = batch }(staleBatch)
+	staleBatch = 1
+	rows, err := s.expireStale(ctx, now.Add(100*time.Hour).UnixMilli(), true, "owner")
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("a batch of one closed %d: %v", len(rows), err)
 	}
 }
 
