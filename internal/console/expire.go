@@ -110,6 +110,8 @@ func (s *server) expireStale(ctx context.Context, at int64, apply bool, actor st
 		return nil, err
 	}
 	log.Printf("expired %d stale requests (%s)", len(closed), actor)
+	// The requests are closed. A caller that leaves now must not take the notices with it.
+	ctx = context.WithoutCancel(ctx)
 	lines := map[string][]string{}
 	for _, v := range closed {
 		line := fmt.Sprintf("%s/messages/%s · to %s · %s · %d h old", s.origin, v.ID, v.Seat, v.Reason, v.AgeHours)

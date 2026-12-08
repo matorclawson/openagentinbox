@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- Notices about requests closed as expired are still sent when the browser that asked disconnects, or the server begins to stop, right after the requests are closed.
+
 ## [0.14.0] - 2026-12-04
 
 ### Added
