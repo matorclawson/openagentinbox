@@ -91,8 +91,8 @@ async function freePort() {
       store.prepare("UPDATE mail_receipts SET due=?,escalated=? WHERE id=?").run(nowMs - age + 900000, nowMs - age + 900000, id);
     }
     store.close();
-    // A request of the same agent that is open but not overdue: the agent's button must leave it alone.
-    const later = await api("send", { to: "worker", subject: "Not yet due", body: "please", intent: "request", key: randomUUID() });
+    // A request open but not overdue, of the agent whose button is used below: that button must leave it alone.
+    const later = await api("send", { to: "fresh", subject: "Not yet due", body: "please", intent: "request", key: randomUUID() });
     if (later.status !== 200) throw Error("could not send the later request: " + JSON.stringify(later));
 
     await page.goto(url + "/activity");
