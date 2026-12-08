@@ -27,6 +27,13 @@ each table and column it reads exists: the daemon numbers no schema versions, so
 recognised by what it lacks, and a table or column it does not read is ignored. It never writes, migrates or creates
 the file.
 
+## Load
+
+Requests are handled on at most eight threads, since a read of the store blocks its thread. A read can wait up to five
+seconds for the database before it fails with 503. While all eight are waiting or busy, every further request waits for
+one of them, `GET /api/health` included, so a health check that times out may mean a busy store rather than a stopped
+service. The waiting requests are not counted or refused; there is no limit on connections.
+
 ## Known differences
 
 - `whoami` adds an address and a sending right when a mail domain is set, as the daemon does. The daemon takes its email
