@@ -18,6 +18,12 @@ import (
 // whose credential was revoked or that does not exist. The operator is never "retired".
 const staleRequestAge = 72 * time.Hour
 
+// One run of the expiry closes at most staleBatch requests (a variable so a test can lower it). The activity
+// page lists at most overdueShown overdue requests and says so when there are more.
+var staleBatch = 5000
+
+const overdueShown = 500
+
 const (
 	expiredByAge   = "open more than 72 hours"
 	expiredRetired = "addressed to a seat that is retired"
@@ -45,7 +51,7 @@ func (s *server) expireStale(ctx context.Context, at int64, apply bool, actor st
 	}
 	defer tx.Rollback()
 	cutoff := at - int64(staleRequestAge/time.Millisecond)
-	rows, err := tx.QueryContext(ctx, "SELECT r.id,r.seat,m.sender,m.created_at"+staleFrom+" ORDER BY m.created_at,r.id LIMIT 5000", cutoff, s.operator)
+	rows, err := tx.QueryContext(ctx, "SELECT r.id,r.seat,m.sender,m.created_at"+staleFrom+" ORDER BY m.created_at,r.id LIMIT ?3", cutoff, s.operator, staleBatch)
 	if err != nil {
 		return nil, err
 	}
@@ -159,37 +165,55 @@ func (s *server) expireRequests(_ http.ResponseWriter, r *http.Request) (any, er
 	return object{"applied": q.Apply, "count": len(rows), "rows": shown}, nil
 }
 
-// closeOpen is the owner closing one open request of a seat (id set) or all of them, as resolved or expired.
-// It never touches a closed request or another seat's.
-func (s *server) closeOpen(ctx context.Context, seat, id, state string) (int64, error) {
-	query := "UPDATE mail_receipts SET state=?,due=NULL WHERE seat=? AND state IN ('pending','accepted','deferred')"
-	args := []any{state, seat}
-	if id != "" {
-		query += " AND id=?"
-		args = append(args, id)
-	}
-	res, err := s.db.ExecContext(ctx, query, args...)
+// closeLimit is the most requests one close-request call names; the activity page never lists more.
+const closeLimit = overdueShown
+
+// closeOpen is the owner closing the listed open requests of a seat, as resolved or expired. It closes exactly
+// those: never one that was not named, a closed one or another seat's. The change and its log commit together.
+func (s *server) closeOpen(ctx context.Context, seat string, ids []string, state string) (int64, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
-	n, err := res.RowsAffected()
-	if err == nil && n > 0 {
-		_, err = s.db.ExecContext(ctx, "INSERT INTO expiry_log(at,actor,closed) VALUES(?,?,?)", now(), "owner:"+state, n)
-		s.live.signal()
+	defer tx.Rollback()
+	var closed int64
+	for _, id := range ids {
+		res, err := tx.ExecContext(ctx, "UPDATE mail_receipts SET state=?,due=NULL WHERE seat=? AND id=? AND state IN ('pending','accepted','deferred')", state, seat, id)
+		if err != nil {
+			return 0, err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return 0, err
+		}
+		closed += n
 	}
-	return n, err
+	if closed == 0 {
+		return 0, nil
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT INTO expiry_log(at,actor,closed) VALUES(?,?,?)", now(), "owner:"+state, closed); err != nil {
+		return 0, err
+	}
+	if err = tx.Commit(); err != nil {
+		return 0, err
+	}
+	s.live.signal()
+	return closed, nil
 }
 
 func (s *server) closeRequests(_ http.ResponseWriter, r *http.Request) (any, error) {
-	var q struct{ ID, Seat, Action string }
+	var q struct {
+		Seat, Action string
+		IDs          []string
+	}
 	if err := input(r, &q); err != nil {
 		return nil, err
 	}
 	state := map[string]string{"resolve": "resolved", "expire": "expired"}[q.Action]
-	if state == "" || q.Seat == "" {
-		return nil, failure{400, "Name a seat and an action: resolve or expire"}
+	if state == "" || q.Seat == "" || len(q.IDs) == 0 || len(q.IDs) > closeLimit {
+		return nil, failure{400, "Name a seat, the requests and an action: resolve or expire"}
 	}
-	n, err := s.closeOpen(r.Context(), q.Seat, q.ID, state)
+	n, err := s.closeOpen(r.Context(), q.Seat, q.IDs, state)
 	if err != nil {
 		return nil, err
 	}
