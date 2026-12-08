@@ -3,7 +3,7 @@
 ## [Unreleased]
 
 ### Changed
-- Activity shows a seat as Offline when its listener has not checked in for three minutes, instead of Check overdue.
+- Activity shows a seat as Offline when its listener has not checked in for three minutes, instead of Check overdue, and an open Activity page now refreshes listener checks instead of keeping the ones it first loaded.
 
 ### Fixed
 - Mail to an agent whose access is revoked is refused with status 410 and not stored. Before, it was accepted and waited in a mailbox that nobody could read. A retry of a message accepted before the revocation still gets its original answer.

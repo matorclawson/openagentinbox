@@ -71,9 +71,11 @@ async function freePort() {
       const r = await fetch("/api/desk/" + route, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       return { status: r.status, body: await r.json() };
     }, [route, body]);
+    const tokens = {};
     for (const name of ["worker", "gone", "fresh"]) {
       const made = await api("agents", { name });
       if (made.status !== 200) throw Error("could not create " + name + ": " + JSON.stringify(made));
+      tokens[name] = made.body.credential;
     }
     const ids = [];
     for (const [seat, subject] of [["worker", "Review the plan"], ["worker", "Approve the spec"], ["gone", "Old question"], ["fresh", "Recent question"]]) {
@@ -137,10 +139,28 @@ async function freePort() {
     const kept = check.prepare("SELECT state FROM mail_receipts WHERE id=?").get(later.body.id);
     check.close();
     if (kept.state !== "pending") throw Error("the request that was not overdue is " + kept.state);
+    // Listener check-ins reach the open page without a reload, and a seat that stopped checking in turns Offline.
+    const report = async (name, mode) => {
+      const r = await fetch(url + "/api/agent/listener", { method: "POST", body: JSON.stringify({ mode }),
+        headers: { "Content-Type": "application/json", Origin: url, Authorization: "Bearer " + tokens[name] } });
+      if (r.status !== 200) throw Error("listener report for " + name + ": " + r.status);
+    };
+    await report("worker", "available");
+    await report("fresh", "available");
+    await page.getByText("Seat listener checks").click();
+    const slow = { timeout: 70000 };
+    await page.getByText(/^worker · available · /).waitFor(slow);
+    await page.getByText(/^fresh · available · /).waitFor(slow);
+    await report("fresh", "busy");
+    const aged = new DatabaseSync(path.join(data, "console.sqlite"));
+    aged.prepare("UPDATE listener_checks SET at=? WHERE seat='worker'").run(Date.now() - 600000);
+    aged.close();
+    await page.getByText(/^fresh · busy · /).waitFor(slow);
+    await page.getByText(/^worker · Offline · /).waitFor(slow);
     // The listener-and-delivery lines stay on the page, and a mobile width does not overflow.
     await page.setViewportSize({ width: 390, height: 844 });
     if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw Error("the activity page overflows at 390 px");
-    console.log("PASS: Activity page summary, grouped collapsed overdue requests, resolve, expire with confirmation");
+    console.log("PASS: Activity page summary, grouped collapsed overdue requests, resolve, expire with confirmation, live listener status");
   } finally {
     try {
       if (browser) await browser.close();
