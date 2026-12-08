@@ -22,6 +22,10 @@ struct State {
 
 type Reply = Response<Full<Bytes>>;
 
+/// How many requests may be reading the store at once. SQLite work blocks its thread, so it runs off the thread
+/// that serves the connections; further requests wait their turn.
+const READERS: usize = 8;
+
 /// What the daemon sends on every answer.
 fn finish(mut r: Reply) -> Reply {
     let h = r.headers_mut();
@@ -245,6 +249,7 @@ fn run(listener: std::net::TcpListener, state: Arc<State>) -> Result<()> {
     listener.set_nonblocking(true)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
+        .max_blocking_threads(READERS)
         .build()?;
     runtime.block_on(async move {
         let listener = TcpListener::from_std(listener)?;
@@ -254,7 +259,10 @@ fn run(listener: std::net::TcpListener, state: Arc<State>) -> Result<()> {
             tokio::spawn(async move {
                 let service = service_fn(move |request| {
                     let state = state.clone();
-                    async move { Ok::<_, Infallible>(handle(&state, request)) }
+                    async move {
+                        let reply = tokio::task::spawn_blocking(move || handle(&state, request));
+                        Ok::<_, Infallible>(reply.await.unwrap_or_else(|_| unavailable()))
+                    }
                 });
                 let _ = http1::Builder::new()
                     .timer(TokioTimer::new())
