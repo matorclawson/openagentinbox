@@ -285,6 +285,8 @@ async function waitForFixture(url, instance, processError) {
     await page.getByRole("button",{name:"Create agent"}).click();
     const issued=page.getByRole("group",{name:"New agent token"});
     await issued.getByText(/shown once/).waitFor();
+    // A revoked name stays taken, so the way to another token is the row's Replace token button.
+    await issued.getByText(/use Replace token/).waitFor();
     const issuedToken=(await issued.getByLabel("Agent token",{exact:true}).textContent()).trim();
     if(issuedToken.length<20)throw Error("Issued token missing");
     for(const width of [320,1440]){
