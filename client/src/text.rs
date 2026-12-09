@@ -51,6 +51,18 @@ pub fn valid_origin(raw: &str) -> bool {
     secure || matches!(name, "localhost" | "127.0.0.1" | "::1")
 }
 
+/// Whether two origins are both valid and name the same host, whatever their schemes and ports.
+pub fn same_host(origin: &str, other: &str) -> bool {
+    fn name(raw: &str) -> &str {
+        let host = raw.split_once("://").map_or("", |(_, host)| host);
+        match host.strip_prefix('[') {
+            Some(rest) => rest.split(']').next().unwrap_or(""),
+            None => host.split(':').next().unwrap_or(""),
+        }
+    }
+    valid_origin(origin) && valid_origin(other) && name(origin).eq_ignore_ascii_case(name(other))
+}
+
 fn escape(s: &[u8], keep: &[u8], plus: bool) -> String {
     let mut out = String::new();
     for &c in s {
@@ -88,6 +100,27 @@ fn days(year: i64, month: i64, day: i64) -> i64 {
 }
 
 /// Unix milliseconds of an RFC 3339 time.
+/// A Unix time in UTC as Go writes `time.RFC3339`: `2026-12-06T03:04:05Z`.
+pub fn rfc3339_utc(secs: i64) -> String {
+    let (days, rest) = (secs.div_euclid(86400), secs.rem_euclid(86400));
+    // Days since 1970-01-01 to a calendar date (Howard Hinnant's civil_from_days).
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z.rem_euclid(146097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rest / 3600,
+        rest % 3600 / 60,
+        rest % 60
+    )
+}
+
 pub fn rfc3339_millis(s: &str) -> Option<i64> {
     let b = s.as_bytes();
     if b.len() < 19 || b[4] != b'-' || b[7] != b'-' || b[10] != b'T' {
@@ -150,6 +183,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_same_host_may_differ_in_port_only() {
+        assert!(same_host("https://a.example", "https://A.example:4311"));
+        assert!(same_host("http://127.0.0.1:1", "http://127.0.0.1:2"));
+        assert!(same_host("http://[::1]:1", "http://[::1]"));
+        assert!(!same_host("https://a.example", "https://b.example"));
+        assert!(!same_host(
+            "https://a.example",
+            "https://a.example.evil.example"
+        ));
+        assert!(!same_host("https://a.example", "http://a.example"));
+        assert!(!same_host(
+            "https://a.example",
+            "https://a.example@b.example"
+        ));
+    }
+
+    #[test]
     fn origins() {
         for good in [
             "https://a.example",
@@ -188,5 +238,20 @@ mod tests {
         );
         assert_eq!(rfc3339_millis("2026-02-29T00:00:00Z"), None);
         assert_eq!(rfc3339_millis("2026-12-06 03:04:05Z"), None);
+    }
+
+    #[test]
+    fn a_unix_time_is_written_as_go_writes_rfc3339() {
+        assert_eq!(rfc3339_utc(0), "1970-01-01T00:00:00Z");
+        assert_eq!(rfc3339_utc(-1), "1969-12-31T23:59:59Z");
+        for stamp in [
+            "2026-12-06T03:04:05Z",
+            "2024-02-29T23:59:59Z",
+            "2000-03-01T00:00:00Z",
+            "1999-12-31T12:00:00Z",
+        ] {
+            let secs = rfc3339_millis(stamp).unwrap() / 1000;
+            assert_eq!(rfc3339_utc(secs), stamp);
+        }
     }
 }

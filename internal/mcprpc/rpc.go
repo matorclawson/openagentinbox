@@ -6,11 +6,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
+	"strings"
 )
 
-// strictJSON decodes exactly one JSON value into v: no duplicate name at any depth, no unknown field, nothing after it.
+// strictJSON decodes exactly one JSON value into v: no duplicate name at any depth, no unknown field, every field
+// spelled exactly as its name (encoding/json alone would match names without regard to case, which a stricter
+// reader of the same bytes would not), nothing after it.
 func Decode(b []byte, v any) error {
 	if err := noDuplicateNames(b); err != nil {
+		return err
+	}
+	if err := exactNames(json.NewDecoder(bytes.NewReader(b)), reflect.TypeOf(v)); err != nil {
 		return err
 	}
 	d := json.NewDecoder(bytes.NewReader(b))
@@ -20,6 +27,87 @@ func Decode(b []byte, v any) error {
 	}
 	if _, err := d.Token(); err != io.EOF {
 		return errors.New("trailing data after the JSON value")
+	}
+	return nil
+}
+
+var (
+	rawMessage  = reflect.TypeOf(json.RawMessage(nil))
+	unmarshaler = reflect.TypeOf((*json.Unmarshaler)(nil)).Elem()
+)
+
+// fieldNames is the exact spelling of each name a struct takes from JSON, with the type of its value.
+func fieldNames(t reflect.Type) map[string]reflect.Type {
+	out := map[string]reflect.Type{}
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		tag := f.Tag.Get("json")
+		if !f.IsExported() || tag == "-" {
+			continue
+		}
+		name := f.Name
+		if n, _, _ := strings.Cut(tag, ","); n != "" {
+			name = n
+		}
+		out[name] = f.Type
+	}
+	return out
+}
+
+// exactNames reads one value from d, which is decoded into type t (nil when its shape is not ours to judge) and
+// refuses a name inside a struct that is not spelled exactly as one of its fields.
+func exactNames(d *json.Decoder, t reflect.Type) error {
+	for t != nil && t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t != nil && (t == rawMessage || t.Implements(unmarshaler) || reflect.PointerTo(t).Implements(unmarshaler)) {
+		t = nil
+	}
+	tok, err := d.Token()
+	if err != nil {
+		return err
+	}
+	switch tok {
+	case json.Delim('{'):
+		var fields map[string]reflect.Type
+		if t != nil && t.Kind() == reflect.Struct {
+			fields = fieldNames(t)
+		}
+		for d.More() {
+			k, err := d.Token()
+			if err != nil {
+				return err
+			}
+			var next reflect.Type
+			switch {
+			case fields != nil:
+				name, _ := k.(string)
+				ft, ok := fields[name]
+				if !ok {
+					return fmt.Errorf("unknown field, or a name spelled differently from its field: %q", name)
+				}
+				next = ft
+			case t != nil && t.Kind() == reflect.Map:
+				next = t.Elem()
+			}
+			if err := exactNames(d, next); err != nil {
+				return err
+			}
+		}
+		_, err = d.Token()
+		return err
+	case json.Delim('['):
+		var elem reflect.Type
+		if t != nil && (t.Kind() == reflect.Slice || t.Kind() == reflect.Array) {
+			elem = t.Elem()
+		}
+		for d.More() {
+			if err := exactNames(d, elem); err != nil {
+				return err
+			}
+		}
+		_, err = d.Token()
+		return err
 	}
 	return nil
 }

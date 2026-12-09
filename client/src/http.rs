@@ -10,6 +10,7 @@ use hyper::{Method, Request};
 use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
 use hyper_util::client::legacy::{connect::HttpConnector, Client as Pool};
 use hyper_util::rt::TokioExecutor;
+use std::cell::Cell;
 use std::io::Read;
 use std::time::Duration;
 
@@ -35,6 +36,7 @@ pub fn status_of(e: &Error) -> Option<u16> {
 }
 
 pub struct Http {
+    timeout: Cell<Duration>,
     runtime: tokio::runtime::Runtime,
     pool: Pool<HttpsConnector<HttpConnector>, Full<Bytes>>,
 }
@@ -57,11 +59,17 @@ impl Http {
             .enable_all_versions()
             .build();
         Ok(Http {
+            timeout: Cell::new(TIMEOUT),
             runtime: tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()?,
             pool: Pool::builder(TokioExecutor::new()).build(connector),
         })
+    }
+
+    /// How long each later request may take, in place of the usual minute.
+    pub fn limit(&self, d: Duration) {
+        self.timeout.set(d);
     }
 
     /// The status and at most `limit` bytes of the answer.
@@ -72,7 +80,7 @@ impl Http {
         wanted: fn(u16) -> bool,
     ) -> Result<(u16, Vec<u8>)> {
         self.runtime.block_on(async {
-            tokio::time::timeout(TIMEOUT, async {
+            tokio::time::timeout(self.timeout.get(), async {
                 let answer = self.pool.request(request).await?;
                 let status = answer.status().as_u16();
                 if !wanted(status) {
@@ -144,6 +152,12 @@ impl Http {
             Method::GET
         };
         let url = format!("{}/api/agent/{route}", p.origin);
+        // An export page always carries its first item, whatever that item weighs: a body of 1 MiB,
+        // the most a store admits, is six times that once every byte is escaped.
+        let limit = match route.split('?').next() {
+            Some("export") => 8 << 20,
+            _ => 2 << 20,
+        };
         let token = (!p.token.is_empty()).then_some(p.token.as_str());
         let data = body.unwrap_or_default().into_bytes();
         let mut request = Self::build(method, url, token)?;
@@ -153,8 +167,7 @@ impl Http {
                 HeaderValue::from_bytes(paired.as_bytes())?,
             );
         }
-        let (status, answer) =
-            self.send(request.body(Full::new(data.into()))?, 2 << 20, |_| true)?;
+        let (status, answer) = self.send(request.body(Full::new(data.into()))?, limit, |_| true)?;
         if status != 200 {
             let body = String::from_utf8_lossy(&answer).trim().to_string();
             return Err(Box::new(Remote { status, body }));

@@ -1,6 +1,7 @@
 {
- "about": "A peek returns the full body and changes nothing: the unread count stays, the sender still sees it unopened and the request still pending. A peek at an unknown id is refused with its code. A later read opens it.",
+ "about": "A peek returns the full body and changes nothing: the unread count stays, the sender still sees it unopened and the request still pending. A peek at an unknown id is refused with its code. A later read opens it. Mail is written through the daemon and read through the read-only service, on the same store.",
  "server": "daemon",
+ "read_service": true,
  "steps": [
   {
    "api": "desk/agents",
@@ -51,6 +52,15 @@
    "stdin": "${a_token}"
   },
   {
+   "write": "service/a.json",
+   "json": {
+    "origin": "${read_service_origin}",
+    "name": "a",
+    "token": "${a_token}"
+   },
+   "mode": "0600"
+  },
+  {
    "api": "desk/mail-counts-access",
    "data": {
     "name": "writer",
@@ -87,8 +97,16 @@
      "mailboxes": [
       {
        "$has": {
+        "name": "a",
         "unread": 1,
         "pending": 1
+       }
+      },
+      {
+       "$has": {
+        "name": "writer",
+        "unread": 0,
+        "pending": 0
        }
       }
      ]
@@ -97,12 +115,13 @@
   },
   {
    "run": [
-    "--seat",
-    "a",
     "read",
     "${id}",
     "--peek"
    ],
+   "env": {
+    "OPENAGENTINBOX_PROFILE": "${home}/service/a.json"
+   },
    "stdout_json": {
     "$has": {
      "body": "Full body λ",
@@ -115,12 +134,13 @@
   },
   {
    "run": [
-    "--seat",
-    "a",
     "read",
     "${id}",
     "--peek"
    ],
+   "env": {
+    "OPENAGENTINBOX_PROFILE": "${home}/service/a.json"
+   },
    "stdout_json": {
     "$has": {
      "body": "Full body λ",
@@ -136,7 +156,8 @@
     "$has": {
      "code": "not_found"
     }
-   }
+   },
+   "via": "read-service"
   },
   {
    "run": [
@@ -149,8 +170,16 @@
      "mailboxes": [
       {
        "$has": {
+        "name": "a",
         "unread": 1,
         "pending": 1
+       }
+      },
+      {
+       "$has": {
+        "name": "writer",
+        "unread": 0,
+        "pending": 0
        }
       }
      ]
@@ -211,8 +240,16 @@
      "mailboxes": [
       {
        "$has": {
+        "name": "a",
         "unread": 0,
         "pending": 1
+       }
+      },
+      {
+       "$has": {
+        "name": "writer",
+        "unread": 0,
+        "pending": 0
        }
       }
      ]
