@@ -432,3 +432,166 @@ func TestAdminRoutesAcceptTheOwnersDelegation(t *testing.T) {
 		t.Fatal("unarchive did not undo the archive, or the receipt is not two rows")
 	}
 }
+
+// Rotating gives an archived mailbox no credential, so the archive cannot be undone by a rotation: only unarchive
+// shows the mailbox again, and then a rotation issues a credential. The operator's mailbox stays protected under
+// an address other than the one the daemon was started with.
+func TestArchivedMailboxTakesNoCredentialAndOperatorStaysProtected(t *testing.T) {
+	s := archiveServer(t)
+	rotate := func(name string) error {
+		r := httptest.NewRequest("POST", "/api/desk/rotate", strings.NewReader(`{"name":"`+name+`"}`))
+		_, err := s.credential(httptest.NewRecorder(), r)
+		return err
+	}
+	hasKey := func(box string) bool {
+		t.Helper()
+		var n int
+		if err := s.db.QueryRow("SELECT count(*) FROM agents WHERE name=? AND key IS NOT NULL", box).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n == 1
+	}
+	if err := rotate("retired"); err != nil || !hasKey("retired") {
+		t.Fatalf("rotating a mailbox that is not archived: %v", err)
+	}
+	for _, action := range []string{"archive", "unarchive"} {
+		v, err := archiveCall(s, action, `{"names":["retired"]}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = archiveCall(s, action, `{"names":["retired"],"preview":"`+v["preview"].(string)+`"}`); err != nil {
+			t.Fatal(err)
+		}
+		if action == "archive" {
+			wantFailure(t, rotate("retired"), 409)
+			if hasKey("retired") {
+				t.Fatal("rotating restored the credential of an archived mailbox")
+			}
+		}
+	}
+	if err := rotate("retired"); err != nil || !hasKey("retired") {
+		t.Fatalf("rotating after unarchive: %v", err)
+	}
+
+	// The operator's mailbox is refused under its current address too, not only under the name that was configured.
+	if _, err := s.db.Exec("INSERT INTO agents VALUES('operator',?)", hash(token())); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("UPDATE addresses SET current=0 WHERE address='operator'; INSERT INTO addresses VALUES('boss','operator',1)"); err != nil {
+		t.Fatal(err)
+	}
+	_, err := archiveCall(s, "archive", `{"names":["boss"]}`)
+	wantFailure(t, err, 400)
+}
+
+// A preview fits one action on one list in one state: a preview of an archive does not apply an unarchive, a
+// preview does not survive the change it was made for, and a list that needed no change replays harmlessly.
+func TestArchivePreviewIsBoundToItsActionAndState(t *testing.T) {
+	s := archiveServer(t)
+	archived := func() int {
+		t.Helper()
+		var n int
+		if err := s.db.QueryRow("SELECT count(*) FROM archived_boxes").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if _, err := s.db.Exec("INSERT INTO archived_boxes(box,mailbox_id,at) SELECT box,id,1 FROM mailbox_ids WHERE box='keeper'"); err != nil {
+		t.Fatal(err)
+	}
+	// Both mailboxes are in the state the other action would need: 'retired' is not archived, 'keeper' is.
+	arch, err := archiveCall(s, "archive", `{"names":["retired"]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = archiveCall(s, "unarchive", `{"names":["retired"],"preview":"`+arch["preview"].(string)+`"}`)
+	wantFailure(t, err, 409)
+	un, err := archiveCall(s, "unarchive", `{"names":["keeper"]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = archiveCall(s, "archive", `{"names":["keeper"],"preview":"`+un["preview"].(string)+`"}`)
+	wantFailure(t, err, 409)
+	if archived() != 1 {
+		t.Fatalf("a preview for the other action changed the archive: %d archived", archived())
+	}
+
+	if _, err = archiveCall(s, "archive", `{"names":["retired"],"preview":"`+arch["preview"].(string)+`"}`); err != nil {
+		t.Fatal(err)
+	}
+	// Replaying the applied preview finds the state changed and asks for a new one; nothing happens twice.
+	_, err = archiveCall(s, "archive", `{"names":["retired"],"preview":"`+arch["preview"].(string)+`"}`)
+	wantFailure(t, err, 409)
+	var logged int
+	if err = s.db.QueryRow("SELECT count(*) FROM archive_log").Scan(&logged); err != nil || logged != 1 {
+		t.Fatalf("receipts after a replay: %d, %v", logged, err)
+	}
+}
+
+// The record of an authenticated call and the change it makes stand or fall together: when the record cannot be
+// written, the apply is rolled back and no success is returned; a preview that cannot be recorded is not answered
+// either.
+func TestAdminCallAndItsChangeAreRecordedTogether(t *testing.T) {
+	s := archiveServer(t)
+	b := newStubBroker(t)
+	s.broker, s.app, s.audience, s.delegationType = b.srv.URL, "app1", "openagentinbox", "openpassword-human-delegation+jwt"
+	principal, _ := json.Marshal([]string{b.srv.URL, "org1", "owner-sub"})
+	if _, err := s.db.Exec("INSERT INTO owner VALUES(1,'Workspace owner',NULL,NULL,?)", string(principal)); err != nil {
+		t.Fatal(err)
+	}
+	good := b.delegation("owner-sub", time.Now().Add(time.Hour).Unix(), b.key)
+	call := func(body string) (object, error) {
+		r := httptest.NewRequest("POST", "/api/admin/archive", strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+good)
+		v, err := s.adminOnly(func(_ http.ResponseWriter, r *http.Request) (any, error) { return s.archiveChange(r, "archive") })(httptest.NewRecorder(), r)
+		if err != nil {
+			return nil, err
+		}
+		return v.(object), nil
+	}
+	count := func(query string) int {
+		t.Helper()
+		var n int
+		if err := s.db.QueryRow(query).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	v, err := call(`{"names":["retired"]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply := `{"names":["retired"],"preview":"` + v["preview"].(string) + `"}`
+
+	// The record of an applied call cannot be written: nothing changes, nothing is reported as done.
+	if _, err = s.db.Exec("CREATE TRIGGER audit_down BEFORE INSERT ON admin_calls WHEN NEW.outcome='applied' BEGIN SELECT RAISE(ABORT,'audit down'); END"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = call(apply); err == nil {
+		t.Fatal("an apply that could not be recorded was reported as done")
+	}
+	if count("SELECT count(*) FROM archived_boxes") != 0 || count("SELECT count(*) FROM archive_log") != 0 || count("SELECT count(*) FROM agents WHERE name='retired' AND key IS NOT NULL") != 1 {
+		t.Fatal("an apply that could not be recorded changed state")
+	}
+	if count("SELECT count(*) FROM admin_calls WHERE outcome='error'") != 1 {
+		t.Fatal("the failed call was not recorded as an error")
+	}
+
+	// No record can be written at all: even a preview, which changes nothing, is not answered.
+	if _, err = s.db.Exec("DROP TRIGGER audit_down; CREATE TRIGGER audit_gone BEFORE INSERT ON admin_calls BEGIN SELECT RAISE(ABORT,'audit gone'); END"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = call(`{"names":["retired"]}`)
+	wantFailure(t, err, 500)
+
+	// With the record back, the same apply goes through and is recorded once, with the change.
+	if _, err = s.db.Exec("DROP TRIGGER audit_gone"); err != nil {
+		t.Fatal(err)
+	}
+	if v, err = call(apply); err != nil || v["applied"] != true {
+		t.Fatalf("apply with the record available: %v, %v", v, err)
+	}
+	if count("SELECT count(*) FROM admin_calls WHERE outcome='applied'") != 1 || count("SELECT count(*) FROM archived_boxes") != 1 {
+		t.Fatal("the applied call and its change are not both present once")
+	}
+}
