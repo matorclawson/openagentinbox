@@ -3,7 +3,8 @@
 const { chromium } = require("playwright-core");
 const fs = require("node:fs"),
   child = require("node:child_process"),
-  path = require("node:path");
+  path = require("node:path"),
+  os = require("node:os");
 const { randomUUID, randomBytes } = require("node:crypto");
 const { once } = require("node:events");
 const { createServer } = require("node:net");
@@ -29,7 +30,7 @@ async function freePort() {
   if (!daemon || !path.isAbsolute(daemon)) throw Error("Supply the absolute path of the built fixture daemon");
   const arch = process.arch === "x64" ? "amd64" : process.arch;
   const native = path.resolve(__dirname, "../../dist/ui/clients", process.platform + "-" + arch);
-  const dir = fs.mkdtempSync("/tmp/oai-enroll-");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "oai-enroll-"));
   const env = { HOME: dir, TMPDIR: dir, PATH: "/usr/bin:/bin" };
   const data = path.join(dir, "data");
   let proc, exited, browser;
