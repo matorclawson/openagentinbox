@@ -305,6 +305,7 @@ type stubBroker struct {
 	key    ed25519.PrivateKey
 	status string
 	hits   atomic.Int32 // requests for the signing keys
+	down   atomic.Bool  // the signing keys are not served
 	mu     sync.Mutex
 	pub    ed25519.PublicKey
 }
@@ -331,6 +332,10 @@ func newStubBroker(t *testing.T) *stubBroker {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /.well-known/openpassword-jwks.json", func(w http.ResponseWriter, _ *http.Request) {
 		b.hits.Add(1)
+		if b.down.Load() {
+			http.Error(w, "down", http.StatusServiceUnavailable)
+			return
+		}
 		b.mu.Lock()
 		x := base64.RawURLEncoding.EncodeToString(b.pub)
 		b.mu.Unlock()

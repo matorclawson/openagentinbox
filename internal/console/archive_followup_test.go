@@ -124,3 +124,46 @@ func TestBrokerKeysAreCachedAndRefreshedAtMostOncePerMinute(t *testing.T) {
 	}
 	hits(3)
 }
+
+// A broker that is down is asked once, not once for every call: the failure is held for thirty seconds, forged and
+// genuine delegations alike get an answer at once in that time, and the keys are fetched again after it.
+func TestBrokerKeysFailureIsHeldAgainstTheBroker(t *testing.T) {
+	s := archiveServer(t)
+	b := newStubBroker(t)
+	s.broker, s.app, s.audience, s.delegationType = b.srv.URL, "app1", "openagentinbox", "openpassword-human-delegation+jwt"
+	future := time.Now().Add(time.Hour).Unix()
+	identity := func(token string) error {
+		_, _, err := s.identity(httptest.NewRequest("POST", "/api/admin/archive", nil), token)
+		return err
+	}
+	b.down.Store(true)
+	for i := 0; i < 5; i++ {
+		if err := identity(b.delegation("owner-sub", future, b.key)); err == nil {
+			t.Fatal("a delegation was accepted while the broker's keys could not be fetched")
+		}
+	}
+	if got := b.hits.Load(); got != 1 {
+		t.Fatalf("%d requests for the signing keys while the broker was down, want 1", got)
+	}
+	// Thirty seconds on, it is asked again; still down, so once more and no more.
+	s.jwks.mu.Lock()
+	s.jwks.failedAt = time.Now().Add(-2 * keysRetryAfter)
+	s.jwks.mu.Unlock()
+	for i := 0; i < 5; i++ {
+		_ = identity(b.delegation("owner-sub", future, b.key))
+	}
+	if got := b.hits.Load(); got != 2 {
+		t.Fatalf("%d requests after the hold ran out, want 2", got)
+	}
+	// The broker is back: after the hold the keys are fetched and a genuine delegation is accepted.
+	b.down.Store(false)
+	s.jwks.mu.Lock()
+	s.jwks.failedAt = time.Now().Add(-2 * keysRetryAfter)
+	s.jwks.mu.Unlock()
+	if err := identity(b.delegation("owner-sub", future, b.key)); err != nil {
+		t.Fatalf("a genuine delegation once the broker is back: %v", err)
+	}
+	if got := b.hits.Load(); got != 3 {
+		t.Fatalf("%d requests, want 3", got)
+	}
+}

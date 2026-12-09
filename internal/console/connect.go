@@ -98,21 +98,26 @@ type jwk struct{ Kty, Crv, Kid, X, Alg, Use string }
 
 // keyCache holds the broker's signing keys, so a call that carries a delegation does not fetch them every time.
 type keyCache struct {
-	mu   sync.Mutex
-	at   time.Time
-	keys []jwk
+	mu       sync.Mutex
+	at       time.Time
+	keys     []jwk
+	failedAt time.Time
+	failed   error
 }
 
 const (
 	keysHeldFor     = 10 * time.Minute
 	keysRefreshedAt = time.Minute
+	keysRetryAfter  = 30 * time.Second
 )
 
 // brokerKeys returns the broker's signing keys from the cache for ten minutes. A call that found no cached key
 // to verify its signature asks with refresh set: that fetches again only when the copy is a minute old, so a
 // stream of forged delegations from an unauthenticated caller costs the broker one request a minute, and a key
-// the broker rotated is picked up within a minute. A delegation whose signature is not even well formed never
-// gets here.
+// the broker rotated is picked up within a minute. A fetch that fails is held against the broker for thirty
+// seconds, and calls in that time get the same error at once, so a broker that is down costs one request and at
+// most one wait for it every thirty seconds, not one for every call. A delegation whose signature is not even
+// well formed never gets here.
 func (s *server) brokerKeys(r *http.Request, refresh bool) ([]jwk, error) {
 	s.jwks.mu.Lock()
 	defer s.jwks.mu.Unlock()
@@ -120,10 +125,15 @@ func (s *server) brokerKeys(r *http.Request, refresh bool) ([]jwk, error) {
 	if s.jwks.keys != nil && age < keysHeldFor && (!refresh || age < keysRefreshedAt) {
 		return s.jwks.keys, nil
 	}
+	if s.jwks.failed != nil && time.Since(s.jwks.failedAt) < keysRetryAfter {
+		return nil, s.jwks.failed
+	}
 	var doc struct{ Keys []jwk }
 	if e := request(r, s.broker+"/.well-known/openpassword-jwks.json", nil, &doc); e != nil {
+		s.jwks.failed, s.jwks.failedAt = e, time.Now()
 		return nil, e
 	}
+	s.jwks.failed = nil
 	s.jwks.keys, s.jwks.at = append([]jwk{}, doc.Keys...), time.Now()
 	return s.jwks.keys, nil
 }
