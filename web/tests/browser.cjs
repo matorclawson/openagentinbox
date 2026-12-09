@@ -1,7 +1,8 @@
 const { chromium } = require("playwright-core");
 const fs = require("node:fs"),
   child = require("node:child_process"),
-  path = require("node:path");
+  path = require("node:path"),
+  os = require("node:os");
 const { randomUUID } = require("node:crypto");
 const { once } = require("node:events");
 const { createServer } = require("node:net");
@@ -50,7 +51,7 @@ async function waitForFixture(url, instance, processError) {
   const native = path.resolve(__dirname, "../../dist/ui/clients", process.platform + "-" + arch);
   fs.accessSync(daemon, fs.constants.X_OK);
   fs.accessSync(native, fs.constants.X_OK);
-  const dir = fs.mkdtempSync("/tmp/oai-browser-");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "oai-browser-"));
   const fixtureEnv = { HOME: dir, TMPDIR: dir, PATH: "/usr/bin:/bin" };
   let proc, closed, spawnError, browser, context;
   try {

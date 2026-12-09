@@ -9,6 +9,7 @@
 - `make release-signed` puts a macOS client that was signed elsewhere into a release, after checking that the unsigned build reproduces exactly and that the file is an arm64 executable with a Developer ID signature that verifies. `MANIFEST.json` records both digests.
 
 ### Changed
+- The release build's work directory can be placed elsewhere than `/tmp`: `INBOX_RELEASE_WORKROOT` names its parent. The browser checks keep their files under the system's temporary directory (`TMPDIR`) instead of always `/tmp`.
 - Every waiting enrollment request is in one list in Agents, with who asked, the network address, when it expires, and Approve and Dismiss. A request sent through a paired client shows that client while the pairing stands; every other request carries a warning.
 - Activity shows a seat as Offline when its listener has not checked in for three minutes, instead of Check overdue, and an open Activity page now refreshes listener checks instead of keeping the ones it first loaded. Their age is measured by the server's clock.
 - The upgrade accepts a running 0.13.4 as well as the earlier versions. The store gains the tables `enrollment_requesters` and `expiry_log`, the trigger `forget_enrollment_requester` and the implicit index of the first table's primary key; no existing table changes.
