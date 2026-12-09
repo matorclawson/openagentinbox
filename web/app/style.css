@@ -515,7 +515,8 @@ body :is(code,kbd,samp),.envelope-fields pre,.reader .reference code{font-family
 @media(max-width:740px){.mail-heading{min-height:116px;padding:16px}.orbit-illustration{right:7%;width:36%}.mail-heading>button{right:6px;bottom:6px}.mail-heading h1{font-size:clamp(28px,7vw,38px)}.mail-heading:has(h1):has(+.mail-panel .timeline)>div{width:80%}.mail-heading:has(+.mail-panel .timeline) .orbit-illustration{opacity:.16}.reader pre.letter-body{font-size:18px}}
 
 .issued-credential{border-inline-start:3px solid var(--brass);padding:10px 14px;background:#f4e9cc;color:var(--charcoal)}
-.issued-credential input{font-family:var(--code)}
+.copy-value{display:flex;flex-direction:column;gap:8px;align-items:flex-start;margin-block:10px}
+.copy-value pre{margin:0;padding:10px 12px;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere;white-space:pre-wrap;font-family:var(--code);background:#fffaf0;border:1px solid var(--line,#c9b98f);border-radius:4px;user-select:all}
 
 /* The shared brand tokens also theme the legacy desk controls. */
 .shell{--ink:var(--color-foreground);--muted:var(--color-muted-foreground);--line:var(--color-border);--accent:var(--color-navy);background:var(--color-background)}

@@ -152,6 +152,12 @@ impl Http {
             Method::GET
         };
         let url = format!("{}/api/agent/{route}", p.origin);
+        // An export page always carries its first item, whatever that item weighs: a body of 1 MiB,
+        // the most a store admits, is six times that once every byte is escaped.
+        let limit = match route.split('?').next() {
+            Some("export") => 8 << 20,
+            _ => 2 << 20,
+        };
         let token = (!p.token.is_empty()).then_some(p.token.as_str());
         let data = body.unwrap_or_default().into_bytes();
         let mut request = Self::build(method, url, token)?;
@@ -161,8 +167,7 @@ impl Http {
                 HeaderValue::from_bytes(paired.as_bytes())?,
             );
         }
-        let (status, answer) =
-            self.send(request.body(Full::new(data.into()))?, 2 << 20, |_| true)?;
+        let (status, answer) = self.send(request.body(Full::new(data.into()))?, limit, |_| true)?;
         if status != 200 {
             let body = String::from_utf8_lossy(&answer).trim().to_string();
             return Err(Box::new(Remote { status, body }));

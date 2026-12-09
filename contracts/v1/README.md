@@ -50,7 +50,7 @@ as `localhost.`, which is not a loopback name the client accepts over plain HTTP
 
 A request is `method`, `target` (path and query, byte for byte), `bearer`, `paired` (the paired client's credential
 header), `headers`, and `json` or `body`. A request that names no `bearer` or `paired` must not carry one. A request that
-names no body must have none. `stdin` and a written `text` may be a list of strings and `{"fill": CHARACTER, "count": N}`.
+names no body must have none. `stdin`, a written `text` and an answer's `text` may be a list of strings and `{"fill": CHARACTER, "count": N}`.
 
 A command that keeps running, such as `onboard ORIGIN --watch`, takes `"stop": true`: the runner stops it with SIGTERM
 once every scripted answer has been taken and no request has come for a second, and then compares its exit as usual. An

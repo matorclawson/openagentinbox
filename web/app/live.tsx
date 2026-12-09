@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { RequestsPanel, type OverdueRequest } from "./requests-panel";
 import { listenerStatus, snapshotExpiry } from "./listener-status";
 import { Activity, ArrowUpRight, Mail, Radio, UserRoundPlus, Users } from "lucide-react";
+import { CopyValue } from "./copy-value";
 
 export type Live = {
   probes?:[string,number,number,number,string][];
@@ -176,11 +177,12 @@ function ClientPairing({data}:{data:Live}){
  <button className="primary" disabled={busy||(!target&&Boolean(pair))}>{target?"Authorize onboarding":"Generate pairing token"}</button>
  </form>
  {pair&&<div className="pair-code"><strong>Paste this token at the CLI prompt</strong>
- <code>openagentinbox-client login {window.location.origin}</code>
+ <CopyValue value={"openagentinbox-client login "+window.location.origin} label="Login command"/>
  <label>Pairing token<input readOnly value={pair.code} onFocus={e=>e.target.select()}/></label>
  <button onClick={()=>void act(async()=>{await navigator.clipboard.writeText(pair.code);setMessage("Token copied.")})}>Copy token</button>
  <small>Single use · expires at {new Date(pair.expires).toLocaleTimeString()}</small></div>}
- {target&&<p>Authorize this paired host to enroll missing inboxes and verify existing seat profiles. Start its worker once under the account that owns those profiles: <code>openagentinbox-client onboard {window.location.origin} --install-worker</code></p>}
+ {target&&<p>Authorize this paired host to enroll missing inboxes and verify existing seat profiles. Start its worker once under the account that owns those profiles:</p>}
+ {target&&<CopyValue value={"openagentinbox-client onboard "+window.location.origin+" --install-worker"} label="Worker command"/>}
  {data.clients.map(([id,label,expires,at,remaining])=><div className="agentrow" key={id}><strong>{at?label:"Awaiting CLI login"}</strong><small>{at?"Paired · "+id.slice(-6)+" · "+remaining+" unclaimed":"Expires "+new Date(expires).toLocaleTimeString()}</small><button disabled={busy} onClick={()=>void act(async()=>{await post("pair/revoke",{id});if(pair?.id===id)setPair(null);if(target===id)setTarget("");setMessage(at?"CLI revoked.":"Pairing canceled.")})}>{at?"Revoke CLI":"Cancel pairing"}</button></div>)}
  {message&&<p role="status">{message}</p>}<a href="/host-guide.md">Install the CLI and onboard a fleet</a>
  </section>
