@@ -280,6 +280,7 @@ mod tests {
             origin: "https://x.example".into(),
             name: "host".into(),
             token: "t".repeat(43),
+            read_origin: String::new(),
         };
         let s = OnboardingSeat {
             id: "1".into(),

@@ -1079,6 +1079,7 @@ mod tests {
             origin,
             name: "writer".into(),
             token: "t".repeat(43),
+            read_origin: String::new(),
         };
         let ctl = crate::supervise::Ctl::default();
         let every = std::time::Duration::from_millis(20);
