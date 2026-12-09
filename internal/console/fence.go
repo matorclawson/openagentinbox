@@ -9,7 +9,7 @@ import (
 // tables; these follow it, because a fenced store has moved. The delivery health tables (host_probes,
 // listener_checks, mail_alerts) are left writable: they hold what this daemon observes of its listeners and overdue
 // requests, not mail or identity. The expiry log (expiry_log) is left writable too: it records what this daemon's expiry
-sweep closed. A table that this store has not created is left out.
+// sweep closed. A table that this store has not created is left out.
 var fencedTables = []string{
 	"owner", "sessions", "attempts", "agents", "enrollments", "enrollment_requesters",
 	"roster", "roster_binding", "paired_cli", "onboarding", "addresses", "mailbox_ids",
