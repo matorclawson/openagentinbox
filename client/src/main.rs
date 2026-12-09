@@ -361,10 +361,10 @@ fn run(arguments: Vec<OsString>, stop: &Stop) -> Result<()> {
         return Err("profile name differs from selected seat".into());
     }
     if command == "notify" {
-        // None: a form of notify that is not ported.
+        // None: no such form of notify.
         return match notify::run(&http, &path, &p, a, stop)? {
             Some(()) => Ok(()),
-            None => Err(NOT_PORTED.into()),
+            None => Err(notify::HELP.into()),
         };
     }
     let escaped = |i: usize| text::path_escape(raw[i].as_bytes());

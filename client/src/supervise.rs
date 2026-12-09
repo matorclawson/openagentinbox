@@ -218,7 +218,7 @@ pub struct TaskStatus {
 /// What a running task is told, and how it tells what it heard. `stop` ends listening; `abort` also
 /// ends a wake that is still running, which loses the record that its notice was delivered, so it
 /// comes only after the drain.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Ctl {
     pub stop: Arc<AtomicBool>,
     pub abort: Arc<AtomicBool>,
@@ -236,6 +236,13 @@ impl Ctl {
             }
             Err(e) => s.last_err = brief(e),
         }
+    }
+
+    /// Whether a request of this task has succeeded since it started.
+    #[cfg(test)]
+    pub fn heard(&self) -> bool {
+        let s = self.seen.lock().unwrap_or_else(|p| p.into_inner());
+        s.last_ok.is_some()
     }
 
     pub fn stopping(&self) -> bool {
@@ -1103,6 +1110,15 @@ pub fn serve_status(home: &Path) -> Result<(String, bool)> {
 mod tests {
     use super::*;
 
+    /// A directory for one test, with a name no earlier run left behind.
+    fn fresh_dir(name: &str) -> std::path::PathBuf {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!("oai-{name}-{}-{stamp}", std::process::id()))
+    }
+
     fn seat(name: &str, origin: &str) -> SeatFile {
         let p = Profile {
             origin: origin.into(),
@@ -1372,7 +1388,7 @@ mod tests {
     #[test]
     fn a_file_that_others_can_write_is_refused() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("oai-serve-cfg-{}", std::process::id()));
+        let dir = fresh_dir("serve-cfg");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("serve.json");
         std::fs::write(&path, "{}").unwrap();
@@ -1497,7 +1513,7 @@ mod tests {
 
     #[test]
     fn a_status_is_written_whole_and_replaced() {
-        let dir = std::env::temp_dir().join(format!("oai-status-{}", std::process::id()));
+        let dir = fresh_dir("status");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("serve.status");
         write_status(&path, "one\n").unwrap();
@@ -1512,7 +1528,7 @@ mod tests {
     #[test]
     fn the_supervisor_runs_each_agent_reports_status_holds_alone_and_stops() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("oai-supervise-{}", std::process::id()));
+        let dir = fresh_dir("supervise");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let config = dir.join("supervise.json");
@@ -1571,7 +1587,7 @@ mod tests {
     #[test]
     fn serve_finds_profiles_runs_them_reports_the_idle_and_stops() {
         use std::os::unix::fs::PermissionsExt;
-        let home = std::env::temp_dir().join(format!("oai-serve-{}", std::process::id()));
+        let home = fresh_dir("serve");
         let _ = std::fs::remove_dir_all(&home);
         let seats = seats_dir(&home);
         std::fs::create_dir_all(&seats).unwrap();

@@ -558,6 +558,9 @@ impl Tmux {
             return refuse("not-submitted", "the screen changed before Enter");
         }
         for wait in &timing.submit_checks {
+            if aborted() {
+                return ended(detail);
+            }
             if let Err(e) = self.run(&["send-keys", "-t", &pane, "Enter"]) {
                 return ("Enter failed".into(), Err(e));
             }
@@ -617,7 +620,9 @@ pub fn find_tmux() -> String {
             .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
     };
     let on_path = std::env::var_os("PATH").unwrap_or_default();
-    let from_path = std::env::split_paths(&on_path).map(|d| d.join("tmux"));
+    let from_path = std::env::split_paths(&on_path)
+        .filter(|d| d.is_absolute())
+        .map(|d| d.join("tmux"));
     let usual = [
         "/opt/homebrew/bin/tmux",
         "/usr/local/bin/tmux",

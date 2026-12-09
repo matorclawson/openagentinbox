@@ -72,6 +72,33 @@ pub(crate) fn locked<T>(path: &Path, wait: bool, f: impl FnOnce() -> Result<T>) 
     locked_file(path, wait, |_| f())
 }
 
+/// The program a bare name stands for: the first executable of that name on `path`. A relative entry,
+/// the empty one included, that holds it is refused rather than run, as Go's `exec.LookPath` does.
+fn program(name: &str, path: Option<std::ffi::OsString>) -> Result<std::path::PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    if name.contains('/') {
+        return Ok(name.into());
+    }
+    for dir in std::env::split_paths(&path.unwrap_or_default()) {
+        let relative = !dir.is_absolute();
+        let found = if dir.as_os_str().is_empty() {
+            Path::new(".").join(name)
+        } else {
+            dir.join(name)
+        };
+        if found
+            .metadata()
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        {
+            if relative {
+                return Err(format!("{name}: found only relative to the working directory").into());
+            }
+            return Ok(found);
+        }
+    }
+    Err(format!("{name}: executable file not found in $PATH").into())
+}
+
 /// Runs a command with the profile in its environment and the turn lease as its file 3. A failing
 /// command is a failure of this one.
 fn command(
@@ -84,7 +111,7 @@ fn command(
 ) -> Result<()> {
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
-    let mut c = Command::new(args[0]);
+    let mut c = Command::new(program(args[0], std::env::var_os("PATH"))?);
     c.args(&args[1..])
         .env("OPENAGENTINBOX_PROFILE", path)
         .env("OPENAGENTINBOX_SEAT_NAME", &p.name)
@@ -465,12 +492,19 @@ pub fn deliver(
 /// A start or stop hook: announces new mail once and otherwise leaves the session alone.
 fn hook(http: &Http, path: &Path, p: &files::Profile) -> Result<()> {
     use std::io::Read;
+    // The first value is enough: a harness may leave stdin open after it.
+    let mut input = std::io::stdin().lock().take(4 << 20);
     let mut raw = Vec::new();
-    std::io::stdin()
-        .lock()
-        .take(4 << 20)
-        .read_to_end(&mut raw)?;
-    let end = json::value_end(&raw, 0).ok_or("invalid hook input")?;
+    let mut chunk = [0u8; 4096];
+    let end = loop {
+        if let Some(end) = json::value_end(&raw, 0) {
+            break end;
+        }
+        match input.read(&mut chunk)? {
+            0 => return Err("invalid hook input".into()),
+            n => raw.extend_from_slice(&chunk[..n]),
+        }
+    };
     let members = json::members(&raw[..end]).ok_or("invalid hook input")?;
     let event = json::string_field(&members, "hook_event_name").ok_or("invalid hook input")?;
     let mut active = false;
@@ -590,19 +624,30 @@ const LONG_WAKE: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
 /// Runs a wake while telling the server once a minute that the listener is busy, and once, after half an
 /// hour, that the wake has taken too long: a hung one would otherwise check in as busy for ever.
-fn beat_while<T>(p: &files::Profile, wake: impl FnOnce() -> T) -> T {
+fn beat_while<T>(
+    p: &files::Profile,
+    ctl: Option<&crate::supervise::Ctl>,
+    every: std::time::Duration,
+    wake: impl FnOnce() -> T,
+) -> T {
     let (done, ticks) = std::sync::mpsc::channel::<()>();
     let profile = p.clone();
-    let beat = std::thread::spawn(move || {
+    let ctl = ctl.cloned();
+    // Not joined: a request in flight when the wake ends must not hold the turn.
+    std::thread::spawn(move || {
         let Ok(http) = Http::new() else { return };
         let (start, mut told) = (std::time::Instant::now(), false);
-        while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = ticks.recv_timeout(HEARTBEAT) {
-            let _ = http.api(
+        while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = ticks.recv_timeout(every) {
+            let posted = http.api(
                 &profile,
                 "listener",
                 Some(json::object(&[("mode", json::quote("busy"))])),
                 None,
             );
+            // A supervised agent stays connected through a long wake.
+            if let Some(c) = &ctl {
+                c.saw(&posted.map(|_| ()));
+            }
             if !told && start.elapsed() >= LONG_WAKE {
                 let since = seconds() - start.elapsed().as_secs() as i64;
                 let body = json::object(&[
@@ -615,7 +660,6 @@ fn beat_while<T>(p: &files::Profile, wake: impl FnOnce() -> T) -> T {
     });
     let out = wake();
     drop(done);
-    let _ = beat.join();
     out
 }
 
@@ -635,6 +679,7 @@ fn listen(
     p: &files::Profile,
     wake: &dyn Fn(&str, &std::fs::File) -> Result<()>,
     ctl: Option<&crate::supervise::Ctl>,
+    logs_wakes: bool,
 ) -> Result<()> {
     use std::time::{Duration, Instant};
     // Under a supervisor, a stop ends listening between two steps; a wake already running finishes.
@@ -705,7 +750,7 @@ fn listen(
                 outcome = locked_file(&beside(path, ".notify.turn"), false, |lease| {
                     deliver(http, path, p, |message| {
                         attempted = true;
-                        beat_while(p, || wake(message, lease))
+                        beat_while(p, ctl, HEARTBEAT, || wake(message, lease))
                     })
                 });
                 if attempted {
@@ -729,7 +774,10 @@ fn listen(
                     if matches!(crate::http::status_of(&e), Some(401 | 403)) {
                         return Err(e);
                     }
-                    eprintln!("{}: {e}", p.name);
+                    let text = format!("{}: {e}", p.name);
+                    if !(logs_wakes && refusal(&Err(e)).is_some()) {
+                        eprintln!("{text}");
+                    }
                     nap(Duration::from_secs(delay));
                     delay = (2 * delay).min(60);
                 }
@@ -769,6 +817,7 @@ pub fn listen_agent(
             command(&path, &p, &args, message, lease, Some(&ctl.abort))
         },
         Some(ctl),
+        false,
     )
 }
 
@@ -832,22 +881,26 @@ pub fn serve_agent(
             outcome
         },
         Some(ctl),
+        true,
     )
 }
 
-/// The exact session of a managed seat: a UUID as Go reads one, with or without dashes, braces or `urn:uuid:`.
+/// The exact session of a managed seat: a UUID as Go's `uuid.Parse` reads one. That is the dashed form,
+/// the same after `urn:uuid:` in any case, 38 bytes whose first is skipped (as in braces), or 32 digits.
 fn session_uuid(s: &str) -> bool {
-    let s = s.strip_prefix("urn:uuid:").unwrap_or(s);
-    let s = s
-        .strip_prefix('{')
-        .and_then(|v| v.strip_suffix('}'))
-        .unwrap_or(s);
-    let hex = |t: &str| t.bytes().all(|c| c.is_ascii_hexdigit());
-    match s.len() {
-        32 => hex(s),
-        36 => s.split('-').map(str::len).eq([8, 4, 4, 4, 12]) && hex(&s.replace('-', "")),
-        _ => false,
-    }
+    let b = s.as_bytes();
+    let hex = |t: &[u8]| t.iter().all(u8::is_ascii_hexdigit);
+    let b = match b.len() {
+        32 => return hex(b),
+        36 => b,
+        38 => &b[1..37],
+        45 if b[..9].eq_ignore_ascii_case(b"urn:uuid:") => &b[9..],
+        _ => return false,
+    };
+    b.iter().enumerate().all(|(i, c)| match i {
+        8 | 13 | 18 | 23 => *c == b'-',
+        _ => c.is_ascii_hexdigit(),
+    })
 }
 
 /// The commands that need no hook, harness or listener. None when `a` is another command.
@@ -943,6 +996,7 @@ pub fn run(
                         self::command(path, p, &args, message, lease, None)
                     },
                     None,
+                    false,
                 )?;
             } else if a.len() >= 3 && a[1] == "--" {
                 listen(
@@ -951,6 +1005,7 @@ pub fn run(
                     p,
                     &|message, lease| self::command(path, p, &a[2..], message, lease, None),
                     None,
+                    false,
                 )?;
             } else {
                 return help();
@@ -1006,6 +1061,37 @@ mod tests {
     }
 
     #[test]
+    fn a_heartbeat_keeps_a_supervised_agent_connected() {
+        use std::io::{Read, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", server.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in server.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let mut request = [0u8; 4096];
+                let _ = stream.read(&mut request);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                );
+            }
+        });
+        let p = files::Profile {
+            origin,
+            name: "writer".into(),
+            token: "t".repeat(43),
+        };
+        let ctl = crate::supervise::Ctl::default();
+        let every = std::time::Duration::from_millis(20);
+        beat_while(&p, Some(&ctl), every, || {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while !ctl.heard() && std::time::Instant::now() < end {
+                std::thread::sleep(every);
+            }
+        });
+        assert!(ctl.heard());
+    }
+
+    #[test]
     fn session_uuids() {
         let canonical = "123e4567-e89b-12d3-a456-426614174000";
         for good in [
@@ -1013,6 +1099,8 @@ mod tests {
             canonical.replace('-', ""),
             format!("{{{canonical}}}"),
             format!("urn:uuid:{canonical}"),
+            format!("URN:UUID:{canonical}"),
+            format!("({canonical})"),
         ] {
             assert!(session_uuid(&good), "{good}");
         }
@@ -1023,6 +1111,8 @@ mod tests {
             "123e4567e89b-12d3-a456-4266141740000",
             "g23e4567-e89b-12d3-a456-426614174000",
             "{123e4567-e89b-12d3-a456-426614174000",
+            "{123e4567e89b12d3a456426614174000}",
+            "urn:uuid:123e4567e89b12d3a456426614174000",
         ] {
             assert!(!session_uuid(bad), "{bad}");
         }
