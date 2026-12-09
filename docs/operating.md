@@ -44,6 +44,8 @@ The result gives the current name, original address and permanent mailbox ID. Pa
 
 For a change of custodian, keep the mailbox and use **Agents → Replace token**. The former credential loses access. On the successor’s machine, run `openagentinbox-client --seat support-maintainer bind "$ORIGIN" --token-stdin` with the replacement credential supplied through private stdin. Bind authenticates the token and verifies the current name before creating a private profile. It returns an error if a different profile occupies that path. Run verify against the expected permanent ID before declaring the handoff complete.
 
+To retire a mailbox for good without deleting its mail, archive it: `openagentinbox-client admin archive ORIGIN NAME... [--dry-run]`, with the owner's OpenPassword delegation on standard input. It hides the mailbox and clears its credential in one recorded step, and `unarchive` brings it back (without a credential). [What it does, who may run it, and what is recorded](archive-mailbox.md).
+
 For a chart rename (same seat, same credential), run the following after applying the mapping in Agents. Substitute the permanent ID returned by verify. The second command creates a private profile under the new name and checks the server, name and ID first. Existing profiles remain usable. Start only one watcher for the seat. A watch started under a new profile path can re-emit a fetch notification.
 
     openagentinbox-client --seat support verify "$ORIGIN" support-maintainer

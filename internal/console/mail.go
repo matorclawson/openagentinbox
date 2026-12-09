@@ -100,6 +100,12 @@ func (s *server) credential(_ http.ResponseWriter, r *http.Request) (any, error)
 		return nil, e
 	}
 	if n == 0 {
+		if r.URL.Path == "/api/desk/rotate" {
+			var archived bool
+			if e = s.store.Reader().QueryRow("SELECT EXISTS(SELECT 1 FROM archived_boxes WHERE box=(SELECT box FROM addresses WHERE address=?))", q.Name).Scan(&archived); e == nil && archived {
+				return nil, failure{409, "This mailbox is archived. Unarchive it (admin unarchive) before issuing a credential"}
+			}
+		}
 		return nil, failure{409, "Agent missing or already assigned"}
 	}
 	s.live.signal()
@@ -183,9 +189,12 @@ func (s *server) send(_ http.ResponseWriter, r *http.Request) (any, error) {
 		// Checked as the message is stored, so a revocation cannot slip in between.
 		// A retry of an accepted message does not come here and keeps its answer.
 		if route == nil && q.To != s.operator {
-			var active bool
-			if err := tx.QueryRow("SELECT key IS NOT NULL FROM agents WHERE name=?", q.To).Scan(&active); err != nil {
+			var active, archived bool
+			if err := tx.QueryRow("SELECT key IS NOT NULL,EXISTS(SELECT 1 FROM archived_boxes WHERE box=name) FROM agents WHERE name=?", q.To).Scan(&active, &archived); err != nil {
 				return err
+			}
+			if archived {
+				return failure{410, "Recipient mailbox is archived; the message was not delivered. The owner can unarchive it"}
 			}
 			if !active {
 				return failure{410, "Recipient access is revoked; the message was not delivered"}

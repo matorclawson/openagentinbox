@@ -10,6 +10,8 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -302,6 +304,21 @@ type stubBroker struct {
 	srv    *httptest.Server
 	key    ed25519.PrivateKey
 	status string
+	hits   atomic.Int32 // requests for the signing keys
+	mu     sync.Mutex
+	pub    ed25519.PublicKey
+}
+
+// rotate makes the broker sign with, and publish, a new key.
+func (b *stubBroker) rotate(t *testing.T) {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.mu.Lock()
+	b.pub, b.key = pub, priv
+	b.mu.Unlock()
 }
 
 func newStubBroker(t *testing.T) *stubBroker {
@@ -310,10 +327,14 @@ func newStubBroker(t *testing.T) *stubBroker {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := &stubBroker{key: priv, status: "active"}
+	b := &stubBroker{key: priv, pub: pub, status: "active"}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /.well-known/openpassword-jwks.json", func(w http.ResponseWriter, _ *http.Request) {
-		json.NewEncoder(w).Encode(object{"keys": []object{{"kty": "OKP", "crv": "Ed25519", "kid": "k1", "alg": "EdDSA", "use": "sig", "x": base64.RawURLEncoding.EncodeToString(pub)}}})
+		b.hits.Add(1)
+		b.mu.Lock()
+		x := base64.RawURLEncoding.EncodeToString(b.pub)
+		b.mu.Unlock()
+		json.NewEncoder(w).Encode(object{"keys": []object{{"kty": "OKP", "crv": "Ed25519", "kid": "k1", "alg": "EdDSA", "use": "sig", "x": x}}})
 	})
 	mux.HandleFunc("POST /delegate/status", func(w http.ResponseWriter, _ *http.Request) {
 		json.NewEncoder(w).Encode(object{"grant": b.status, "membership": "active", "registration": "live"})

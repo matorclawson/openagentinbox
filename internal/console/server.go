@@ -46,6 +46,7 @@ type server struct {
 	wakeSent                                                     map[string]int64
 	trustedProxy                                                 string
 	live                                                         changes
+	jwks                                                         keyCache
 	peerLimit                                                    int
 	db                                                           *sql.DB
 	store                                                        *deliverystore.Store
