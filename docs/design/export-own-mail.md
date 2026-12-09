@@ -67,6 +67,8 @@ returned, and a caller resuming from that cursor never sees it.
 
 **Client.** `export [CURSOR] [--no-bodies] [--limit N]` prints one page. The query names only what was given, in the
 order `after`, `bodies`, `limit`. A `--limit` that is not a whole number from 1 to 200 is refused before any request.
+The client reads a page of up to 8 MiB: a page always holds its first item, and a 1 MiB body with every byte
+escaped is six times its size.
 
 **MCP.** An `export` tool on the same handler, with `after`, `bodies` and `limit`.
 

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 /// The tables and columns a read needs. The daemon numbers no schema versions: its migrations are detected,
 /// so a store this service cannot read is recognised by what it lacks. Extra tables and columns are ignored.
-const COLUMNS: &[(&str, &[&str])] = &[
+pub(crate) const COLUMNS: &[(&str, &[&str])] = &[
     ("owner", &[]),
     ("agents", &["name", "key"]),
     ("mailbox_ids", &["id", "box"]),

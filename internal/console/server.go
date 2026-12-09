@@ -75,6 +75,10 @@ func token() string {
 }
 func hash(s string) string { b := sha256.Sum256([]byte(s)); return hex.EncodeToString(b[:]) }
 func now() int64           { return time.Now().UnixMilli() }
+
+// shutdownGrace is how long a stopping server waits for the requests in flight.
+const shutdownGrace = 15 * time.Second
+
 func validOrigin(s string) bool {
 	u, e := url.Parse(s)
 	return e == nil && u.Host != "" && u.User == nil && s == u.Scheme+"://"+u.Host && (u.Scheme == "https" || u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1" || u.Hostname() == "::1"))
@@ -247,7 +251,7 @@ func Run() error {
 		select {
 		case <-ctx.Done():
 			close(s.live.draining)
-			c, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			c, cancel := context.WithTimeout(context.Background(), shutdownGrace)
 			defer cancel()
 			srv.Shutdown(c)
 		case <-done:

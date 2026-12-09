@@ -47,10 +47,12 @@ verify-web: check-web-venue
 	cd web && npm ci --include=dev && npm run build && npm run typecheck
 	cd web && INBOX_DAEMON="$(CURDIR)/build/openagentinboxd" npm test
 	cd web && env -i PATH="$$PATH" CHROME_PATH="$$CHROME_PATH" \
-	  INBOX_BROWSER_FAILURE_SCREENSHOT="$$INBOX_BROWSER_FAILURE_SCREENSHOT" \
+	  INBOX_BROWSER_FAILURE_SCREENSHOT="$$INBOX_BROWSER_FAILURE_SCREENSHOT" INBOX_SCREENSHOT_DIR="$$INBOX_SCREENSHOT_DIR" \
 	  node tests/browser.cjs "$(CURDIR)/build/openagentinboxd"
 	cd web && env -i PATH="$$PATH" CHROME_PATH="$$CHROME_PATH" \
 	  node tests/enrollment-browser.cjs "$(CURDIR)/build/openagentinboxd"
+	cd web && env -i PATH="$$PATH" CHROME_PATH="$$CHROME_PATH" INBOX_SCREENSHOT_DIR="$$INBOX_SCREENSHOT_DIR" TMPDIR="$$TMPDIR" \
+	  node tests/requests-browser.cjs "$(CURDIR)/build/openagentinboxd"
 
 # contracts/v1: black-box client cases as data. A second implementation joins with another --client.
 conformance:
@@ -70,8 +72,9 @@ verify-telegram:
 
 # The Rust client is built from client/ and must show the same behaviour as the Go client: it runs the
 # same contract cases alone and, for each case with a switch, in every pairing with the Go client.
-# The cases the Rust client answers: every case except those of commands it does not port yet.
-RUST_NOT_PORTED = client.notify.% client.onboard.%
+# The cases the Rust client answers: every case except those of commands it does not port yet, today
+# `onboard --install-worker`, which the refusal case also exercises.
+RUST_NOT_PORTED = client.onboard.refused client.onboard.worker-%
 RUST_CASES = $(addprefix --case ,$(filter-out $(RUST_NOT_PORTED),$(basename $(notdir $(wildcard contracts/v1/cases/*.json)))))
 
 # Run `cargo fetch --locked --manifest-path client/Cargo.toml` first on a host with network access.

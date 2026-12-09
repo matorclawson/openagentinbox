@@ -29,7 +29,11 @@ export GOFLAGS=-mod=readonly GOTOOLCHAIN=local CGO_ENABLED=0
 # tool whose output depends on the build path gives the same bytes on every build. It is claimed
 # with one mkdir(2) call (see release-outdir.sh), never reused: a leftover from a crashed build (or
 # a name taken by another user) is refused, and only this script's own directory is removed.
-work=$(cd /tmp && pwd -P)/openagentinbox-release-${commit:0:12}
+# INBOX_RELEASE_WORKROOT names another parent for it, for hosts where /tmp may not be written. The
+# bytes can depend on that path, so a build and the builds that reproduce it use the same one.
+root=${INBOX_RELEASE_WORKROOT:-/tmp}
+[[ $root == /* && -d $root ]] || { echo 'INBOX_RELEASE_WORKROOT must be an existing directory given by its full path.' >&2; exit 2; }
+work=$(cd "$root" && pwd -P)/openagentinbox-release-${commit:0:12}
 if ! reason=$(python3 -I -c 'import os, sys
 try:
     os.mkdir(sys.argv[1], 0o700)
