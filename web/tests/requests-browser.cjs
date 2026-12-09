@@ -1,0 +1,184 @@
+// The owner's Activity page with stale and overdue requests, in a real browser against a disposable server:
+// the summary first, overdue requests grouped by seat and collapsed, and the one-click expire.
+// Screenshots (before the cleanup and after it) go to INBOX_SCREENSHOT_DIR when it is set.
+const { chromium } = require("playwright-core");
+const fs = require("node:fs"),
+  os = require("node:os"),
+  child = require("node:child_process"),
+  path = require("node:path");
+const { randomUUID } = require("node:crypto");
+const { once } = require("node:events");
+const { createServer } = require("node:net");
+const { setTimeout: delay } = require("node:timers/promises");
+const { DatabaseSync } = require("node:sqlite");
+
+const host = "127.0.0.1";
+async function freePort() {
+  const socket = createServer();
+  const listening = once(socket, "listening");
+  socket.listen(0, host);
+  await listening;
+  const { port } = socket.address();
+  await new Promise((resolve, reject) => socket.close(error => error ? reject(error) : resolve()));
+  return port;
+}
+
+(async () => {
+  const daemon = process.argv[2];
+  if (!daemon || !path.isAbsolute(daemon)) throw Error("Supply the absolute path of the built fixture daemon");
+  const shots = process.env.INBOX_SCREENSHOT_DIR;
+  if (shots) fs.mkdirSync(shots, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "oai-requests-"));
+  const env = { HOME: dir, TMPDIR: dir, PATH: "/usr/bin:/bin" };
+  const data = path.join(dir, "data");
+  let proc, exited, browser;
+  try {
+    const port = await freePort(), url = "http://" + host + ":" + port, instance = randomUUID();
+    proc = child.spawn(daemon, ["serve"], {
+      env: { ...env, INBOX_LISTEN: host, INBOX_ORIGIN: url, INBOX_PORT: String(port),
+        INBOX_UI: path.resolve(__dirname, "../out"), INBOX_DATA: data, INBOX_DEPLOY_INSTANCE: instance },
+      stdio: ["ignore", "inherit", "inherit"],
+    });
+    exited = once(proc, "exit");
+    exited.catch(() => {});
+    for (let i = 0; ; i++) {
+      const health = await fetch(url + "/api/health").then(r => r.json()).catch(() => null);
+      if (health) {
+        if (health.instance !== instance) throw Error("another server holds the port");
+        break;
+      }
+      if (i > 200 || proc.exitCode !== null) throw Error("the fixture daemon did not start");
+      await delay(100);
+    }
+    const chrome = process.env.CHROME_PATH || "/Applications/Google Chrome.app";
+    browser = await chromium.launch({
+      executablePath: chrome.endsWith(".app") ? path.join(chrome, "Contents", "MacOS", "Google Chrome") : chrome,
+      env,
+      ...(process.platform === "linux" ? { args: ["--no-sandbox", "--disable-dev-shm-usage", "--no-zygote", "--single-process"] } : {}),
+    });
+    const page = await (await browser.newContext({ viewport: { width: 1200, height: 900 } })).newPage();
+    page.setDefaultTimeout(10000);
+    page.on("pageerror", console.error);
+    await page.goto(url);
+    await page.getByLabel("Setup code").fill(fs.readFileSync(path.join(data, "setup-code"), "utf8"));
+    await page.getByLabel("Username").fill("owner");
+    await page.getByLabel("Password", { exact: false }).fill("disposable-test-only");
+    await page.getByRole("button", { name: "Create account" }).click();
+    await page.getByRole("button", { name: "Add your first agent" }).waitFor();
+
+    // Seats and requests through the product's own API, then aged in the store the way weeks of silence would.
+    const api = (route, body) => page.evaluate(async ([route, body]) => {
+      const r = await fetch("/api/desk/" + route, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      return { status: r.status, body: await r.json() };
+    }, [route, body]);
+    const tokens = {};
+    for (const name of ["worker", "gone", "fresh"]) {
+      const made = await api("agents", { name });
+      if (made.status !== 200) throw Error("could not create " + name + ": " + JSON.stringify(made));
+      tokens[name] = made.body.credential;
+    }
+    const ids = [];
+    for (const [seat, subject] of [["worker", "Review the plan"], ["worker", "Approve the spec"], ["gone", "Old question"], ["fresh", "Recent question"]]) {
+      const sent = await api("send", { to: seat, subject, body: "please", intent: "request", key: randomUUID() });
+      if (sent.status !== 200) throw Error("could not send to " + seat + ": " + JSON.stringify(sent));
+      ids.push([sent.body.id, seat]);
+    }
+    const revoked = await api("revoke", { name: "gone" });
+    if (revoked.status !== 200) throw Error("could not revoke gone: " + JSON.stringify(revoked));
+    const store = new DatabaseSync(path.join(data, "console.sqlite"));
+    const day = 86400000, nowMs = Date.now();
+    for (const [i, [id]] of ids.entries()) {
+      const age = i === 3 ? 3600000 : (4 + i) * day;
+      store.prepare("UPDATE messages SET created_at=? WHERE id=?").run(nowMs - age, id);
+      store.prepare("UPDATE mail_receipts SET due=?,escalated=? WHERE id=?").run(nowMs - age + 900000, nowMs - age + 900000, id);
+    }
+    store.close();
+    // A request open but not overdue, of the agent whose button is used below: that button must leave it alone.
+    const later = await api("send", { to: "fresh", subject: "Not yet due", body: "please", intent: "request", key: randomUUID() });
+    if (later.status !== 200) throw Error("could not send the later request: " + JSON.stringify(later));
+
+    await page.goto(url + "/activity");
+    const panel = page.getByRole("region", { name: "Requests" });
+    await panel.waitFor();
+    // The summary comes first and says what needs the owner and how many requests are stale.
+    const summary = panel.getByRole("status");
+    await summary.getByText(/4 overdue/).waitFor();
+    await summary.getByText(/3 stale/).waitFor();
+    const order = await panel.evaluate(el => [...el.children].map(c => c.tagName + ":" + (c.getAttribute("role") || "")));
+    if (order[0] !== "P:status") throw Error("the summary is not first: " + order.join(","));
+    // Overdue requests are grouped by seat with their age, and the groups start collapsed.
+    const worker = panel.locator("details", { hasText: "worker" }).first();
+    await worker.getByText(/2 overdue/).waitFor();
+    if (await worker.evaluate(el => el.open)) throw Error("a seat group starts open");
+    if (await page.getByRole("link", { name: "Review the plan" }).isVisible()) throw Error("a collapsed request is visible");
+    await worker.locator("summary").click();
+    await page.getByRole("link", { name: "Review the plan" }).waitFor();
+    await worker.getByText(/\d+ d old/).first().waitFor();
+    if (shots) await page.screenshot({ path: path.join(shots, "activity-before-cleanup.png"), fullPage: true });
+    // One request resolved in one click.
+    await worker.getByRole("button", { name: "Resolve Review the plan" }).click();
+    await summary.getByText(/3 overdue/).waitFor();
+    await summary.getByText(/2 stale/).waitFor();
+    // The cleanup: expire every stale request, with a confirmation that says how many.
+    await panel.getByRole("button", { name: /Expire 2 stale requests/ }).click();
+    await panel.getByText(/This closes 2 requests/).waitFor();
+    await panel.getByRole("button", { name: "Confirm", exact: true }).click();
+    await summary.getByText(/1 overdue/).waitFor();
+    await summary.getByText(/0 stale/).waitFor();
+    await page.getByRole("link", { name: "Old question" }).waitFor({ state: "detached" });
+    if (shots) await page.screenshot({ path: path.join(shots, "activity-after-cleanup.png"), fullPage: true });
+    // The agent's button closes exactly the overdue requests it lists, after saying so.
+    const fresh = panel.locator("details", { hasText: "fresh" }).first();
+    await fresh.locator("summary").click();
+    await fresh.getByRole("button", { name: "Expire all 1 for fresh" }).click();
+    await fresh.getByText(/This closes the 1 overdue requests listed here for fresh/).waitFor();
+    await fresh.getByRole("button", { name: "Confirm", exact: true }).click();
+    await summary.getByText(/0 overdue/).waitFor();
+    await summary.getByText(/1 pending/).waitFor();
+    const check = new DatabaseSync(path.join(data, "console.sqlite"));
+    const kept = check.prepare("SELECT state FROM mail_receipts WHERE id=?").get(later.body.id);
+    check.close();
+    if (kept.state !== "pending") throw Error("the request that was not overdue is " + kept.state);
+    // Listener check-ins reach the open page without a reload, and a seat that stopped checking in turns Offline.
+    const report = async (name, mode) => {
+      const r = await fetch(url + "/api/agent/listener", { method: "POST", body: JSON.stringify({ mode }),
+        headers: { "Content-Type": "application/json", Origin: url, Authorization: "Bearer " + tokens[name] } });
+      if (r.status !== 200) throw Error("listener report for " + name + ": " + r.status);
+    };
+    // The browser's clock runs ten minutes ahead from here: a check's age must come from the server's.
+    await page.evaluate(() => { const real = Date.now; Date.now = () => real() + 600000; });
+    await report("worker", "available");
+    await report("fresh", "available");
+    await page.getByText("Seat listener checks").click();
+    const slow = { timeout: 70000 };
+    await page.getByText(/^worker · available · /).waitFor(slow);
+    await page.getByText(/^fresh · available · /).waitFor(slow);
+    await report("fresh", "busy");
+    const aged = new DatabaseSync(path.join(data, "console.sqlite"));
+    aged.prepare("UPDATE listener_checks SET at=? WHERE seat='worker'").run(Date.now() - 600000);
+    aged.close();
+    await page.getByText(/^fresh · busy · /).waitFor(slow);
+    await page.getByText(/^worker · Offline · /).waitFor(slow);
+    if (shots) await page.screenshot({ path: path.join(shots, "activity-listener-checks.png"), fullPage: true });
+    // The listener-and-delivery lines stay on the page, and a mobile width does not overflow.
+    await page.setViewportSize({ width: 390, height: 844 });
+    if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw Error("the activity page overflows at 390 px");
+    console.log("PASS: Activity page summary, grouped collapsed overdue requests, resolve, expire with confirmation, live listener status");
+  } finally {
+    try {
+      if (browser) await browser.close();
+    } finally {
+      let forced;
+      try {
+        if (proc) {
+          if (proc.exitCode === null && proc.signalCode === null) proc.kill();
+          forced = setTimeout(() => proc.kill("SIGKILL"), 10000);
+          await exited;
+        }
+      } finally {
+        clearTimeout(forced);
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  }
+})().catch(error => { console.error(error); process.exit(1); });

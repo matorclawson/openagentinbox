@@ -18,6 +18,8 @@ func (s *server) mailRoutes(add func(string, handler)) {
 	add("GET /api/desk/email/uncertain", s.uncertainMail)
 	add("POST /api/desk/email/reconcile", s.reconcileEmail)
 	add("POST /api/desk/revoke-batch", s.revokeBatch)
+	add("POST /api/desk/expire-requests", s.expireRequests)
+	add("POST /api/desk/close-request", s.closeRequests)
 	add("POST /api/desk/addresses", s.reconcile)
 	add("GET /api/desk/accounts", s.accounts)
 	for _, v := range []string{"agents", "rotate", "revoke"} {
@@ -177,6 +179,17 @@ func (s *server) send(_ http.ResponseWriter, r *http.Request) (any, error) {
 		msg.ExternalPayloadDigest = attachmentDigest(q.FileName, q.FileData)
 	}
 	id, e := s.store.AcceptMail(r.Context(), "console/"+src+"/"+q.Key, msg, timestamp, func(tx *sql.Tx) error {
+		// Checked as the message is stored, so a revocation cannot slip in between.
+		// A retry of an accepted message does not come here and keeps its answer.
+		if route == nil && q.To != s.operator {
+			var active bool
+			if err := tx.QueryRow("SELECT key IS NOT NULL FROM agents WHERE name=?", q.To).Scan(&active); err != nil {
+				return err
+			}
+			if !active {
+				return failure{410, "Recipient access is revoked; the message was not delivered"}
+			}
+		}
 		if q.ReplyTo != "" {
 			var parent string
 			if err := tx.QueryRow("SELECT m.sender FROM messages m JOIN deliveries d USING(seq) WHERE m.id=? AND d.seat=?", q.ReplyTo, src).Scan(&parent); err != nil {
