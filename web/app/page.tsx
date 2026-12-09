@@ -23,6 +23,7 @@ import {SettingsPage} from "./settings";
 import {Mator} from "./brand-art";
 import {MailSetup} from "./mail-setup";
 import { Workspace, EnrollmentQueue, useWorkspace } from "./live";
+import { CopyValue } from "./copy-value";
 type Session = {
   name: string | null;
   setup: boolean;
@@ -684,14 +685,14 @@ export default function Home() {
                   Create agent
                 </button>
                 {credential && (
-                  <label className="issued-credential">
-                    Copy this token to your harness now
-                    <input
-                      readOnly
-                      value={credential}
-                      onFocus={(e) => e.target.select()}
-                    />
-                  </label>
+                  <div className="issued-credential" role="group" aria-label="New agent token">
+                    <p>
+                      Copy this token to your harness now. It is shown once and
+                      disappears when you leave this page; to get another, use
+                      Replace token on this agent below.
+                    </p>
+                    <CopyValue value={credential} label="Agent token" />
+                  </div>
                 )}
               </form>
               {agentNames.map((n) => (

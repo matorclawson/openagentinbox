@@ -1,7 +1,8 @@
 # Exporting a mailbox's own mail (proposal)
 
-Status: proposal for the Rust port. Nothing here is implemented. The cases in `contracts/v1/proposed/` describe the
-intended behaviour and join `contracts/v1/cases/` in the same change that implements it.
+Status: the HTTP route and the client verb are implemented by the read service
+([server/README.md](../../server/README.md)) and the Rust client; the MCP tool is not. The cases are in
+`contracts/v1/read-service/`.
 
 ## Problem
 
@@ -40,6 +41,13 @@ returned, and a caller resuming from that cursor never sees it.
   `position` is that order as a decimal string. `next` is the last item's position when more items follow, and `null`
   only when nothing follows. `after` resumes strictly after a position. A message that arrives later always has a
   higher position, whatever its own date, so a resumed export never skips it.
+- **Any position resumes.** `after` takes any whole number from 1 to the newest position the store holds, written
+  without a leading zero, whether or not the message there is the caller's own. A caller can therefore read one of its
+  messages again with `after=POSITION-1&limit=1`. For position 1 it leaves `after` out.
+- **A restored store.** A position is never issued twice by a running store, and restarts keep it. A store restored
+  from an older copy issues the positions above that copy again. `invalid_cursor` shows this only while the caller's
+  cursor is above the newest position. A caller that must not miss mail keeps the `post_id` at its last position, reads
+  that position again before resuming, and starts from the beginning if the `post_id` differs.
 - **Bodies.** `bodies=0` leaves the `body` field out entirely, not empty or null, and keeps `body_bytes`, for audits
   that need no content. The default is bodies on.
 - **Page bound.** At most `limit` items, a whole number from 1 to 200 with 200 as the default, and the existing byte
@@ -54,11 +62,13 @@ returned, and a caller resuming from that cursor never sees it.
 
 | status | code | when |
 |---|---|---|
-| 400 | `invalid_cursor` | `after` is not a position this store could have issued |
+| 400 | `invalid_cursor` | `after` is not a whole number from 1 to the newest position, without a leading zero |
 | 400 | `invalid_fields` | an unknown parameter, `bodies` not 0 or 1, or `limit` not a whole number from 1 to 200 |
 
 **Client.** `export [CURSOR] [--no-bodies] [--limit N]` prints one page. The query names only what was given, in the
 order `after`, `bodies`, `limit`. A `--limit` that is not a whole number from 1 to 200 is refused before any request.
+The client reads a page of up to 8 MiB: a page always holds its first item, and a 1 MiB body with every byte
+escaped is six times its size.
 
 **MCP.** An `export` tool on the same handler, with `after`, `bodies` and `limit`.
 

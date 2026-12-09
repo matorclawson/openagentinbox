@@ -11,6 +11,8 @@ tree, venue, tool versions and original output in each receipt.
 | Admitted Linux ARM64 production-03 or production-04 | `make verify-telegram` | Build the standalone Telegram decoder offline with Cargo and rustc 1.90.0. Run the shared runner tests and all Telegram cases. |
 | Admitted Linux ARM64 production-03 or production-04 | `make verify-client-rust` | Build the Rust client offline from `client/Cargo.lock` with Cargo and rustc 1.100.0 (after `cargo fetch --locked`), run its unit tests, then run the contract cases against it alone and in every pairing with the Go client. |
 | Admitted Linux ARM64 production-03 or production-04 | `make audit-client-rust AUDIT_DB=DIR` | Check `client/Cargo.lock` against a checkout of the RustSec advisory database with `cargo audit`, failing on any advisory or warning, and print the database commit for the receipt. |
+| Admitted Linux ARM64 production-03 or production-04 | `make verify-read-service` | Build and test the read-only service (`server/`) offline from `server/Cargo.lock` with Cargo and rustc 1.100.0 (after `cargo fetch --locked`), then run the proposed peek and export cases with the Rust client against the Go daemon and the service. |
+| Admitted Linux ARM64 production-03 or production-04 | `make audit-read-service AUDIT_DB=DIR` | Check `server/Cargo.lock` against a checkout of the RustSec advisory database with `cargo audit`, failing on any advisory or warning; prints the database commit for the receipt. |
 
 Plain `make verify` selects the applicable command on the approved host.
 The full gate requires both receipts. The Architect runs ENG-UK jobs.
@@ -45,7 +47,7 @@ for linux-arm64, linux-amd64 and darwin-arm64, the Python wheel, `MANIFEST.json`
 The build never touches the working tree and never deletes a path it was given. It refuses a
 dirty tree (there is no override) and captures the commit once; the tree, the source date and
 both exports (the build tree and the source zip) derive from that commit, never from HEAD again.
-It builds in a work directory whose path depends only on the commit (`/tmp/openagentinbox-release-COMMIT`, whatever `TMPDIR` is, claimed with one `mkdir` system call; a leftover is refused, never reused), so a tool whose output depends on the build path gives the same bytes every time (`/tmp` therefore needs room for the exported source, its installed dependencies and the staged files, even when `TMPDIR` points elsewhere), with `npm ci` from the lockfile, `GOTOOLCHAIN=local` and
+It builds in a work directory whose path depends only on the commit (`/tmp/openagentinbox-release-COMMIT`, whatever `TMPDIR` is, claimed with one `mkdir` system call; a leftover is refused, never reused; `INBOX_RELEASE_WORKROOT` names another existing parent directory than `/tmp`, and every build that must give the same bytes uses the same one), so a tool whose output depends on the build path gives the same bytes every time (the work directory's parent, `/tmp` unless `INBOX_RELEASE_WORKROOT` names another, therefore needs room for the exported source, its installed dependencies and the staged files, even when `TMPDIR` points elsewhere), with `npm ci` from the lockfile, `GOTOOLCHAIN=local` and
 read-only Go modules, and fails if HEAD or the tree moved during the build. The output must be
 a new name directly under `build/` (which must exist): the directory is claimed with one
 `mkdir` system call, so two builds cannot share it, and three tests in `make verify-go` check it: `tests/release-outdir.sh` (the output guard),

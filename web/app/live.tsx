@@ -1,12 +1,20 @@
 "use client";
 import {OnboardingStatus,type Receipt} from "./onboarding-status";
 import { useEffect, useState } from "react";
+import { RequestsPanel, type OverdueRequest } from "./requests-panel";
+import { listenerStatus, snapshotExpiry } from "./listener-status";
 import { Activity, ArrowUpRight, Mail, Radio, UserRoundPlus, Users } from "lucide-react";
+import { CopyValue } from "./copy-value";
 
 export type Live = {
   probes?:[string,number,number,number,string][];
-  overdue?:[string,string,number,string][];
+  overdue?:OverdueRequest[];
+  requests?:[string,number][];
+  stale?:number;
+  staleBatch?:number;
+  overdueTotal?:number;
   listeners?:[string,number,string][];
+  now:number;
   cursor: string;
   peerLimit: number;
   watching: Record<string,boolean>;
@@ -37,7 +45,7 @@ export function useWorkspace(owner?: string|null) {
           if(!r.ok) throw Error("disconnected");
           const snapshot:Live & {unchanged?:boolean}=await r.json();
           if(abort.signal.aborted)return;
-          cursor=snapshot.cursor;if(!snapshot.unchanged){setData(snapshot);expiry=Math.min(Infinity,...snapshot.pending.map(v=>v[2]),...snapshot.roster.map(v=>v[2]),...snapshot.clients.filter(v=>!v[3]).map(v=>v[2]))}setConnection("Live");delay=800;
+          cursor=snapshot.cursor;if(!snapshot.unchanged){setData(snapshot);expiry=snapshotExpiry(Date.now(),snapshot.now,[...snapshot.pending.map(v=>v[2]),...snapshot.roster.map(v=>v[2]),...snapshot.clients.filter(v=>!v[3]).map(v=>v[2])])}setConnection("Live");delay=800;
         }catch{if(abort.signal.aborted)return;setConnection("Reconnecting");delay=Math.min(15000,delay*2)}
         await new Promise(resolve=>setTimeout(resolve,delay));
       }
@@ -70,6 +78,7 @@ function MailPerformance(){
 }
 export function Workspace({data,connection,review,openBox}:{data:Live|null;connection:string;review:()=>void;openBox:(name:string)=>void}){
  const active=data?.agents.filter(([,on])=>on).length;
+ const [probeMessage,setProbeMessage]=useState("");
  const feed=[
    ...(data?.activity??[]).map(([kind,name,at])=>({title:kind,detail:name,at,mail:false,box:""})),
    ...(data?.mail??[]).map(([subject,src,dst,at])=>({title:subject,detail:src+" → "+dst,at:Date.parse(at),mail:true,box:dst}))
@@ -83,9 +92,10 @@ export function Workspace({data,connection,review,openBox}:{data:Live|null;conne
    </div>
    <MailPerformance/>
    <section className="stream"><h2>Delivery health</h2>
-   {data?.probes?.length?data.probes.map(([host,last,incident,count,id])=><p key={id}><strong>{host}</strong> · {incident?"Delivery check overdue":last?"Delivery verified":"Awaiting first check"} · {count} verified seats{last?" · Last check "+new Date(last).toLocaleTimeString():""}</p>):<p>No paired hosts reporting yet.</p>}
-   <details><summary>Seat listener checks</summary>{data?.listeners?.map(([seat,at,mode])=><p key={seat}>{seat} · {!at?"No listener check recorded":Date.now()-at>180000?"Check overdue":mode} · {at?new Date(at).toLocaleTimeString():"—"}</p>)}</details>
-   <h2>Overdue requests</h2>{data?.overdue?.length?data.overdue.map(([id,seat,due,state])=><p key={id}><a href={"/messages/"+encodeURIComponent(id)}>{seat} · {state}</a> · Due {new Date(due).toLocaleString()}</p>):<p>No overdue requests.</p>}</section>
+   {data?.probes?.length?data.probes.map(([host,last,incident,count,id])=><p key={id}><strong>{host}</strong> · {incident?"Delivery check overdue":last?"Delivery verified":"Awaiting first check"} · {count} verified seats{last?" · Last check "+new Date(last).toLocaleTimeString():""}{incident?<><br/><small>This host did not answer a test delivery within 3 minutes, so mail for its seats may wait. If the host should be running, start its host worker again (the command is on the Agents page); if it is retired, remove it.</small> <button aria-label={"Remove host "+host} onClick={()=>void post("pair/revoke",{id}).catch(e=>setProbeMessage((e as Error).message))}>Remove this host</button></>:null}</p>):<p>No paired hosts reporting yet.</p>}
+   {probeMessage&&<p role="alert">{probeMessage}</p>}
+   <details><summary>Seat listener checks</summary>{data?.listeners?.map(([seat,at,mode])=><p key={seat}>{seat} · {listenerStatus(at,mode,data.now)} · {at?new Date(at).toLocaleTimeString():"—"}</p>)}</details>
+   <h2>Requests</h2><RequestsPanel overdue={data?.overdue??[]} total={data?.overdueTotal??0} open={data?.requests??[]} stale={data?.stale??0} batch={data?.staleBatch??0}/></section>
    <details className="stream" open><summary>Recent activity</summary><ol>{feed.slice(0,5).map((v,i)=><li key={v.at+"-"+i}>{v.mail?<Mail size={16}/>:<Users size={16}/>}<div>{v.mail?<button onClick={()=>openBox(v.box)}>{v.title}</button>:<b>{v.title}</b>}<small>{v.detail}</small></div><time title={new Date(v.at).toLocaleString()}>{new Date(v.at).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}</time></li>)}</ol>{!feed.length&&<p>{data?"Activity will appear when someone joins or sends mail.":"Connecting to your workspace…"}</p>}</details>
  </section>
 }
@@ -167,11 +177,12 @@ function ClientPairing({data}:{data:Live}){
  <button className="primary" disabled={busy||(!target&&Boolean(pair))}>{target?"Authorize onboarding":"Generate pairing token"}</button>
  </form>
  {pair&&<div className="pair-code"><strong>Paste this token at the CLI prompt</strong>
- <code>openagentinbox-client login {window.location.origin}</code>
+ <CopyValue value={"openagentinbox-client login "+window.location.origin} label="Login command"/>
  <label>Pairing token<input readOnly value={pair.code} onFocus={e=>e.target.select()}/></label>
  <button onClick={()=>void act(async()=>{await navigator.clipboard.writeText(pair.code);setMessage("Token copied.")})}>Copy token</button>
  <small>Single use · expires at {new Date(pair.expires).toLocaleTimeString()}</small></div>}
- {target&&<p>Authorize this paired host to enroll missing inboxes and verify existing seat profiles. Start its worker once under the account that owns those profiles: <code>openagentinbox-client onboard {window.location.origin} --install-worker</code></p>}
+ {target&&<p>Authorize this paired host to enroll missing inboxes and verify existing seat profiles. Start its worker once under the account that owns those profiles:</p>}
+ {target&&<CopyValue value={"openagentinbox-client onboard "+window.location.origin+" --install-worker"} label="Worker command"/>}
  {data.clients.map(([id,label,expires,at,remaining])=><div className="agentrow" key={id}><strong>{at?label:"Awaiting CLI login"}</strong><small>{at?"Paired · "+id.slice(-6)+" · "+remaining+" unclaimed":"Expires "+new Date(expires).toLocaleTimeString()}</small><button disabled={busy} onClick={()=>void act(async()=>{await post("pair/revoke",{id});if(pair?.id===id)setPair(null);if(target===id)setTarget("");setMessage(at?"CLI revoked.":"Pairing canceled.")})}>{at?"Revoke CLI":"Cancel pairing"}</button></div>)}
  {message&&<p role="status">{message}</p>}<a href="/host-guide.md">Install the CLI and onboard a fleet</a>
  </section>

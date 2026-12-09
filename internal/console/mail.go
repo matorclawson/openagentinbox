@@ -18,6 +18,8 @@ func (s *server) mailRoutes(add func(string, handler)) {
 	add("GET /api/desk/email/uncertain", s.uncertainMail)
 	add("POST /api/desk/email/reconcile", s.reconcileEmail)
 	add("POST /api/desk/revoke-batch", s.revokeBatch)
+	add("POST /api/desk/expire-requests", s.expireRequests)
+	add("POST /api/desk/close-request", s.closeRequests)
 	add("POST /api/desk/addresses", s.reconcile)
 	add("GET /api/desk/accounts", s.accounts)
 	for _, v := range []string{"agents", "rotate", "revoke"} {
@@ -177,6 +179,17 @@ func (s *server) send(_ http.ResponseWriter, r *http.Request) (any, error) {
 		msg.ExternalPayloadDigest = attachmentDigest(q.FileName, q.FileData)
 	}
 	id, e := s.store.AcceptMail(r.Context(), "console/"+src+"/"+q.Key, msg, timestamp, func(tx *sql.Tx) error {
+		// Checked as the message is stored, so a revocation cannot slip in between.
+		// A retry of an accepted message does not come here and keeps its answer.
+		if route == nil && q.To != s.operator {
+			var active bool
+			if err := tx.QueryRow("SELECT key IS NOT NULL FROM agents WHERE name=?", q.To).Scan(&active); err != nil {
+				return err
+			}
+			if !active {
+				return failure{410, "Recipient access is revoked; the message was not delivered"}
+			}
+		}
 		if q.ReplyTo != "" {
 			var parent string
 			if err := tx.QueryRow("SELECT m.sender FROM messages m JOIN deliveries d USING(seq) WHERE m.id=? AND d.seat=?", q.ReplyTo, src).Scan(&parent); err != nil {
@@ -316,15 +329,22 @@ func (s *server) detail(_ http.ResponseWriter, r *http.Request) (any, error) {
 		return nil, e
 	}
 	if actor == dst && opened == 0 {
-		err := s.db.QueryRowContext(r.Context(), `INSERT INTO mail_receipts(id,seat,opened) VALUES(?,?,?) ON CONFLICT(id,seat) DO UPDATE SET opened=excluded.opened WHERE opened IS NULL RETURNING opened,coalesce(replied,0),state,coalesce(due,0)`, id, dst, now()).Scan(&opened, &replied, &state, &due)
-		if errors.Is(err, sql.ErrNoRows) {
-			// Another recipient fetch won the race to record the first open.
-			err = s.store.Reader().QueryRowContext(r.Context(), "SELECT opened,coalesce(replied,0),state,coalesce(due,0) FROM mail_receipts WHERE id=? AND seat=?", id, dst).Scan(&opened, &replied, &state, &due)
-		} else if err == nil {
-			s.live.signal()
-		}
+		// A fenced store has moved: the first open is not recorded here, so that nothing differs from the new store.
+		_, fenced, err := s.store.Fence()
 		if err != nil {
 			return nil, err
+		}
+		if !fenced {
+			err = s.db.QueryRowContext(r.Context(), `INSERT INTO mail_receipts(id,seat,opened) VALUES(?,?,?) ON CONFLICT(id,seat) DO UPDATE SET opened=excluded.opened WHERE opened IS NULL RETURNING opened,coalesce(replied,0),state,coalesce(due,0)`, id, dst, now()).Scan(&opened, &replied, &state, &due)
+			if errors.Is(err, sql.ErrNoRows) {
+				// Another recipient fetch won the race to record the first open.
+				err = s.store.Reader().QueryRowContext(r.Context(), "SELECT opened,coalesce(replied,0),state,coalesce(due,0) FROM mail_receipts WHERE id=? AND seat=?", id, dst).Scan(&opened, &replied, &state, &due)
+			} else if err == nil {
+				s.live.signal()
+			}
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	s.performance.observe(false, "", time.Since(started))

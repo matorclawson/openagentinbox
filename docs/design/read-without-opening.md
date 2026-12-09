@@ -1,7 +1,8 @@
 # Reading without opening (proposal)
 
-Status: proposal for the Rust port. Nothing here is implemented. The cases in `contracts/v1/proposed/` describe the
-intended behaviour and join `contracts/v1/cases/` in the same change that implements it.
+Status: the HTTP route and the client option are implemented by the read service
+([server/README.md](../../server/README.md)) and the Rust client; nothing else here is. The cases are in
+`contracts/v1/read-service/`.
 
 ## Problem
 
