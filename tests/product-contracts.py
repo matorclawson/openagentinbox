@@ -704,7 +704,7 @@ class ProductContracts(unittest.TestCase):
         self.assertEqual(post(dict(ping, params={"pad": "x" * 240000}))[0], 413)
 
         # A request is exactly one JSON-RPC 2.0 object: no name twice at any depth, no unknown field,
-        # nothing after it, a version of 2.0 and a method.
+        # nothing after it, a version of 2.0 and a method. Names are exact: another spelling is an unknown field.
         for body in (b'{"jsonrpc":"2.0","id":1,"method":"ping","method":"ping"}',
                      b'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"whoami","arguments":{"a":1,"a":2}}}',
                      b'{"jsonrpc":"2.0","id":1,"method":"ping","extra":true}',
@@ -714,6 +714,8 @@ class ProductContracts(unittest.TestCase):
                      b'{"jsonrpc":"1.0","id":1,"method":"ping"}',
                      b'{"jsonrpc":"2.0","id":1,"method":""}',
                      b'{"jsonrpc":"2.0","id":1}',
+                     b'{"JSONRPC":"2.0","ID":1,"METHOD":"ping"}',
+                     b'{"jsonrpc":"2.0","id":1,"method":"tools/list","Method":"ping"}',
                      b"not json", b""):
             self.assertEqual(post(body)[0], 400, body)
 
@@ -722,11 +724,31 @@ class ProductContracts(unittest.TestCase):
         self.assertEqual((status, raw), (202, b""))
         self.assertEqual(rpc({"jsonrpc": "2.0", "id": "x", "method": "nope"})["error"]["code"], -32601)
         call = {"jsonrpc": "2.0", "id": 2, "method": "tools/call"}
-        for params in (None, {"name": "nope"}, {"name": "whoami", "extra": 1}, {"arguments": {}}):
+        for params in (None, {"name": "nope"}, {"name": "whoami", "extra": 1}, {"arguments": {}},
+                       {"Name": "whoami", "Arguments": {}}):
             body = call if params is None else dict(call, params=params)
             self.assertEqual(rpc(body)["error"]["code"], -32602, params)
         refused = rpc(dict(call, params={"name": "whoami", "arguments": {"x": 1}}))["result"]
         self.assertTrue(refused["isError"])
+        respelled = rpc(dict(call, params={"name": "inbox", "arguments": {"Before": ""}}))["result"]
+        self.assertTrue(respelled["isError"])
+
+        # Every tool takes its arguments as its schema spells them, and no other way.
+        def tool(name, arguments, **options):
+            return rpc(dict(call, params={"name": name, "arguments": arguments}), **options)["result"]
+        for name, arguments in (("inbox", {"before": ""}), ("sent", {}), ("threads", {"folder": "inbox"}), ("alerts", {})):
+            self.assertFalse(tool(name, arguments)["isError"], name)
+        letter = {"to": "editor", "subject": "Names", "body": "as spelled",
+                  "key": "22222222-0000-4000-8000-000000000001", "intent": "request"}
+        self.assertTrue(tool("send", {k.title(): v for k, v in letter.items()}, seat="writer")["isError"])
+        sent = tool("send", letter, seat="writer")
+        self.assertFalse(sent["isError"], sent)
+        mid = json.loads(sent["content"][0]["text"])["id"]
+        for name in ("read", "receipt"):
+            self.assertTrue(tool(name, {"ID": mid})["isError"], name)
+            self.assertFalse(tool(name, {"id": mid})["isError"], name)
+        self.assertTrue(tool("request", {"Id": mid, "Action": "accept"})["isError"])
+        self.assertFalse(tool("request", {"id": mid, "action": "accept"})["isError"])
         answered = rpc(dict(call, params={"name": "whoami", "arguments": {}}))["result"]
         self.assertFalse(answered["isError"])
         self.assertEqual(json.loads(answered["content"][0]["text"])["name"], "editor")
