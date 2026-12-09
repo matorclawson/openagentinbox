@@ -24,8 +24,9 @@ whose SHA-256 in hex is the `key` of a row in `agents`.
 
 A seat's profile may carry `read_origin` beside `origin`, `name` and `token`. The Rust client sends `export` and
 `read --peek` there and everything else to `origin`. It must be an origin on the same host as `origin`, so that the
-credential stays with that host; the port may differ. The Go client ignores the field, and drops it if it rewrites the
-profile.
+credential stays with that host; the port may differ. Whatever listens on that port receives the seat's credential, and
+any process on a shared host can listen on a port, so `read_origin` must name a listener the operator trusts. The Go
+client ignores the field, and drops it if it rewrites the profile.
 
 ## The store
 
