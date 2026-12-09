@@ -47,7 +47,7 @@ verify-web: check-web-venue
 	cd web && npm ci --include=dev && npm run build && npm run typecheck
 	cd web && INBOX_DAEMON="$(CURDIR)/build/openagentinboxd" npm test
 	cd web && env -i PATH="$$PATH" CHROME_PATH="$$CHROME_PATH" \
-	  INBOX_BROWSER_FAILURE_SCREENSHOT="$$INBOX_BROWSER_FAILURE_SCREENSHOT" \
+	  INBOX_BROWSER_FAILURE_SCREENSHOT="$$INBOX_BROWSER_FAILURE_SCREENSHOT" INBOX_SCREENSHOT_DIR="$$INBOX_SCREENSHOT_DIR" \
 	  node tests/browser.cjs "$(CURDIR)/build/openagentinboxd"
 	cd web && env -i PATH="$$PATH" CHROME_PATH="$$CHROME_PATH" \
 	  node tests/enrollment-browser.cjs "$(CURDIR)/build/openagentinboxd"

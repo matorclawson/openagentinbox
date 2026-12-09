@@ -110,6 +110,8 @@ async function waitForFixture(url, instance, processError) {
     await page.getByRole("button",{name:"Agents",exact:true}).click();
     await page.getByRole("button",{name:"Generate pairing token"}).click();
     const pairCode=await page.getByLabel("Pairing token",{exact:true}).inputValue();
+    if(!(await page.getByLabel("Login command",{exact:true}).textContent()).startsWith("openagentinbox-client login http"))throw Error("The login command is not a complete copyable block");
+    await page.locator(".copy-value").filter({has:page.getByLabel("Login command",{exact:true})}).getByRole("button",{name:"Copy",exact:true}).waitFor();
     const login=child.spawnSync(native,["login",url],{env:fixtureEnv,input:pairCode+"\n",encoding:"utf8"});
     if(login.status!==0 || JSON.parse(login.stdout).status!=="paired")throw Error("CLI login failed");
     await page.getByText("CLI paired.",{exact:true}).waitFor();
@@ -275,6 +277,45 @@ async function waitForFixture(url, instance, processError) {
     await page.getByRole("button",{name:"Revoke 2 credentials"}).click();
     await page.getByText("2 credentials revoked.",{exact:true}).waitFor();
     if(JSON.parse(seatCLI("whoami").stdout).name!=="customer-support")throw Error("Rename did not reach native CLI");
+    await page.goto(permalink);
+    await page.getByText("The reading list is ready.").waitFor();
+    // A token is copied, never typed: its own line, a Copy button that says what happened, the one-time wording,
+    // and no overlap or overflow from 320 to 1440 px.
+    await page.getByRole("button",{name:"Agents",exact:true}).click();
+    await page.getByLabel("Agent name",{exact:true}).fill("copy-demo");
+    await page.getByRole("button",{name:"Create agent"}).click();
+    const issued=page.getByRole("group",{name:"New agent token"});
+    await issued.getByText(/shown once/).waitFor();
+    // A revoked name stays taken, so the way to another token is the row's Replace token button.
+    await issued.getByText(/use Replace token/).waitFor();
+    const issuedToken=(await issued.getByLabel("Agent token",{exact:true}).textContent()).trim();
+    if(issuedToken.length<20)throw Error("Issued token missing");
+    for(const width of [320,1440]){
+      await page.setViewportSize({width,height:900});
+      const broken=await issued.evaluate(el=>{
+        const b=el.querySelector("button").getBoundingClientRect(),v=el.querySelector("pre").getBoundingClientRect();
+        return (b.top<v.bottom&&b.bottom>v.top&&b.left<v.right&&b.right>v.left)||v.right>innerWidth||document.documentElement.scrollWidth>innerWidth;
+      });
+      if(broken)throw Error("Issued token overlaps its Copy button or overflows at "+width+" px");
+      const shots=process.env.INBOX_SCREENSHOT_DIR;
+      if(shots)await page.screenshot({path:`${shots}/agent-token-${width}.png`,fullPage:true});
+    }
+    await context.grantPermissions(["clipboard-read","clipboard-write"]);
+    await issued.getByRole("button",{name:"Copy",exact:true}).click();
+    await issued.getByRole("button",{name:"Copied",exact:true}).waitFor();
+    if(await page.evaluate(()=>navigator.clipboard.readText())!==issuedToken)throw Error("Copy did not put the token on the clipboard");
+    // A second token replaces the first on the same page: nothing may still say it was copied.
+    await page.getByLabel("Agent name",{exact:true}).fill("copy-demo-2");
+    await page.getByRole("button",{name:"Create agent"}).click();
+    await issued.getByLabel("Agent token",{exact:true}).filter({hasNotText:issuedToken}).waitFor();
+    const secondToken=(await issued.getByLabel("Agent token",{exact:true}).textContent()).trim();
+    await issued.getByRole("button",{name:"Copy",exact:true}).click();
+    await issued.getByRole("button",{name:"Copied",exact:true}).waitFor();
+    if(await page.evaluate(()=>navigator.clipboard.readText())!==secondToken)throw Error("Copy did not put the second token on the clipboard");
+    // A refused clipboard says what to do instead.
+    await page.evaluate(()=>{navigator.clipboard.writeText=()=>Promise.reject(new Error("refused"));});
+    await issued.getByRole("button",{name:"Copied",exact:true}).click();
+    await issued.getByRole("button",{name:"Select the value and copy it",exact:true}).waitFor();
     await page.goto(permalink);
     await page.getByText("The reading list is ready.").waitFor();
     await page.setViewportSize({ width: 390, height: 844 });
