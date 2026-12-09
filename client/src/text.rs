@@ -167,9 +167,15 @@ mod tests {
         assert!(same_host("http://127.0.0.1:1", "http://127.0.0.1:2"));
         assert!(same_host("http://[::1]:1", "http://[::1]"));
         assert!(!same_host("https://a.example", "https://b.example"));
-        assert!(!same_host("https://a.example", "https://a.example.evil.example"));
+        assert!(!same_host(
+            "https://a.example",
+            "https://a.example.evil.example"
+        ));
         assert!(!same_host("https://a.example", "http://a.example"));
-        assert!(!same_host("https://a.example", "https://a.example@b.example"));
+        assert!(!same_host(
+            "https://a.example",
+            "https://a.example@b.example"
+        ));
     }
 
     #[test]
