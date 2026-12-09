@@ -91,6 +91,27 @@ verify-client-rust:
 
 # Known-vulnerability check of client/Cargo.lock against a local copy of the RustSec advisory database
 # (AUDIT_DB, a git checkout; its commit is printed for the receipt). cargo-audit must be on PATH.
+# The read-only service (server/) and what reads through it. Run `cargo fetch --locked` for both crates first on a host
+# with network access. The proposed peek and export cases run here with the Rust client, which implements them.
+.PHONY: verify-read-service
+verify-read-service:
+	@rustc --version | grep -Eq '^rustc 1\.100\.0([[:space:]]|$$)' || { echo 'Use rustc 1.100.0 for the read service gate.' >&2; exit 2; }
+	@cargo --version | grep -Eq '^cargo 1\.100\.0([[:space:]]|$$)' || { echo 'Use Cargo 1.100.0 for the read service gate.' >&2; exit 2; }
+	CARGO_TARGET_DIR="$(CURDIR)/build/read-service" cargo build --manifest-path server/Cargo.toml --locked --offline
+	CARGO_TARGET_DIR="$(CURDIR)/build/read-service" cargo test --manifest-path server/Cargo.toml --locked --offline
+	CARGO_TARGET_DIR="$(CURDIR)/build/client-rust" cargo build --manifest-path client/Cargo.toml --locked --offline
+	mkdir -p build/conformance
+	go build -o build/conformance/ ./cmd/openagentinbox-client ./cmd/openagentinboxd
+	$(PYTHON) tests/conformance-runner.py
+	$(PYTHON) scripts/conformance.py --client rust=build/client-rust/debug/openagentinbox-client --daemon build/conformance/openagentinboxd --read-service build/read-service/debug/openagentinbox-read --case-directory contracts/v1/proposed --case client.mail.read-peek --case client.mail.read-peek-daemon --case client.mail.export --case client.mail.export-daemon
+
+# Known-vulnerability check of server/Cargo.lock, as for the client.
+.PHONY: audit-read-service
+audit-read-service:
+	@test -n "$(AUDIT_DB)" || { echo 'Set AUDIT_DB to a checkout of the RustSec advisory database.' >&2; exit 2; }
+	git -C "$(AUDIT_DB)" rev-parse HEAD
+	cargo audit --no-fetch --db "$(AUDIT_DB)" --file server/Cargo.lock --deny warnings
+
 .PHONY: audit-client-rust
 audit-client-rust:
 	@test -n "$(AUDIT_DB)" || { echo 'Set AUDIT_DB to a checkout of the RustSec advisory database.' >&2; exit 2; }

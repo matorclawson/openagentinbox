@@ -1,6 +1,6 @@
 # Proposed cases
 
-Cases for behaviour that is designed but not built. `scripts/conformance.py` does not run this directory. A case moves
+Cases for behaviour that is designed but not built. The peek and export cases against a real store write through the daemon and read through the read-only service (`read_service`, see [the read service](../../../docs/design/read-service.md)); the daemon has neither route. `scripts/conformance.py` does not run this directory. A case moves
 to `../cases/` in the change that implements it, and must pass there against every implementation. Refusals are
 checked by status and closed `code` in `api` steps; client runs check only the exit status, as in `../cases/`.
 

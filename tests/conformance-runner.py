@@ -74,6 +74,41 @@ elif mode in ("lanes", "early"):
 """
 
 
+# A stand-in server for the cases that need a real one: the daemon when it is given a UI directory, and the
+# read-only service when it is not. Both answer health with the instance they were started with.
+SERVER = """
+import json, os
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+service = "INBOX_UI" not in os.environ
+if not service:
+    os.makedirs(os.environ["INBOX_DATA"], exist_ok=True)
+    open(os.path.join(os.environ["INBOX_DATA"], "setup-code"), "w").write("code")
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *arguments):
+        pass
+    def reply(self, body, cookie=False):
+        data = json.dumps(body).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        if cookie:
+            self.send_header("Set-Cookie", "s=1; Path=/")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+    def do_GET(self):
+        if self.path == "/api/health":
+            self.reply({"instance": os.environ["INBOX_DEPLOY_INSTANCE"]})
+        elif service and self.path == "/api/agent/whoami" and self.headers.get("Authorization") == "Bearer t":
+            self.reply({"name": "reader"})
+        else:
+            self.send_error(404)
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        self.reply({}, cookie=True)
+ThreadingHTTPServer(("127.0.0.1", int(os.environ["INBOX_PORT"])), Handler).serve_forever()
+"""
+
+
 def run(behaviour, /, **more):
     return {"run": [behaviour, "${origin}"], **more}
 
@@ -87,10 +122,10 @@ class Runner(unittest.TestCase):
         self.client.write_text(f"#!{sys.executable}\n{CLIENT}", encoding="utf-8")
         self.client.chmod(0o700)
 
-    def case(self, text):
+    def case(self, text, daemon=None, service=None):
         path = self.root / "case.json"
         path.write_text(text if isinstance(text, str) else json.dumps(text), encoding="utf-8")
-        conformance.run_case(path, str(self.client), str(self.client), None)
+        conformance.run_case(path, str(self.client), str(self.client), daemon, service)
 
     def refused(self, reason, *steps, spec=None):
         with self.assertRaisesRegex(conformance.Failed, reason):
@@ -185,6 +220,26 @@ class Runner(unittest.TestCase):
                 self.refused(reason, first, later)
         for extra in ({"answers": []}, {"requests": []}):
             self.refused("daemon case", spec={"about": "x", "server": "daemon", "steps": [first, run("quiet", **extra)]})
+
+    def test_a_read_service_case_is_checked_before_it_runs(self):
+        first = run("quiet")
+        read = {"api": "agent/whoami", "token": "t", "via": "read-service"}
+        self.refused("read_service", spec={"about": "x", "read_service": True, "steps": [first]})
+        self.refused("read_service", spec={"about": "x", "server": "daemon", "read_service": 1, "steps": [first]})
+        self.refused("via is daemon or read-service", spec={"about": "x", "server": "daemon",
+                                                            "steps": [first, {**read, "via": "other"}]})
+        self.refused("needs a case with read_service", spec={"about": "x", "server": "daemon", "steps": [first, read]})
+
+    def test_a_read_service_is_started_and_read_through(self):
+        server = self.root / "server"
+        server.write_text(f"#!{sys.executable}\n{SERVER}", encoding="utf-8")
+        server.chmod(0o700)
+        spec = {"about": "x", "server": "daemon", "read_service": True,
+                "steps": [{"api": "agent/whoami", "token": "t", "via": "read-service", "json": {"name": "reader"}},
+                          run("quiet")]}
+        with self.assertRaisesRegex(conformance.Failed, "needs --read-service"):
+            self.case(spec, str(server))
+        self.case(spec, str(server), str(server))
 
     def test_text_is_exact(self):
         self.refused("not UTF-8", run("bytes-out", stdout="�"))

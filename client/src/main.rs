@@ -67,6 +67,7 @@ const SEAT_COMMANDS: &[&str] = &[
     "request-action",
     "email-file",
     "email-original",
+    "export",
 ];
 
 fn print(bytes: &[u8]) -> Result<()> {
@@ -407,6 +408,43 @@ fn run(arguments: Vec<OsString>, stop: &Stop) -> Result<()> {
         ("thread", 1) => format!("threads/{}", escaped(0)),
         ("thread", 2) => format!("threads/{}?before={}", escaped(0), before(1)),
         ("read", 1) => format!("message/{}", escaped(0)),
+        ("read", 2) if a[1] == "--peek" => format!("peek/{}", escaped(0)),
+        ("export", _) => {
+            let (mut after, mut bodies, mut limit) = (None, true, None);
+            let mut i = 0;
+            while i < a.len() {
+                match a[i] {
+                    "--no-bodies" => bodies = false,
+                    "--limit" => {
+                        i += 1;
+                        let n = a.get(i).filter(|n| n.bytes().all(|c| c.is_ascii_digit()));
+                        limit = Some(
+                            n.and_then(|n| n.parse::<u32>().ok())
+                                .filter(|n| (1..=200).contains(n))
+                                .ok_or(USAGE)?,
+                        );
+                    }
+                    word if !word.starts_with("--") && after.is_none() => after = Some(i),
+                    _ => return Err(USAGE.into()),
+                }
+                i += 1;
+            }
+            let mut query = Vec::new();
+            if let Some(i) = after {
+                query.push(format!("after={}", escaped(i)));
+            }
+            if !bodies {
+                query.push("bodies=0".to_string());
+            }
+            if let Some(n) = limit {
+                query.push(format!("limit={n}"));
+            }
+            if query.is_empty() {
+                "export".to_string()
+            } else {
+                format!("export?{}", query.join("&"))
+            }
+        }
         ("email-original" | "receipt", 1) => format!("{command}/{}", escaped(0)),
         ("request-action", 2 | 3) => {
             let until = match a.get(2) {
