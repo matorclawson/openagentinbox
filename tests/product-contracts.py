@@ -129,6 +129,7 @@ class ProductContracts(unittest.TestCase):
         self.assertIsNone(stalled.poll(), "the stalled command should still be waiting to write")
 
     def test_one_supervisor_wakes_every_configured_agent(self):
+        self.cutover()  # with OAI_REFERENCE_BIN_DIR, the candidate daemon answers, not the one that set up the store
         client = str(self.candidate / "openagentinbox-client")
         for agent in ("editor", "visitor"):
             subprocess.run([client, "--seat", agent, "bind", self.origin, "--token-stdin"], input=self.tokens[agent],
@@ -166,6 +167,7 @@ class ProductContracts(unittest.TestCase):
         self.assertEqual(wait_for(["editor", "visitor"])["agents"], {"configured": 2, "connected": 2})
 
     def test_one_wake_service_finds_the_profiles_on_the_host(self):
+        self.cutover()  # with OAI_REFERENCE_BIN_DIR, the candidate daemon answers, not the one that set up the store
         client = str(self.candidate / "openagentinbox-client")
         def bind(agent):
             subprocess.run([client, "--seat", agent, "bind", self.origin, "--token-stdin"], input=self.tokens[agent],

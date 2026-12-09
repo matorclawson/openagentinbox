@@ -8,6 +8,7 @@ import (
 func TestDecodeTakesNamesOnlyAsSpelled(t *testing.T) {
 	good := []string{
 		`{"jsonrpc":"2.0","id":1,"method":"ping"}`,
+		`{"jsonrpc":"2.0","id":1e400,"method":"ping"}`,
 		`{"jsonrpc":"2.0","method":"tools/call","params":{"name":"whoami","arguments":{"Any":"spelling","inside":{"X":1}}}}`,
 	}
 	for _, body := range good {
@@ -34,6 +35,9 @@ func TestDecodeTakesNamesOnlyAsSpelled(t *testing.T) {
 	}
 	if err := Decode([]byte(`{"name":"whoami","arguments":{},"_meta":{"Anything":1}}`), &c); err != nil {
 		t.Errorf("a metadata map keeps its own keys: %v", err)
+	}
+	if err := Decode([]byte(`{"name":"whoami","arguments":{},"_meta":{"n":1e400}}`), &c); err != nil {
+		t.Errorf("a number beyond float64 in a raw field is not the names check's to refuse: %v", err)
 	}
 	var raw json.RawMessage
 	if err := Decode([]byte(`{"A":1}`), &raw); err != nil {

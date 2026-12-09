@@ -17,7 +17,9 @@ func Decode(b []byte, v any) error {
 	if err := noDuplicateNames(b); err != nil {
 		return err
 	}
-	if err := exactNames(json.NewDecoder(bytes.NewReader(b)), reflect.TypeOf(v)); err != nil {
+	names := json.NewDecoder(bytes.NewReader(b))
+	names.UseNumber() // a number is only walked past here: one beyond float64, such as 1e400, is for the field's own decoder to judge
+	if err := exactNames(names, reflect.TypeOf(v)); err != nil {
 		return err
 	}
 	d := json.NewDecoder(bytes.NewReader(b))
