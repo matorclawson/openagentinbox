@@ -72,8 +72,9 @@ verify-telegram:
 
 # The Rust client is built from client/ and must show the same behaviour as the Go client: it runs the
 # same contract cases alone and, for each case with a switch, in every pairing with the Go client.
-# The cases the Rust client answers: every case except those of commands it does not port yet.
-RUST_NOT_PORTED = client.notify.% client.onboard.%
+# The cases the Rust client answers: every case except those of commands it does not port yet, today
+# `onboard --install-worker`, which the refusal case also exercises.
+RUST_NOT_PORTED = client.onboard.refused client.onboard.worker-%
 RUST_CASES = $(addprefix --case ,$(filter-out $(RUST_NOT_PORTED),$(basename $(notdir $(wildcard contracts/v1/cases/*.json)))))
 
 # Run `cargo fetch --locked --manifest-path client/Cargo.toml` first on a host with network access.
