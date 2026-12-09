@@ -277,7 +277,7 @@ func (s *server) routes(m *http.ServeMux) {
 			r.Body = http.MaxBytesReader(w, r.Body, 240000)
 			var e error
 			var v any
-			if r.Method == "POST" && !strings.HasPrefix(r.URL.Path, "/api/agent/") && r.Header.Get("Origin") != s.origin {
+			if r.Method == "POST" && !strings.HasPrefix(r.URL.Path, "/api/agent/") && !strings.HasPrefix(r.URL.Path, "/api/admin/") && r.Header.Get("Origin") != s.origin {
 				e = failure{403, "Invalid origin"}
 			}
 			if e == nil && strings.HasPrefix(r.URL.Path, "/api/desk/") {
@@ -317,6 +317,7 @@ func (s *server) routes(m *http.ServeMux) {
 	s.pairRoutes(add)
 	s.countRoutes(add)
 	s.mailRoutes(add)
+	s.archiveRoutes(add)
 	add("GET /api/desk/performance", func(_ http.ResponseWriter, _ *http.Request) (any, error) { return s.performance.snapshot(), nil })
 	s.enrollRoutes(add)
 }

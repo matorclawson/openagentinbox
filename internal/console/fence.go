@@ -16,6 +16,7 @@ var fencedTables = []string{
 	"roster", "roster_binding", "paired_cli", "onboarding", "addresses", "mailbox_ids",
 	"message_readers", "mail_receipts", "count_readers", "mail_defaults", "mail_domains",
 	"mail_sender_policy", "email_outbox", "email_original", "email_files", "email_decisions", "lifecycle",
+	"archived_boxes", "archive_log", "admin_calls",
 }
 
 // installFence makes a write to a console table fail while the store is fenced, as the same name of failure
