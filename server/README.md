@@ -58,7 +58,4 @@ make verify-read-service
 make audit-read-service AUDIT_DB=DIR                      # a checkout of the RustSec advisory database
 ```
 
-Cargo and rustc 1.100.0. `server/Cargo.lock` pins every crate with its checksum. Every crate is at least 14 days old
-except `pin-project-lite` 0.2.19 (released 2 Dec 2026), a recorded exception for this crate as for the client: every
-earlier release the async stack accepts was yanked for a parsing bug it fixes. It reaches 14 days on 16 Dec, when the
-lock is to be re-pinned and this note removed.
+Cargo and rustc 1.100.0. `server/Cargo.lock` pins every crate with its checksum. Every crate is at least 14 days old.

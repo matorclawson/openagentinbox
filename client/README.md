@@ -32,7 +32,4 @@ holds off while a profile file is being written; the user agent is different; co
 valid UTF-8 are converted with replacement characters, which gives the same JSON Go writes but not the same bytes for
 a file name.
 
-Every dependency is pinned in `Cargo.lock` with its checksum and is at least 14 days old, with one recorded exception:
-`pin-project-lite` 0.2.19 (released 2 December 2026, ages in on 16 December). Every earlier 0.2.x release that the async
-stack accepts was yanked for a parsing bug that 0.2.19 fixes, so it is the newest and only usable release. Re-pin the
-lock file after 16 December and remove this paragraph.
+Every dependency is pinned in `Cargo.lock` with its checksum and is at least 14 days old.
