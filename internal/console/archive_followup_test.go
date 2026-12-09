@@ -1,6 +1,7 @@
 package console
 
 import (
+	"context"
 	"crypto/ed25519"
 	"errors"
 	"net/http/httptest"
@@ -165,5 +166,29 @@ func TestBrokerKeysFailureIsHeldAgainstTheBroker(t *testing.T) {
 	}
 	if got := b.hits.Load(); got != 3 {
 		t.Fatalf("%d requests, want 3", got)
+	}
+}
+
+// The keys are fetched for every caller, so a caller that gives up does not end the fetch or leave its failure
+// behind: a forged delegation sent on a request that is already cancelled is refused as forged, and a genuine
+// delegation straight after is accepted from the keys that fetch stored.
+func TestBrokerKeysFetchIsNotCancelledByTheCaller(t *testing.T) {
+	s := archiveServer(t)
+	b := newStubBroker(t)
+	s.broker, s.app, s.audience, s.delegationType = b.srv.URL, "app1", "openagentinbox", "openpassword-human-delegation+jwt"
+	future := time.Now().Add(time.Hour).Unix()
+	_, forger, _ := ed25519.GenerateKey(nil)
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, _, err := s.identity(httptest.NewRequest("POST", "/api/admin/archive", nil).WithContext(gone), b.delegation("owner-sub", future, forger))
+	var f failure
+	if !errors.As(err, &f) || f.code != 401 {
+		t.Fatalf("a forged delegation on a cancelled request: %v, want 401", err)
+	}
+	if _, _, err = s.identity(httptest.NewRequest("POST", "/api/admin/archive", nil), b.delegation("owner-sub", future, b.key)); err != nil {
+		t.Fatalf("a genuine delegation after a cancelled one: %v", err)
+	}
+	if got := b.hits.Load(); got != 1 {
+		t.Fatalf("%d requests for the signing keys, want 1", got)
 	}
 }

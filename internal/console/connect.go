@@ -2,6 +2,7 @@ package console
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"database/sql"
@@ -109,6 +110,7 @@ const (
 	keysHeldFor     = 10 * time.Minute
 	keysRefreshedAt = time.Minute
 	keysRetryAfter  = 30 * time.Second
+	keysFetchLimit  = 10 * time.Second
 )
 
 // brokerKeys returns the broker's signing keys from the cache for ten minutes. A call that found no cached key
@@ -128,8 +130,12 @@ func (s *server) brokerKeys(r *http.Request, refresh bool) ([]jwk, error) {
 	if s.jwks.failed != nil && time.Since(s.jwks.failedAt) < keysRetryAfter {
 		return nil, s.jwks.failed
 	}
+	// The fetch is shared by every caller, so it does not end when this caller's request does: a client that drops
+	// its connection must not leave a cancelled fetch for the next caller to inherit. It has its own limit.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), keysFetchLimit)
+	defer cancel()
 	var doc struct{ Keys []jwk }
-	if e := request(r, s.broker+"/.well-known/openpassword-jwks.json", nil, &doc); e != nil {
+	if e := request(r.WithContext(ctx), s.broker+"/.well-known/openpassword-jwks.json", nil, &doc); e != nil {
 		s.jwks.failed, s.jwks.failedAt = e, time.Now()
 		return nil, e
 	}
