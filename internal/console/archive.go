@@ -1,6 +1,7 @@
 package console
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"errors"
@@ -63,8 +64,29 @@ func (s *server) adminPrincipal(r *http.Request) (string, error) {
 	return principal, nil
 }
 
+// adminCall is what adminOnly knows about the call in progress. A handler that changes state records the call itself,
+// in the transaction that changes it, and sets recorded.
+type adminCall struct {
+	route, principal string
+	recorded         bool
+}
+
+type adminCallKey struct{}
+
+// record writes the call's row on tx, so the audit and the change stand or fall together.
+func (c *adminCall) record(ctx context.Context, tx *sql.Tx, outcome string) error {
+	if _, err := tx.ExecContext(ctx, "INSERT INTO admin_calls(at,route,principal,outcome) VALUES(?,?,?,?)", now(), c.route, c.principal, outcome); err != nil {
+		return err
+	}
+	c.recorded = true
+	return nil
+}
+
 // adminOnly runs h for the owner's delegation and records every authenticated call. A refused call is only
-// written to the process log, so an unauthenticated caller cannot grow the table.
+// written to the process log, so an unauthenticated caller cannot grow the table. A call that changes state is
+// recorded in the same transaction as the change (archiveChange); every other authenticated call is recorded after
+// it, and one that cannot be recorded fails, so no authenticated call goes unrecorded. A failed record never leaves
+// a success behind.
 func (s *server) adminOnly(h handler) handler {
 	return func(w http.ResponseWriter, r *http.Request) (any, error) {
 		principal, err := s.adminPrincipal(r)
@@ -72,20 +94,22 @@ func (s *server) adminOnly(h handler) handler {
 			log.Printf("admin call %s refused: %v", r.URL.Path, err)
 			return nil, err
 		}
-		v, err := h(w, r)
+		call := &adminCall{route: r.URL.Path, principal: hash(principal)[:16]}
+		v, err := h(w, r.WithContext(context.WithValue(r.Context(), adminCallKey{}, call)))
+		if call.recorded {
+			return v, err
+		}
 		outcome := "preview"
 		switch f, isFailure := err.(failure); {
 		case err == nil:
-			if o, ok := v.(object); ok && o["applied"] == true {
-				outcome = "applied"
-			}
 		case isFailure:
 			outcome = fmt.Sprintf("refused %d", f.code)
 		default:
 			outcome = "error"
 		}
-		if _, e := s.db.Exec("INSERT INTO admin_calls(at,route,principal,outcome) VALUES(?,?,?,?)", now(), r.URL.Path, hash(principal)[:16], outcome); e != nil {
+		if _, e := s.db.Exec("INSERT INTO admin_calls(at,route,principal,outcome) VALUES(?,?,?,?)", now(), call.route, call.principal, outcome); e != nil {
 			log.Printf("admin call %s not recorded: %v", r.URL.Path, e)
+			return nil, failure{500, "The call could not be recorded, so it was not answered"}
 		}
 		return v, err
 	}
@@ -94,8 +118,14 @@ func (s *server) adminOnly(h handler) handler {
 // archiveChange previews or applies an archive or an unarchive for a list of current addresses, as revoke-batch
 // does for a revocation: a call without a preview token changes nothing and returns one (the dry run); a call
 // with the token from the same list applies it, and a change to any listed mailbox in between asks for a new
-// preview. Unknown names, old aliases, the operator and duplicates are refused. Naming a mailbox already in the
-// asked state is not an error and changes nothing.
+// preview. The token is a digest of the action and, for each listed name, its mailbox ID, current address,
+// credential and archived state, so it fits only that action on that list in that state: a token from a preview of
+// an archive is refused for an unarchive, and once an apply has changed a mailbox the same token no longer
+// matches, so replaying it asks for a new preview (a list that needed no change replays harmlessly). The token
+// has no clock: it holds as long as the state does. Unknown names, old aliases, duplicates, the operator's
+// address and the operator's mailbox under any address are refused. Naming a mailbox already in the asked state is
+// not an error and changes nothing. When the call is recorded (adminOnly), the apply records it in the same
+// transaction, so a failed record rolls the change back.
 func (s *server) archiveChange(r *http.Request, action string) (any, error) {
 	var q struct {
 		Names   []string
@@ -119,6 +149,7 @@ func (s *server) archiveChange(r *http.Request, action string) (any, error) {
 	}
 	seen := map[string]bool{}
 	digest := sha256.New()
+	fmt.Fprintf(digest, "%s\x00", action)
 	rows := make([]object, 0, len(q.Names))
 	todo := []target{}
 	conflicts := 0
@@ -140,6 +171,8 @@ func (s *server) archiveChange(r *http.Request, action string) (any, error) {
 			conflicts++
 		case err != nil:
 			return nil, err
+		case box == s.operator:
+			return nil, failure{400, "Invalid, duplicate or protected mailbox name"}
 		case current != name:
 			status = "historical alias"
 			conflicts++
@@ -175,7 +208,16 @@ func (s *server) archiveChange(r *http.Request, action string) (any, error) {
 				return nil, err
 			}
 		}
+		call, _ := r.Context().Value(adminCallKey{}).(*adminCall)
+		if call != nil {
+			if err = call.record(r.Context(), tx, "applied"); err != nil {
+				return nil, err
+			}
+		}
 		if err = tx.Commit(); err != nil {
+			if call != nil {
+				call.recorded = false // rolled back: adminOnly records the failed call
+			}
 			return nil, err
 		}
 		if len(todo) > 0 {

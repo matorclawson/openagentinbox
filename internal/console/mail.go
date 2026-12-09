@@ -89,7 +89,8 @@ func (s *server) credential(_ http.ResponseWriter, r *http.Request) (any, error)
 	case "/api/desk/revoke":
 		res, e = s.db.Exec("UPDATE agents SET key=NULL WHERE name=(SELECT box FROM addresses WHERE address=?)", q.Name)
 	default:
-		res, e = s.db.Exec("UPDATE agents SET key=? WHERE name=(SELECT box FROM addresses WHERE address=?)", hash(t), q.Name)
+		// An archived mailbox gets no credential until it is unarchived.
+		res, e = s.db.Exec("UPDATE agents SET key=? WHERE name=(SELECT box FROM addresses WHERE address=?) AND name NOT IN(SELECT box FROM archived_boxes)", hash(t), q.Name)
 	}
 	if e != nil {
 		return nil, e
