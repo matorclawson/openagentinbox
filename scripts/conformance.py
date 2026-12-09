@@ -275,7 +275,7 @@ def validate(spec):
                         raise Failed(f"{where}: an answer is held only in a step the runner stops")
                 at_most_one(answer, {"json", "text"}, where + " answer")
                 need(answer.get("status", 200), int, where + " answer status")
-                need(answer.get("text", ""), str, where + " answer text")
+                check_text(answer.get("text", ""), where + " answer text")
                 check_strings(answer.get("headers", {}), where + " answer headers")
             for request in step.get("requests", []):
                 fields(request, REQUEST, {"method", "target"}, where + " request")
@@ -382,7 +382,10 @@ class Stub:
                 if "json" in reply:
                     body = json.dumps(reply["json"]).encode()
                 else:
-                    body = reply.get("text", "").encode()
+                    # A list of parts here was substituted with the rest of the answer; only the fills remain.
+                    parts = reply.get("text", "")
+                    parts = parts if isinstance(parts, list) else [parts]
+                    body = "".join(x if isinstance(x, str) else x["fill"] * x["count"] for x in parts).encode()
                 with contextlib.suppress(BrokenPipeError, ConnectionResetError):
                     self.send_response(reply.get("status", 200))
                     self.send_header("Content-Type", "application/json")
