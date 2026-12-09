@@ -361,7 +361,7 @@ fn run(arguments: Vec<OsString>, stop: &Stop) -> Result<()> {
         return Err("profile name differs from selected seat".into());
     }
     if command == "notify" {
-        // Preferences are ported; the hooks, run, listen, serve and supervise are not yet.
+        // None: a form of notify that is not ported.
         return match notify::run(&http, &path, &p, a, stop)? {
             Some(()) => Ok(()),
             None => Err(NOT_PORTED.into()),

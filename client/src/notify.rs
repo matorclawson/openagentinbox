@@ -1,5 +1,5 @@
 //! Notification preferences, which live in a small state file beside the profile, and the commands that
-//! read and change them. The hooks, `run` and `listen` are not ported yet.
+//! read and change them. The hooks, `run` and `listen` are here too.
 
 use crate::{files, http::Http, json, text, Result, COMMIT};
 use std::fs::{self, OpenOptions};
