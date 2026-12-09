@@ -1,6 +1,7 @@
 {
- "about": "A mailbox exports its own mail: what it sent with every copy, what it received with its own copy only, never mail addressed only to others. Export writes nothing. Without bodies, each item is exactly the other fields, with no body field. A one-item page returns a real next, and resuming from it, across implementations, returns the rest once, including a message that arrived after that page. A bad cursor is refused with its code. A last page that is exactly full ends with next null.",
+ "about": "A mailbox exports its own mail: what it sent with every copy, what it received with its own copy only, never mail addressed only to others. Export writes nothing. Without bodies, each item is exactly the other fields, with no body field. A one-item page returns a real next, and resuming from it, across implementations, returns the rest once, including a message that arrived after that page. A bad cursor is refused with its code. A last page that is exactly full ends with next null. Mail is written through the daemon and read through the read-only service, on the same store.",
  "server": "daemon",
+ "read_service": true,
  "steps": [
   {
    "api": "desk/agents",
@@ -75,6 +76,15 @@
    "stdin": "${b_token}"
   },
   {
+   "write": "service/a.json",
+   "json": {
+    "origin": "${read_service_origin}",
+    "name": "a",
+    "token": "${a_token}"
+   },
+   "mode": "0600"
+  },
+  {
    "run": [
     "--seat",
     "writer",
@@ -133,10 +143,11 @@
   },
   {
    "run": [
-    "--seat",
-    "a",
     "export"
    ],
+   "env": {
+    "OPENAGENTINBOX_PROFILE": "${home}/service/a.json"
+   },
    "stdout_json": {
     "items": [
      {
@@ -187,12 +198,13 @@
   },
   {
    "run": [
-    "--seat",
-    "a",
     "export",
     "--limit",
     "1"
    ],
+   "env": {
+    "OPENAGENTINBOX_PROFILE": "${home}/service/a.json"
+   },
    "stdout_json": {
     "items": [
      {
@@ -209,12 +221,13 @@
   },
   {
    "run": [
-    "--seat",
-    "a",
     "export",
     "--limit",
     "2"
    ],
+   "env": {
+    "OPENAGENTINBOX_PROFILE": "${home}/service/a.json"
+   },
    "stdout_json": {
     "items": [
      {
@@ -233,13 +246,14 @@
   },
   {
    "run": [
-    "--seat",
-    "a",
     "export",
     "${cursor}",
     "--limit",
     "1"
    ],
+   "env": {
+    "OPENAGENTINBOX_PROFILE": "${home}/service/a.json"
+   },
    "stdout_json": {
     "items": [
      {
@@ -256,11 +270,12 @@
   },
   {
    "run": [
-    "--seat",
-    "a",
     "export",
     "--no-bodies"
    ],
+   "env": {
+    "OPENAGENTINBOX_PROFILE": "${home}/service/a.json"
+   },
    "stdout_json": {
     "items": [
      {
@@ -336,11 +351,12 @@
   },
   {
    "run": [
-    "--seat",
-    "a",
     "export",
     "${cursor}"
    ],
+   "env": {
+    "OPENAGENTINBOX_PROFILE": "${home}/service/a.json"
+   },
    "stdout_json": {
     "items": [
      {
@@ -373,7 +389,8 @@
     "$has": {
      "code": "invalid_cursor"
     }
-   }
+   },
+   "via": "read-service"
   },
   {
    "run": [
