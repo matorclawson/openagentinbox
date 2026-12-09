@@ -51,6 +51,8 @@ verify-web: check-web-venue
 	  node tests/browser.cjs "$(CURDIR)/build/openagentinboxd"
 	cd web && env -i PATH="$$PATH" CHROME_PATH="$$CHROME_PATH" \
 	  node tests/enrollment-browser.cjs "$(CURDIR)/build/openagentinboxd"
+	cd web && env -i PATH="$$PATH" CHROME_PATH="$$CHROME_PATH" INBOX_SCREENSHOT_DIR="$$INBOX_SCREENSHOT_DIR" TMPDIR="$$TMPDIR" \
+	  node tests/requests-browser.cjs "$(CURDIR)/build/openagentinboxd"
 
 # contracts/v1: black-box client cases as data. A second implementation joins with another --client.
 conformance:
