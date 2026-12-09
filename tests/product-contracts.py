@@ -1065,6 +1065,41 @@ class ProductContracts(unittest.TestCase):
             db.commit()
         self.assertNotEqual(self.fetch(origin, "/api/agent/whoami", seat="editor")[0], 200)
 
+    def test_a_fenced_store_writes_nothing_outside_mail(self):
+        # The fence means all writes: after a move nothing may land in the old store and diverge from the new one.
+        msg = self.letter()
+        mid = self.http("agent/send", "writer", msg)[0]["id"]
+        self.stop()
+        store = self.data / "console.sqlite"
+        def admin(*action):
+            return self.tool("openagentinbox-store-admin", "-db", store, *action)
+        tables = ("agents", "addresses", "mailbox_ids", "sessions", "enrollments", "mail_receipts", "message_readers",
+                  "email_outbox")
+        def rows():
+            with contextlib.closing(sqlite3.connect(store)) as db:
+                return {t: sorted(db.execute(f"SELECT * FROM {t}").fetchall(), key=repr) for t in tables}
+        admin("-fence", "moved-to-B")
+        before = rows()
+        self.cutover()
+        self.http("desk/agents", data={"name": "fresh"}, expected=503)
+        self.http("desk/addresses", data={"moves": [{"from": "editor", "to": "reviews"}], "apply": True}, expected=503)
+        self.http("login", data={"username": "owner", "password": "temporary-password"}, expected=503)
+        enroll = Request(self.origin + "/api/agent/enroll", json.dumps({"name": "newcomer"}).encode(),
+                         {"Content-Type": "application/json", "Authorization": "Bearer " + "n" * 43})
+        with self.assertRaises(HTTPError) as refused:
+            build_opener(ProxyHandler({})).open(enroll, timeout=6).close()
+        refused.exception.close()
+        self.assertEqual(refused.exception.code, 503)
+        # A read is still served, but its opened time is not kept.
+        self.assertEqual(self.http("agent/message/" + mid, "editor")[0]["body"], msg["body"])
+        self.assertEqual(self.http("agent/receipt/" + mid, "writer")[0]["opened"], 0)
+        self.stop()
+        self.assertEqual(rows(), before)
+        admin("-clear-fence", "moved-to-B")
+        self.cutover()
+        self.assertEqual(self.http("agent/receipt/" + mid, "writer")[0]["opened"], 0)
+        self.assertEqual(self.http("agent/whoami", "editor")[0]["name"], "editor")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
