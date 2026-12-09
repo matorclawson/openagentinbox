@@ -87,12 +87,12 @@ runner to this.
 | `client.watch` | the saved cursor, resumed by either implementation |
 | `client.notify` | mute, focus and digest preferences and their timers, the start and stop hooks, start-now, run and hook wiring |
 | `client.onboard` | one onboarding pass and each seat outcome, refusals, `--watch` with probe confirmation, and the background worker definition with stand-ins for `systemctl` and `launchctl` |
-| `client.mcp` | framing: forwarding, failure codes, invalid and oversized frames |
+| `client.mcp` | framing: forwarding, answers as compact lines, failure codes, invalid and oversized frames |
 
 Behaviour a replacement keeps that no case measures yet: `watch` waits one second after a failed request and doubles
 the wait up to 30 seconds; a request is abandoned after 60 seconds; reading commands print the server's bytes unchanged;
-each MCP answer is one compact JSON value ended by a newline; a hook gives the server two seconds; and notices are
-spaced at least 60 seconds apart (cases show only that a second one at once is held and a long-past one does not hold);
+a hook gives the server two seconds; and notices are spaced at least 60 seconds apart (cases show only that a second
+one at once is held and a long-past one does not hold);
 `onboard --watch` waits a minute between passes and after a failed one, and the probe waits five seconds after a failed
 request; `onboard --watch` ends with exit 1 on 401 or 403 (one pass without `--watch` is measured); and
 `--install-worker` refuses to run as root.
