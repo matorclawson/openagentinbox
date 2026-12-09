@@ -22,7 +22,8 @@ var fencedTables = []string{
 //
 // A read that records its first open checks for the fence and then writes. A fence set between the two (by
 // another process writing the fence into the store file) makes that write fail, so that one read answers 503 instead of its message; the
-// same read again is served, now without the open being recorded. A store fenced before the read behaves as stated above.
+// same read again is served, now without the open being recorded. A store fenced before the read is served without
+// recording the open.
 func installFence(db *sql.DB) error {
 	rows, err := db.Query(`SELECT name FROM sqlite_master WHERE type='table'`)
 	if err != nil {
