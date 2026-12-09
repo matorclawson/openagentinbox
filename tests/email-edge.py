@@ -177,6 +177,10 @@ def run(directory, relay):
         state(send(1, "reject@outside.example", keys[0]), keys[0], "failed")
         uncertain = send(2, "uncertain@outside.example", keys[0])
         state(uncertain, keys[0], "uncertain")
+        retried = send(4, "uncertain@outside.example", keys[0])
+        cancelled = send(5, "uncertain@outside.example", keys[0])
+        for m in (retried, cancelled):
+            state(m, keys[0], "uncertain")
         later = send(3, "later@outside.example", keys[0])
         for _ in range(100):
             receipt = api("agent/receipt/"+later, token=keys[0])["email"]
@@ -190,7 +194,9 @@ def run(directory, relay):
         lm(raw)
         assert [r["id"] for r in api("agent/inbox", token=keys[0])["rows"]] == [mid]
         assert read()["body"] == "hello"
-        assert api("desk/email/uncertain")["rows"][0]["id"] == uncertain
+        def unresolved():
+            return {r["id"]: r["attempt"] for r in api("desk/email/uncertain")["rows"]}
+        assert unresolved() == {uncertain: 1, retried: 1, cancelled: 1}
         bounceaddr=next(address for wire,address in envelopes.items() if out.encode() in wire)
         assert bounceaddr.startswith("bounce+")
         dsn=(b"From: Mailer <postmaster@outside.example>\r\nSubject: Returned mail\r\n"
@@ -203,6 +209,29 @@ def run(directory, relay):
         api("desk/email/reconcile", decision)
         refused(lambda: api("desk/email/reconcile", decision), 409)
         assert sum(uncertain.encode() in wire for wire in captured) == 1
+        # An unresolved send is decided only for its current attempt, with a known decision and evidence.
+        def reconcile(mid, attempt, choice, evidence="fixture/edge-log"):
+            return api("desk/email/reconcile", dict(id=mid, attempt=attempt, decision=choice, evidence=evidence))
+        refused(lambda: reconcile(retried, 2, "retry"), 409)
+        refused(lambda: reconcile(retried, 1, "maybe"), 400)
+        refused(lambda: reconcile(retried, 1, "retry", evidence=" "), 400)
+        refused(lambda: reconcile(retried, 1, "retry", evidence="e" * 257), 400)
+        assert unresolved() == {retried: 1, cancelled: 1}
+        # retry sends it again as a new attempt; cancel fails it without sending.
+        assert reconcile(retried, 1, "retry") == {"state": "queued"}
+        for _ in range(200):
+            if unresolved().get(retried) == 2:
+                break
+            time.sleep(.025)
+        assert unresolved() == {retried: 2, cancelled: 1}
+        assert sum(retried.encode() in wire for wire in captured) == 2
+        assert reconcile(cancelled, 1, "cancel") == {"state": "failed"}
+        state(cancelled, keys[0], "failed")
+        assert sum(cancelled.encode() in wire for wire in captured) == 1
+        refused(lambda: reconcile(cancelled, 1, "retry"), 409)
+        assert reconcile(retried, 2, "confirmed") == {"state": "relayed"}
+        state(retried, keys[0], "relayed")
+        assert unresolved() == {}
         timings = {"inbound": [], "internal": [], "outbound": []}
         outbound = []
         def roundtrip(i):
@@ -231,8 +260,8 @@ def run(directory, relay):
         import sqlite3
         with sqlite3.connect(directory/"console.sqlite") as db:
             n = db.execute("SELECT count(*) FROM messages").fetchone()[0]
-        assert n == args.rounds + 7, (n,args.rounds)
-        print(json.dumps({"seats":76,"scheduled":args.rounds,"persisted_load_messages":n-7,
+        assert n == args.rounds + 9, (n,args.rounds)
+        print(json.dumps({"seats":76,"scheduled":args.rounds,"persisted_load_messages":n-9,
             "rate_per_minute":args.per_minute,"peak_daemon_rss_kib_since_restart":int(peak.split()[1]),
             "elapsed_s":round(time.monotonic()-start_time,2),"stages":{
                 k:{"count":len(v),"p95_ms":round(sorted(v)[(len(v)*95+99)//100-1],2)} for k,v in timings.items() if v}},
