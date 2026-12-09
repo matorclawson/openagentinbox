@@ -18,7 +18,7 @@ async function freePort() {
   const arch = process.arch === "x64" ? "amd64" : process.arch;
   const native = path.resolve(__dirname, "../../dist/ui/clients", process.platform + "-" + arch);
   fs.mkdirSync(out, { recursive: true });
-  const dir = fs.mkdtempSync("/tmp/oai-shots-");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "oai-shots-"));
   const env = { HOME: dir, TMPDIR: dir, PATH: "/usr/bin:/bin" };
   const children = [];
   const start = (cmd, args, extra = {}) => { const p = child.spawn(cmd, args, { env: { ...env, ...extra }, stdio: "ignore" }); children.push(p); return p; };
