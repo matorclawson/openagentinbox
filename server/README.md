@@ -20,6 +20,13 @@ openagentinbox-read serve        # INBOX_DATA, INBOX_PORT, INBOX_ORIGIN, INBOX_L
 Anything else is a 404, a wrong method a 405. The credential is the daemon's: 43 characters of the URL-safe alphabet,
 whose SHA-256 in hex is the `key` of a row in `agents`.
 
+## Pointing the client at it
+
+A seat's profile may carry `read_origin` beside `origin`, `name` and `token`. The Rust client sends `export` and
+`read --peek` there and everything else to `origin`. It must be an origin on the same host as `origin`, so that the
+credential stays with that host; the port may differ. The Go client ignores the field, and drops it if it rewrites the
+profile.
+
 ## The store
 
 It is opened read-only with `query_only`, one connection per request. At start and on every connection it checks that

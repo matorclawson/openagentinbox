@@ -103,7 +103,7 @@ verify-read-service:
 	mkdir -p build/conformance
 	go build -o build/conformance/ ./cmd/openagentinbox-client ./cmd/openagentinboxd
 	$(PYTHON) tests/conformance-runner.py
-	$(PYTHON) scripts/conformance.py --client rust=build/client-rust/debug/openagentinbox-client --daemon build/conformance/openagentinboxd --read-service build/read-service/debug/openagentinbox-read --case-directory contracts/v1/proposed --case client.mail.read-peek --case client.mail.read-peek-daemon --case client.mail.export --case client.mail.export-daemon
+	$(PYTHON) scripts/conformance.py --client rust=build/client-rust/debug/openagentinbox-client --daemon build/conformance/openagentinboxd --read-service build/read-service/debug/openagentinbox-read --case-directory contracts/v1/read-service
 
 # Known-vulnerability check of server/Cargo.lock, as for the client.
 .PHONY: audit-read-service

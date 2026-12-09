@@ -51,6 +51,18 @@ pub fn valid_origin(raw: &str) -> bool {
     secure || matches!(name, "localhost" | "127.0.0.1" | "::1")
 }
 
+/// Whether two origins are both valid and name the same host, whatever their schemes and ports.
+pub fn same_host(origin: &str, other: &str) -> bool {
+    fn name(raw: &str) -> &str {
+        let host = raw.split_once("://").map_or("", |(_, host)| host);
+        match host.strip_prefix('[') {
+            Some(rest) => rest.split(']').next().unwrap_or(""),
+            None => host.split(':').next().unwrap_or(""),
+        }
+    }
+    valid_origin(origin) && valid_origin(other) && name(origin).eq_ignore_ascii_case(name(other))
+}
+
 fn escape(s: &[u8], keep: &[u8], plus: bool) -> String {
     let mut out = String::new();
     for &c in s {
@@ -169,6 +181,23 @@ pub fn rfc3339_millis(s: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_same_host_may_differ_in_port_only() {
+        assert!(same_host("https://a.example", "https://A.example:4311"));
+        assert!(same_host("http://127.0.0.1:1", "http://127.0.0.1:2"));
+        assert!(same_host("http://[::1]:1", "http://[::1]"));
+        assert!(!same_host("https://a.example", "https://b.example"));
+        assert!(!same_host(
+            "https://a.example",
+            "https://a.example.evil.example"
+        ));
+        assert!(!same_host("https://a.example", "http://a.example"));
+        assert!(!same_host(
+            "https://a.example",
+            "https://a.example@b.example"
+        ));
+    }
 
     #[test]
     fn origins() {

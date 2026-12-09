@@ -1124,6 +1124,7 @@ mod tests {
             origin: origin.into(),
             name: name.into(),
             token: "t".repeat(43),
+            read_origin: String::new(),
         };
         SeatFile {
             file_name: format!("{name}.json"),
@@ -1597,6 +1598,7 @@ mod tests {
                 origin: "https://inbox.example".into(),
                 name: name.into(),
                 token: letter.to_string().repeat(43),
+                read_origin: String::new(),
             };
             crate::files::install_profile(&seats.join(format!("{name}.json")), &p).unwrap();
         }
