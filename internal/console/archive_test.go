@@ -2,11 +2,16 @@ package console
 
 import (
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rodriveracom/openagentinbox/internal/deliverystore"
 )
@@ -288,5 +293,142 @@ func TestAdminRoutesAreBearerOnly(t *testing.T) {
 	var archived int
 	if err := s.db.QueryRow("SELECT count(*) FROM archived_boxes").Scan(&archived); err != nil || archived != 0 {
 		t.Fatalf("a refused call archived something: %d, %v", archived, err)
+	}
+}
+
+// stubBroker is an OpenPassword broker that serves one signing key and a settable delegation status, so the
+// accepted path of adminPrincipal runs against real signatures.
+type stubBroker struct {
+	srv    *httptest.Server
+	key    ed25519.PrivateKey
+	status string
+}
+
+func newStubBroker(t *testing.T) *stubBroker {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &stubBroker{key: priv, status: "active"}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /.well-known/openpassword-jwks.json", func(w http.ResponseWriter, _ *http.Request) {
+		json.NewEncoder(w).Encode(object{"keys": []object{{"kty": "OKP", "crv": "Ed25519", "kid": "k1", "alg": "EdDSA", "use": "sig", "x": base64.RawURLEncoding.EncodeToString(pub)}}})
+	})
+	mux.HandleFunc("POST /delegate/status", func(w http.ResponseWriter, _ *http.Request) {
+		json.NewEncoder(w).Encode(object{"grant": b.status, "membership": "active", "registration": "live"})
+	})
+	b.srv = httptest.NewServer(mux)
+	t.Cleanup(b.srv.Close)
+	return b
+}
+
+// delegation mints a delegation for sub that expires at exp, signed with key.
+func (b *stubBroker) delegation(sub string, exp int64, key ed25519.PrivateKey) string {
+	enc := base64.RawURLEncoding.EncodeToString
+	head, _ := json.Marshal(object{"alg": "EdDSA", "typ": "openpassword-human-delegation+jwt", "kid": "k1"})
+	claims, _ := json.Marshal(object{"iss": b.srv.URL, "hiss": b.srv.URL + "/auth/v1", "sub": sub, "org": "org1", "app": "app1", "aud": "openagentinbox", "exp": exp, "nbf": time.Now().Unix() - 10, "classes": []string{}})
+	signing := enc(head) + "." + enc(claims)
+	return signing + "." + enc(ed25519.Sign(key, []byte(signing)))
+}
+
+// The owner's delegation previews, archives and unarchives, and each authenticated call is recorded under a hash
+// of the principal. A delegation for anyone else, signed with another key, expired, or no longer active is refused
+// and leaves no trace in the table.
+func TestAdminRoutesAcceptTheOwnersDelegation(t *testing.T) {
+	s := archiveServer(t)
+	b := newStubBroker(t)
+	s.broker, s.app, s.audience, s.delegationType = b.srv.URL, "app1", "openagentinbox", "openpassword-human-delegation+jwt"
+	principal, _ := json.Marshal([]string{b.srv.URL, "org1", "owner-sub"})
+	if _, err := s.db.Exec("INSERT INTO owner VALUES(1,'Workspace owner',NULL,NULL,?)", string(principal)); err != nil {
+		t.Fatal(err)
+	}
+	call := func(action, token, body string) (object, error) {
+		r := httptest.NewRequest("POST", "/api/admin/"+action, strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+token)
+		v, err := s.adminOnly(func(_ http.ResponseWriter, r *http.Request) (any, error) { return s.archiveChange(r, action) })(httptest.NewRecorder(), r)
+		if err != nil {
+			return nil, err
+		}
+		return v.(object), nil
+	}
+	count := func(query string) int {
+		t.Helper()
+		var n int
+		if err := s.db.QueryRow(query).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	future := time.Now().Add(time.Hour).Unix()
+	good := b.delegation("owner-sub", future, b.key)
+	names := `{"names":["retired"]`
+	run := func(action string) {
+		t.Helper()
+		v, err := call(action, good, names+"}")
+		if err != nil || v["applied"] != false {
+			t.Fatalf("%s preview: %v, %v", action, v, err)
+		}
+		v, err = call(action, good, fmt.Sprintf(`%s,"preview":%q}`, names, v["preview"]))
+		if err != nil || v["applied"] != true || v["count"] != 1 {
+			t.Fatalf("%s apply: %v, %v", action, v, err)
+		}
+	}
+	run("archive")
+	if count("SELECT count(*) FROM archived_boxes WHERE box='retired'") != 1 || count("SELECT count(*) FROM agents WHERE name='retired' AND key IS NULL") != 1 {
+		t.Fatal("the owner's delegation did not archive and revoke the mailbox")
+	}
+	if got := count("SELECT count(*) FROM admin_calls WHERE principal='" + hash(string(principal))[:16] + "' AND route='/api/admin/archive'"); got != 2 {
+		t.Fatalf("%d archive calls recorded under the owner, want 2", got)
+	}
+	var outcomes []string
+	rows, err := s.db.Query("SELECT outcome FROM admin_calls ORDER BY id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var o string
+		if err = rows.Scan(&o); err != nil {
+			t.Fatal(err)
+		}
+		outcomes = append(outcomes, o)
+	}
+	rows.Close()
+	if strings.Join(outcomes, ",") != "preview,applied" {
+		t.Fatalf("outcomes %v, want preview,applied", outcomes)
+	}
+
+	_, other, _ := ed25519.GenerateKey(nil)
+	at, swap := strings.LastIndex(good, ".")+1, "A"
+	if good[at:at+1] == "A" {
+		swap = "B"
+	}
+	tampered := good[:at] + swap + good[at+1:]
+	for name, c := range map[string]struct {
+		token string
+		code  int
+	}{
+		"another person":   {b.delegation("someone-else", future, b.key), 403},
+		"another key":      {b.delegation("owner-sub", future, other), 401},
+		"expired":          {b.delegation("owner-sub", time.Now().Add(-time.Minute).Unix(), b.key), 401},
+		"tampered":         {tampered, 401},
+		"no longer active": {good, 401},
+	} {
+		b.status = "active"
+		if name == "no longer active" {
+			b.status = "revoked"
+		}
+		_, err := call("unarchive", c.token, names+"}")
+		if f, ok := err.(failure); !ok || f.code != c.code {
+			t.Fatalf("%s: %v, want failure %d", name, err, c.code)
+		}
+	}
+	b.status = "active"
+	if count("SELECT count(*) FROM admin_calls") != 2 || count("SELECT count(*) FROM archived_boxes") != 1 {
+		t.Fatal("a refused delegation left a record or changed the archive")
+	}
+	run("unarchive")
+	if count("SELECT count(*) FROM archived_boxes") != 0 || count("SELECT count(*) FROM archive_log") != 2 {
+		t.Fatal("unarchive did not undo the archive, or the receipt is not two rows")
 	}
 }
