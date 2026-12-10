@@ -71,6 +71,8 @@ async function freePort() {
     await page.getByRole("button", { name: "Agents", exact: true }).click();
 
     // Pair a CLI.
+    const agentsTab = name => page.getByRole("navigation", { name: "Agent pages" }).getByRole("link", { name }).click();
+    await agentsTab(/^Add an agent/);
     await page.getByRole("button", { name: "Generate pairing token" }).click();
     const code = await page.getByLabel("Pairing token", { exact: true }).inputValue();
     const login = child.spawnSync(native, ["login", url], { env, input: code + "\n", encoding: "utf8" });
@@ -109,8 +111,13 @@ async function freePort() {
     await page.getByText("Request from stranger dismissed.", { exact: true }).waitFor();
     await row("stranger").waitFor({ state: "detached" });
 
-    await page.getByRole("button", { name: "Revoke CLI" }).click();
+    // Revoking the CLI is in Settings; the requests it vouched for are with adding agents.
+    await agentsTab("Settings");
+    await page.getByLabel("CLI to revoke", { exact: true }).selectOption({ index: 1 });
+    await page.getByRole("button", { name: "Revoke CLI…", exact: true }).click();
+    await page.getByRole("button", { name: "Yes, revoke CLI", exact: true }).click();
     await page.getByText("CLI revoked.", { exact: true }).waitFor();
+    await agentsTab(/^Add an agent/);
     await row("orphaned").getByText("Not from a paired client.").waitFor();
     if (await row("orphaned").getByText(/Asked through the paired client /).count()) throw Error("a revoked pairing still vouches");
     await page.getByRole("button", { name: "Dismiss orphaned", exact: true }).click();

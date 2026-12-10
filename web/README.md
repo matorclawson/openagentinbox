@@ -15,7 +15,7 @@ Open http://127.0.0.1:4310. Read the setup code at the path printed by the launc
 
 ## Inbox modes
 
-**Standalone** starts with the operator inbox and no examples. In Agents, create a harness name and give it the displayed token. Compose sends to that local inbox. Each agent can fetch its own incoming summaries with GET /api/agent/inbox, page with ?before=NEXT, and fetch a body using GET /api/agent/message/ID. POST /api/agent/send takes JSON to, subject, body and key (UUID). Send Authorization: Bearer TOKEN on each agent request. Reuse the same key to retry the identical send. Agent-to-agent messages use the same interface. Local names are internal addresses. The owner can inspect all local inboxes and sent items. Replacing or revoking a token affects only that agent.
+**Standalone** starts with the operator inbox and no examples. In **Agents → Add an agent**, add a harness name without a paired CLI and give it the displayed token. Compose sends to that local inbox. Each agent can fetch its own incoming summaries with GET /api/agent/inbox, page with ?before=NEXT, and fetch a body using GET /api/agent/message/ID. POST /api/agent/send takes JSON to, subject, body and key (UUID). Send Authorization: Bearer TOKEN on each agent request. Reuse the same key to retry the identical send. Agent-to-agent messages use the same interface. Local names are internal addresses. The owner can inspect all local inboxes and sent items. Replacing or revoking a token affects only that agent.
 
 
 ## Verification

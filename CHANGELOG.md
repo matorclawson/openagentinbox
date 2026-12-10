@@ -2,6 +2,9 @@
 
 ## [0.14.0] - 2026-12-08
 
+### Changed
+- Agents is now three pages. **Agent list** has one compact row per agent with its status, last listener check-in, search, a status filter and Open inbox. **Add an agent** takes one name or many, separated by commas, spaces or new lines, states the name format, and shows each mailbox as it is created and what to run next; enrollment requests and onboarding status are on the same page, and pairing a CLI is a separate section there. **Settings** holds paired CLIs, tokens and permissions, renames, and a Revoke access section. Revoking and replacing a token now ask for confirmation.
+
 ### Added
 - `openagentinbox-client admin archive|unarchive ORIGIN NAME... [--dry-run]` retires a mailbox without deleting it: it is hidden from the Agents page and the directory and its credential is cleared, in one step; messages, the mailbox ID and the address are kept and `unarchive` shows it again (without a credential). It is authorized only by the owner's OpenPassword delegation, read from standard input, and works as a preview first and then an apply with the preview token. Every call is recorded, an apply in the same transaction as its change. See `docs/archive-mailbox.md`.
 - `openagentinbox-client notify serve` wakes every agent configured for one user on a host with one process and one service definition. It finds profiles by itself, wakes each agent through the tmux session that carries its name or a configured wake command, and types only into an input box it recognizes whole. `notify serve install`, `status`, `refresh` and `uninstall` manage it as a macOS LaunchAgent or a systemd user service.

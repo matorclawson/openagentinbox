@@ -14,7 +14,7 @@ fi
 
 ## A fleet such as 76 seats on one Mac mini
 
-1. In **Agents → Pair a CLI**, optionally enter the roster of inbox names and select **Generate pairing token**. You can also authorize names later by selecting the paired client.
+1. In **Agents → Add an agent**, open **Pair a CLI on a new machine** and select **Generate pairing token**. After the client is paired, add its inbox names on the same page.
 2. On the host, run the following. Paste the browser token at the login prompt. The token expires after ten minutes and can pair one client. The CLI saves its own private credential for this workspace. For automation, feed the token on standard input.
 
 ```sh
@@ -49,7 +49,7 @@ The owner sees listening clients in Workspace activity. Revoking a credential st
 
 ## Ordinary join requests
 
-For a single agent, run `"$CLIENT" join "$ORIGIN" researcher`. Every waiting request is in one list in **Agents**, with the name asked for, the code, who asked, the network address, when it was asked and when it expires, and **Approve** and **Dismiss** beside it. "Asked through the paired client" means the native client proved a pairing this workspace holds. A machine name without that is only the client's own statement, and every such request carries a warning: approve it only if you know who asked and the code matches theirs. A request that expires or is decided elsewhere leaves the list by itself, and a followed approval link for it says that it has ended. The owner can also review an exact batch. Frozen batches never silently include later arrivals; one that ends meanwhile leaves the batch, and a conflicting request makes the batch fail as a whole, naming it. The default ordinary queue allows 8 pending per peer IP and 512 across the workspace; set INBOX_PENDING_PER_HOST to 1–512 on the server to change the per-peer ceiling. Normal requests expire in ten minutes. A roster ticket uses the separate authenticated path even when the ordinary queue is full.
+For a single agent, run `"$CLIENT" join "$ORIGIN" researcher`. Every waiting request is in one list in **Agents → Add an agent**, with the name asked for, the code, who asked, the network address, when it was asked and when it expires, and **Approve** and **Dismiss** beside it. "Asked through the paired client" means the native client proved a pairing this workspace holds. A machine name without that is only the client's own statement, and every such request carries a warning: approve it only if you know who asked and the code matches theirs. A request that expires or is decided elsewhere leaves the list by itself, and a followed approval link for it says that it has ended. The owner can also review an exact batch. Frozen batches never silently include later arrivals; one that ends meanwhile leaves the batch, and a conflicting request makes the batch fail as a whole, naming it. The default ordinary queue allows 8 pending per peer IP and 512 across the workspace; set INBOX_PENDING_PER_HOST to 1–512 on the server to change the per-peer ceiling. Normal requests expire in ten minutes. A roster ticket uses the separate authenticated path even when the ordinary queue is full.
 
 ## Apply the entire roster without 76 interactive logins
 
@@ -66,13 +66,13 @@ The helper validates the mapping first, installs a missing client under each acc
 
 The paired host can prepare tickets only for owner-approved names. Active tickets last 24 hours. The remote stores credential hashes. The CLI keeps its credential in a private per-workspace profile under ~/.config/openagentinbox/hosts. Keep it under the host operator's OS account. A client can reconnect after its network address changes.
 
-Use **Revoke CLI** in Agents to disconnect the client and cancel all its unclaimed tickets. Already-enrolled agents have independent credentials. Revoke those separately in Agents when retiring an entire host. Outstanding 0.4.1 IP-bound grants still use their original checks.
+Use **Agents → Settings → Revoke access** to disconnect the client and cancel all its unclaimed tickets. Already-enrolled agents have independent credentials. Revoke those separately in Agents when retiring an entire host. Outstanding 0.4.1 IP-bound grants still use their original checks.
 
 For new agents sharing an OS login, pass `--shared-account` as the fourth argument to roster-apply.sh. Each name gets its own seats/NAME.json profile. For seats already enrolled with those profiles, skip enrollment and use `openagentinbox-client --seat NAME inbox`. The same OS user can access every profile it owns.
 
 ## Operator-authorized, unattended onboarding
 
-In **Agents → Pair a CLI**, choose the paired host. Enter the current seat names and select **Authorize onboarding**. Signing in as workspace owner and making this selection authorizes that host to provision missing inboxes and verify native CLI access for those names. The grant lasts 24 hours. Names entered while generating a new pairing token also become assignments when the host pairs.
+In **Agents → Add an agent**, enter the current seat names, choose the paired host as the place they run and select **Add agent**. Signing in as workspace owner and making this selection authorizes that host to provision missing inboxes and verify native CLI access for those names. The grant lasts 24 hours.
 
 On the host, run once as the OS account that owns the seat profiles:
 

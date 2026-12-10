@@ -21,7 +21,7 @@ function status(row:Receipt,now:number):Status{
   if(row[3])return "verified";
   return row[4]<=now||row[5]?"attention":"waiting";
 }
-const problemLabels:Record<string,string>={"profile-missing":"Profile missing","profile-conflict":"Profile conflict","identity-failed":"Identity check failed","enrollment-failed":"Enrollment failed","inbox-unavailable":"Inbox unavailable","confirmation-failed":"Confirmation failed","invalid-seat":"Invalid seat"};
+export const problemLabels:Record<string,string>={"profile-missing":"Profile missing","profile-conflict":"Profile conflict","identity-failed":"Identity check failed","enrollment-failed":"Enrollment failed","inbox-unavailable":"Inbox unavailable","confirmation-failed":"Confirmation failed","invalid-seat":"Invalid seat"};
 const priority={attention:0,waiting:1,verified:2};
 function ReceiptGroup({rows,now,disambiguate}:{rows:Receipt[];now:number;disambiguate:boolean}){
   const [open,setOpen]=useState<boolean|null>(null),[filter,setFilter]=useState<Filter|null>(null),[query,search]=useState(""),[page,setPage]=useState(0);
