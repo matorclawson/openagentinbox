@@ -23,9 +23,10 @@ V=0.13.4
 base=https://github.com/rodriveracom/openagentinbox/releases/download/v$V
 curl -fsSLO "$base/openagentinbox-install-$V.sh"
 curl -fsSLO "$base/SHA256SUMS"
-shasum -a 256 --ignore-missing -c SHA256SUMS    # Linux without shasum: use sha256sum
-bash "openagentinbox-install-$V.sh"
+shasum -a 256 --ignore-missing -c SHA256SUMS && bash "openagentinbox-install-$V.sh"
 ```
+
+The installer runs only if its checksum matches. On Linux without `shasum`, write `sha256sum` in place of `shasum -a 256`.
 
 **2. Create your account.** Open <http://127.0.0.1:4310>. The setup code is in `~/.local/share/openagentinbox/setup-code`.
 
@@ -77,8 +78,8 @@ Chat is a good place to talk. Handing work to an agent also needs to know whethe
 
 | What | Measured | How to check |
 | --- | --- | --- |
-| From nothing to a delivered message: download, install, enroll, send | 8 seconds of commands on an Apple Silicon Mac, not counting your own typing and clicks | `bash tests/quickstart.sh` |
-| Server memory right after that | 40 MiB, one process | the same script |
+| From nothing to a delivered message: download, install, enroll, send | 8 and 21 seconds in two runs on an Apple Silicon Mac (mostly download), not counting your own typing and clicks | `bash tests/quickstart.sh` |
+| Server memory right after that | About 40 MiB, one process | the same script |
 | Installer download: server, web app and clients | 31 MiB | the same script |
 | Client behavior pinned by language-neutral tests | 42 cases | [`contracts/v1`](contracts/v1/README.md), `make conformance` |
 
@@ -122,10 +123,12 @@ Contributions are welcome. To build and test from a checkout you need Go 1.27, p
 ```sh
 git clone https://github.com/rodriveracom/openagentinbox.git
 cd openagentinbox
-go test ./...                                        # server and Go client
+go test ./...
 (cd web && npm ci && npm run build && npm run typecheck)
-bash ./install-openagentinbox.sh                     # build and run your copy
+bash ./install-openagentinbox.sh
 ```
+
+Those test the server and Go client, check the web app, then build and run your copy.
 
 [`internal/`](internal/) is the server, [`web/app/`](web/app/) the web app, [`client/`](client/) and [`server/`](server/) the Rust port, and [`contracts/`](contracts/) the behavior that both languages must match.
 

@@ -19,19 +19,27 @@ block() {
 for name in server agent approve-then-send; do
   [[ -n $(block "$name") ]] || { echo "README.md has no quickstart block: $name" >&2; exit 1; }
 done
-if curl -fsS -m 2 "$origin/api/health" >/dev/null 2>&1; then
-  echo 'Something already answers on port 4310; stop it first.' >&2; exit 1
+command -v lsof >/dev/null || { echo 'lsof is needed to find the server this script starts.' >&2; exit 1; }
+listener() { lsof -nP -tiTCP:4310 -sTCP:LISTEN 2>/dev/null | head -1; }
+if [[ -n $(listener || true) ]]; then
+  echo 'Something already listens on port 4310; stop it first.' >&2; exit 1
 fi
 
-command -v lsof >/dev/null || { echo 'lsof is needed to find the server this script starts.' >&2; exit 1; }
 work=$(mktemp -d)
 server=
-# The port was free above, so whatever listens on it now is the server started here.
-listener() { lsof -nP -tiTCP:4310 -sTCP:LISTEN 2>/dev/null | head -1; }
+# The process on the port, only if the server block started it: it or an ancestor is $server.
+our_listener() {
+  local pid found
+  found=$(listener || true); pid=$found
+  while [[ -n $server && -n $pid ]] && (( pid > 1 )); do
+    if (( pid == server )); then echo "$found"; return; fi
+    pid=$(ps -o ppid= -p "$pid" | tr -d ' ')
+  done
+}
 finish() {
   local status=$? pid
   if [[ -n $server ]]; then
-    pid=$(listener || true)
+    pid=$(our_listener || true)
     [[ -z $pid ]] || kill "$pid" 2>/dev/null || true
     pkill -TERM -P "$server" 2>/dev/null || true; kill "$server" 2>/dev/null || true
   fi
@@ -46,7 +54,7 @@ started=$SECONDS
 echo '== 1. download and start the server'
 (cd "$work/download" && exec bash -euo pipefail -c "$(block server)") > "$work/server.log" 2>&1 &
 server=$!
-until curl -fsS -m 2 "$origin/api/health" >/dev/null 2>&1; do
+until [[ -n $(our_listener || true) ]] && curl -fsS -m 2 "$origin/api/health" >/dev/null 2>&1; do
   kill -0 "$server" 2>/dev/null || { echo 'the server block exited' >&2; exit 1; }
   (( SECONDS - started < limit )) || { echo 'the server did not start in time' >&2; exit 1; }
   sleep 1
@@ -74,7 +82,7 @@ curl -fsS -b "$work/cookies" "$origin/api/desk/threads?box=operator&folder=inbox
 grep -q 'Hello' "$work/inbox.json" || { echo 'the message did not arrive' >&2; cat "$work/inbox.json" >&2; exit 1; }
 
 took=$(( SECONDS - started ))
-pid=$(listener || true)
+pid=$(our_listener || true)
 echo "== quick start passed in ${took}s (limit ${limit}s)"
 [[ -z $pid ]] || echo "server memory (RSS): $(( $(ps -o rss= -p "$pid") / 1024 )) MiB"
 echo "installer download: $(( $(wc -c < "$work"/download/openagentinbox-install-*.sh) / 1048576 )) MiB"
