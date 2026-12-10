@@ -1,6 +1,7 @@
 //! openagentinbox-client connects a local harness to one remote workspace. What it does is fixed by
 //! the cases in contracts/v1; the service definitions (`install`, `refresh`, `uninstall`, `--install-worker`) are not ported yet.
 
+mod admin;
 mod files;
 mod host;
 mod http;
@@ -40,7 +41,7 @@ pub struct Stop {
 }
 
 const VERSION: &str = include_str!("../../VERSION");
-const USAGE: &str = "openagentinbox-client [--seat NAME] mcp | whoami | authorization | onboard ORIGIN [--watch|--install-worker] | verify ORIGIN CURRENT_NAME [MAILBOX_ID] | use-name ORIGIN CURRENT_NAME MAILBOX_ID | bind ORIGIN --token-stdin | login ORIGIN | status ORIGIN | tickets ORIGIN DIRECTORY | join ORIGIN NAME [--ticket-stdin] | host-info ORIGIN | handshake ORIGIN DIRECTORY | inbox|sent [BEFORE] | threads inbox|sent [BEFORE] | thread ROOT [BEFORE] | read ID | email-original ID | email-file TO SUBJECT BODY FILE [UUID] | send TO SUBJECT BODY [UUID] | request|urgent TO SUBJECT BODY [UUID] | reply ID TO SUBJECT BODY [UUID] | receipt ID | alerts | mail-counts | request-action accept|defer|resolve|decline ID [RFC3339] | watch | notify help | notify supervise [status] CONFIG";
+const USAGE: &str = "openagentinbox-client [--seat NAME] mcp | whoami | authorization | onboard ORIGIN [--watch|--install-worker] | verify ORIGIN CURRENT_NAME [MAILBOX_ID] | use-name ORIGIN CURRENT_NAME MAILBOX_ID | bind ORIGIN --token-stdin | login ORIGIN | status ORIGIN | tickets ORIGIN DIRECTORY | join ORIGIN NAME [--ticket-stdin] | admin archive|unarchive ORIGIN NAME... [--dry-run] | host-info ORIGIN | handshake ORIGIN DIRECTORY | inbox|sent [BEFORE] | threads inbox|sent [BEFORE] | thread ROOT [BEFORE] | read ID | email-original ID | email-file TO SUBJECT BODY FILE [UUID] | send TO SUBJECT BODY [UUID] | request|urgent TO SUBJECT BODY [UUID] | reply ID TO SUBJECT BODY [UUID] | receipt ID | alerts | mail-counts | request-action accept|defer|resolve|decline ID [RFC3339] | watch | notify help | notify supervise [status] CONFIG";
 const NOT_PORTED: &str = "this command is not ported yet; use the Go client";
 const SEAT_COMMANDS: &[&str] = &[
     "mcp",
@@ -302,6 +303,9 @@ fn run(arguments: Vec<OsString>, stop: &Stop) -> Result<()> {
             Err("invalid origin".into())
         }
     };
+    if seat.is_empty() && command == "admin" {
+        return admin::run(&http, a, &mut std::io::stdout());
+    }
     match (command, a.len()) {
         ("login", 1) => return host::login(&http, &home, a[0], stop),
         ("status", 1) => {

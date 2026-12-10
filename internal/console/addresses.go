@@ -17,6 +17,9 @@ CREATE TRIGGER IF NOT EXISTS mailbox_identity AFTER INSERT ON agents BEGIN
 END;
 INSERT OR IGNORE INTO mailbox_ids SELECT name,lower(hex(randomblob(16))) FROM agents WHERE name NOT IN(SELECT box FROM mailbox_ids);
 INSERT OR IGNORE INTO addresses SELECT name,name,1 FROM agents WHERE name NOT IN(SELECT address FROM addresses);
+CREATE TABLE IF NOT EXISTS archived_boxes(box TEXT PRIMARY KEY,mailbox_id TEXT NOT NULL,at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS archive_log(id INTEGER PRIMARY KEY AUTOINCREMENT,action TEXT NOT NULL,box TEXT NOT NULL,mailbox_id TEXT NOT NULL,had_credential INTEGER NOT NULL,at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS admin_calls(id INTEGER PRIMARY KEY AUTOINCREMENT,at INTEGER NOT NULL,route TEXT NOT NULL,principal TEXT NOT NULL,outcome TEXT NOT NULL);
 `
 
 func (s *server) mailboxIdentity(box string) (any, error) {

@@ -178,6 +178,29 @@ impl Http {
         Ok(answer)
     }
 
+    /// One call of the admin API: a POST authorized by an OpenPassword delegation presented as the bearer.
+    pub fn admin(
+        &self,
+        origin: &str,
+        route: &str,
+        delegation: &str,
+        body: String,
+    ) -> Result<Vec<u8>> {
+        let url = format!("{origin}/api/admin/{route}");
+        let request = Self::build(Method::POST, url, Some(delegation))?;
+        let data = body.into_bytes();
+        let (status, answer) =
+            self.send(request.body(Full::new(data.into()))?, 2 << 20, |_| true)?;
+        if status != 200 {
+            let body = String::from_utf8_lossy(&answer).trim().to_string();
+            return Err(Box::new(Remote { status, body }));
+        }
+        if !json::valid(&answer) {
+            return Err("invalid JSON response".into());
+        }
+        Ok(answer)
+    }
+
     /// One MCP frame forwarded. None when the server accepted it and has nothing to say.
     pub fn mcp(&self, p: &Profile, frame: &[u8]) -> Result<Option<Vec<u8>>> {
         const LIMIT: usize = 8 << 20;

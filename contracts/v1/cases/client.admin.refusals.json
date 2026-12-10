@@ -1,0 +1,259 @@
+{
+ "about": "A refused admin call: a name the daemon cannot change stops after the preview with nothing applied; a refusal or a changed list at apply is exit 1. A missing or malformed command, a delegation that is empty, has spaces or is over 8192 bytes, an origin that is not valid, and a seat all fail with no request.",
+ "steps": [
+  {
+   "run": [
+    "admin",
+    "archive",
+    "${origin}",
+    "ghost"
+   ],
+   "stdin": "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJvd25lciJ9.c2ln\n",
+   "exit": 1,
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "action": "archive",
+      "rows": [
+       {
+        "name": "ghost",
+        "mailbox_id": "",
+        "current": "",
+        "had_credential": false,
+        "status": "unknown address"
+       }
+      ],
+      "preview": "p3",
+      "count": 0,
+      "conflicts": 1,
+      "applied": false
+     }
+    }
+   ],
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/admin/archive",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "names": [
+       "ghost"
+      ]
+     },
+     "bearer": "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJvd25lciJ9.c2ln"
+    }
+   ],
+   "stdout": "ghost\t\tunknown address\n"
+  },
+  {
+   "run": [
+    "admin",
+    "archive",
+    "${origin}",
+    "retired"
+   ],
+   "stdin": "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJvd25lciJ9.c2ln\n",
+   "exit": 1,
+   "answers": [
+    {
+     "status": 401,
+     "text": "no"
+    }
+   ],
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/admin/archive",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "names": [
+       "retired"
+      ]
+     },
+     "bearer": "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJvd25lciJ9.c2ln"
+    }
+   ]
+  },
+  {
+   "run": [
+    "admin",
+    "archive",
+    "${origin}",
+    "retired"
+   ],
+   "stdin": "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJvd25lciJ9.c2ln\n",
+   "exit": 1,
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "action": "archive",
+      "rows": [
+       {
+        "name": "retired",
+        "mailbox_id": "m1",
+        "current": "retired",
+        "had_credential": true,
+        "status": "will archive"
+       }
+      ],
+      "preview": "p4",
+      "count": 1,
+      "conflicts": 0,
+      "applied": false
+     }
+    },
+    {
+     "status": 409,
+     "text": "Preview again"
+    }
+   ],
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/admin/archive",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "names": [
+       "retired"
+      ]
+     },
+     "bearer": "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJvd25lciJ9.c2ln"
+    },
+    {
+     "method": "POST",
+     "target": "/api/admin/archive",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "names": [
+       "retired"
+      ],
+      "preview": "p4"
+     },
+     "bearer": "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJvd25lciJ9.c2ln"
+    }
+   ],
+   "stdout": "retired\tm1\twill archive\n"
+  },
+  {
+   "run": [
+    "admin"
+   ],
+   "stdin": "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJvd25lciJ9.c2ln\n",
+   "exit": 1
+  },
+  {
+   "run": [
+    "admin",
+    "archive"
+   ],
+   "stdin": "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJvd25lciJ9.c2ln\n",
+   "exit": 1
+  },
+  {
+   "run": [
+    "admin",
+    "archive",
+    "${origin}"
+   ],
+   "stdin": "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJvd25lciJ9.c2ln\n",
+   "exit": 1
+  },
+  {
+   "run": [
+    "admin",
+    "archive",
+    "${origin}",
+    "--dry-run"
+   ],
+   "stdin": "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJvd25lciJ9.c2ln\n",
+   "exit": 1
+  },
+  {
+   "run": [
+    "admin",
+    "archive",
+    "${origin}",
+    "--retired"
+   ],
+   "stdin": "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJvd25lciJ9.c2ln\n",
+   "exit": 1
+  },
+  {
+   "run": [
+    "admin",
+    "remove",
+    "${origin}",
+    "retired"
+   ],
+   "stdin": "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJvd25lciJ9.c2ln\n",
+   "exit": 1
+  },
+  {
+   "run": [
+    "admin",
+    "archive",
+    "not an origin",
+    "retired"
+   ],
+   "stdin": "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJvd25lciJ9.c2ln\n",
+   "exit": 1
+  },
+  {
+   "run": [
+    "admin",
+    "archive",
+    "${origin}",
+    "retired"
+   ],
+   "stdin": "",
+   "exit": 1
+  },
+  {
+   "run": [
+    "admin",
+    "archive",
+    "${origin}",
+    "retired"
+   ],
+   "stdin": "two words\n",
+   "exit": 1
+  },
+  {
+   "run": [
+    "admin",
+    "archive",
+    "${origin}",
+    "retired"
+   ],
+   "stdin": [
+    {
+     "fill": "a",
+     "count": 8193
+    }
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "admin",
+    "archive",
+    "${origin}",
+    "retired"
+   ],
+   "stdin": "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJvd25lciJ9.c2ln\n",
+   "exit": 1
+  }
+ ]
+}

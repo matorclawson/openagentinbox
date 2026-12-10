@@ -292,5 +292,22 @@
       "Body": "aGk="
     },
     "sha256": "b0ac5ba4ae48c93e464a7366601e4e18c9ef037932da9d49e12420fd0f83cf15"
+  },
+  {
+    "name": "explicit-empty-intent",
+    "message": {
+      "ID": "fixture-1",
+      "Sender": "a",
+      "ConversationID": "",
+      "ParentID": "",
+      "Subject": "review",
+      "Priority": 1,
+      "Recipients": [
+        "b"
+      ],
+      "Body": "aGk=",
+      "Intent": ""
+    },
+    "sha256": "dcde45ea680deaee3eaf91ab194b62932dd48fb462c5b903e88d48c2eca118bd"
   }
 ]
