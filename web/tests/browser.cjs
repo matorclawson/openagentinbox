@@ -108,6 +108,9 @@ async function waitForFixture(url, instance, processError) {
     await page.getByRole("button", { name: "Create account" }).click();
     await page.getByRole("button", { name: "Add your first agent" }).waitFor();
     await page.getByRole("button",{name:"Agents",exact:true}).click();
+    // Agents is three pages: the list, adding, and settings.
+    const agentsTab=name=>page.getByRole("navigation",{name:"Agent pages"}).getByRole("link",{name}).click();
+    await agentsTab("Add an agent");
     await page.getByRole("button",{name:"Generate pairing token"}).click();
     const pairCode=await page.getByLabel("Pairing token",{exact:true}).inputValue();
     if(!(await page.getByLabel("Login command",{exact:true}).textContent()).startsWith("openagentinbox-client login http"))throw Error("The login command is not a complete copyable block");
@@ -115,10 +118,10 @@ async function waitForFixture(url, instance, processError) {
     const login=child.spawnSync(native,["login",url],{env:fixtureEnv,input:pairCode+"\n",encoding:"utf8"});
     if(login.status!==0 || JSON.parse(login.stdout).status!=="paired")throw Error("CLI login failed");
     await page.getByText("CLI paired.",{exact:true}).waitFor();
-    await page.getByLabel("Paired client",{exact:true}).selectOption({index:1});
+    // The only paired CLI is already chosen: adding a name is typing it and pressing one button.
     await page.getByLabel("Agent names",{exact:true}).fill("onboarding-demo");
-    await page.getByRole("button",{name:"Authorize onboarding"}).click();
-    await page.getByText(/Onboarding authorized/).waitFor();
+    await page.getByRole("button",{name:"Add agent",exact:true}).click();
+    await page.getByText(/^Added onboarding-demo to /).waitFor();
     const onboard=child.spawnSync(native,["onboard",url],{env:fixtureEnv,encoding:"utf8"});
     if(onboard.status!==0||JSON.parse(onboard.stdout).status!=="verified")throw Error("Native onboarding failed: "+onboard.stderr);
     await page.getByText(/CLI verified/).first().waitFor();
@@ -129,7 +132,7 @@ async function waitForFixture(url, instance, processError) {
       Date.UTC(2026,10,23,4,45,40) + Math.floor(i*10/75)*1000, 0, "", "paired-mac"
     ]);
     await fleet.route("**/api/desk/live?**", route => route.fulfill({json:{...snapshot,onboarding:receipts}}));
-    await fleet.goto(url+"/agents");
+    await fleet.goto(url+"/agents?tab=settings");
     const card = fleet.getByRole("region",{name:"Onboarding status"});
     await card.getByRole("heading",{name:"76 of 76 CLI verified"}).waitFor();
     await card.getByText("Mac-mini.local · Authorized by rodadmin",{exact:true}).waitFor();
@@ -154,7 +157,14 @@ async function waitForFixture(url, instance, processError) {
     await card.getByRole("combobox").selectOption("waiting");
     await card.getByRole("rowheader",{name:"fleet-seat-02"}).waitFor();
     await fleet.close();
-    await page.getByRole("button",{name:"Revoke CLI"}).click();
+    // Revoking asks first: backing out leaves the CLI paired.
+    await agentsTab(/^Settings/);
+    await page.getByLabel("CLI to revoke",{exact:true}).selectOption({index:1});
+    await page.getByRole("button",{name:"Revoke CLI…",exact:true}).click();
+    await page.getByRole("button",{name:"Cancel",exact:true}).click();
+    if(child.spawnSync(native,["status",url],{env:fixtureEnv,encoding:"utf8"}).status!==0)throw Error("CLI revoked without confirmation");
+    await page.getByRole("button",{name:"Revoke CLI…",exact:true}).click();
+    await page.getByRole("button",{name:"Yes, revoke CLI",exact:true}).click();
     await page.getByText("CLI revoked.",{exact:true}).waitFor();
     const status=child.spawnSync(native,["status",url],{env:fixtureEnv,encoding:"utf8"});
     if(status.status!==1||!status.stderr.includes("401"))throw Error("CLI still authorized after revocation");
@@ -265,6 +275,7 @@ async function waitForFixture(url, instance, processError) {
     await page.goto(permalink);
     await page.getByText("The reading list is ready.").waitFor();
     await page.getByRole("button",{name:"Agents",exact:true}).click();
+    await agentsTab(/^Settings/);
     await page.getByText("Rename inboxes from a roster",{exact:true}).click();
     await page.getByLabel("Existing address and current seat name").fill("seat-75 customer-support");
     await page.getByRole("button",{name:"Preview mappings"}).click();
@@ -282,12 +293,14 @@ async function waitForFixture(url, instance, processError) {
     // A token is copied, never typed: its own line, a Copy button that says what happened, the one-time wording,
     // and no overlap or overflow from 320 to 1440 px.
     await page.getByRole("button",{name:"Agents",exact:true}).click();
-    await page.getByLabel("Agent name",{exact:true}).fill("copy-demo");
-    await page.getByRole("button",{name:"Create agent"}).click();
+    await agentsTab("Add an agent");
+    await page.getByLabel("Agent names",{exact:true}).fill("copy-demo");
+    await page.getByRole("button",{name:"Add agent",exact:true}).click();
     const issued=page.getByRole("group",{name:"New agent token"});
-    await issued.getByText(/shown once/).waitFor();
-    // A revoked name stays taken, so the way to another token is the row's Replace token button.
-    await issued.getByText(/use Replace token/).waitFor();
+    await page.getByRole("note").getByText(/shown once/).waitFor();
+    // A revoked name stays taken, so the way to another token is Replace token in Settings.
+    await page.getByRole("note").getByText(/use Replace token in Settings/).waitFor();
+    await page.getByLabel("Command for copy-demo",{exact:true}).getByText("openagentinbox-client --seat copy-demo inbox").waitFor();
     const issuedToken=(await issued.getByLabel("Agent token",{exact:true}).textContent()).trim();
     if(issuedToken.length<20)throw Error("Issued token missing");
     for(const width of [320,1440]){
@@ -305,8 +318,8 @@ async function waitForFixture(url, instance, processError) {
     await issued.getByRole("button",{name:"Copied",exact:true}).waitFor();
     if(await page.evaluate(()=>navigator.clipboard.readText())!==issuedToken)throw Error("Copy did not put the token on the clipboard");
     // A second token replaces the first on the same page: nothing may still say it was copied.
-    await page.getByLabel("Agent name",{exact:true}).fill("copy-demo-2");
-    await page.getByRole("button",{name:"Create agent"}).click();
+    await page.getByLabel("Agent names",{exact:true}).fill("copy-demo-2");
+    await page.getByRole("button",{name:"Add agent",exact:true}).click();
     await issued.getByLabel("Agent token",{exact:true}).filter({hasNotText:issuedToken}).waitFor();
     const secondToken=(await issued.getByLabel("Agent token",{exact:true}).textContent()).trim();
     await issued.getByRole("button",{name:"Copy",exact:true}).click();
@@ -316,6 +329,45 @@ async function waitForFixture(url, instance, processError) {
     await page.evaluate(()=>{navigator.clipboard.writeText=()=>Promise.reject(new Error("refused"));});
     await issued.getByRole("button",{name:"Copied",exact:true}).click();
     await issued.getByRole("button",{name:"Select the value and copy it",exact:true}).waitFor();
+    // Names are pasted however they come. A bad one is named, and nothing is sent until it is gone.
+    await page.getByLabel("Agent names",{exact:true}).fill("paste-a, Paste_B\npaste-c");
+    await page.getByText("Not a valid name: Paste_B",{exact:true}).waitFor();
+    if(!await page.getByRole("button",{name:"Add 2 agents",exact:true}).isDisabled())throw Error("An invalid name did not block adding");
+    await page.getByLabel("Agent names",{exact:true}).fill("paste-a, paste-b\npaste-c paste-a,");
+    await page.getByRole("button",{name:"Add 3 agents",exact:true}).click();
+    await page.getByText("Created paste-a, paste-b, paste-c.",{exact:true}).waitFor();
+    for(const name of ["paste-a","paste-b","paste-c"])await page.getByLabel("Token for "+name,{exact:true}).waitFor();
+    await page.getByLabel("Agent names",{exact:true}).fill("paste-a");
+    await page.getByText("Already taken: paste-a",{exact:true}).waitFor();
+    // Replacing and revoking one agent's token are in Settings, and both ask first.
+    await agentsTab(/^Settings/);
+    await page.getByLabel("Agent",{exact:true}).selectOption("paste-b");
+    await page.getByRole("button",{name:"Replace token…",exact:true}).click();
+    await page.getByRole("button",{name:"Yes, replace token",exact:true}).click();
+    await page.getByRole("group",{name:"New token for paste-b"}).waitFor();
+    await page.getByLabel("Agent to revoke",{exact:true}).selectOption("paste-b");
+    await page.getByRole("button",{name:"Revoke agent…",exact:true}).click();
+    await page.getByRole("button",{name:"Yes, revoke paste-b",exact:true}).click();
+    await page.getByText("Token revoked for paste-b",{exact:true}).waitFor();
+    // The list is for working from: it finds an agent and opens its inbox, and changes nothing.
+    await agentsTab("Agent list");
+    await page.getByLabel("Find an agent",{exact:true}).fill("paste-b");
+    await page.getByRole("row").filter({hasText:"paste-b"}).getByRole("cell",{name:"Access revoked",exact:true}).waitFor();
+    if(await page.getByRole("button",{name:/Revoke|Replace/}).count())throw Error("The agent list offers token changes");
+    await page.getByLabel("Find an agent",{exact:true}).fill("");
+    await page.getByLabel("Status",{exact:true}).selectOption("revoked");
+    await page.getByRole("button",{name:"Open inbox of paste-b",exact:true}).waitFor();
+    if(await page.getByRole("button",{name:"Open inbox of paste-a",exact:true}).count())throw Error("The status filter did not filter");
+    for(const name of ["Agent list","Add an agent",/^Settings/]){
+      await page.setViewportSize({width:1440,height:900});
+      await agentsTab(name);
+      await page.setViewportSize({width:320,height:900});
+      if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth))throw Error(name+" overflows at 320 px");
+    }
+    await page.setViewportSize({width:1440,height:900});
+    await agentsTab("Agent list");
+    await page.getByRole("button",{name:"Open inbox of paste-a",exact:true}).click();
+    await page.waitForURL("**/inboxes/paste-a");
     await page.goto(permalink);
     await page.getByText("The reading list is ready.").waitFor();
     await page.setViewportSize({ width: 390, height: 844 });

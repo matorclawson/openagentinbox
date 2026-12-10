@@ -1,10 +1,9 @@
 "use client";
-import {OnboardingStatus,type Receipt} from "./onboarding-status";
+import type {Receipt} from "./onboarding-status";
 import { useEffect, useState } from "react";
 import { RequestsPanel, type OverdueRequest } from "./requests-panel";
 import { listenerStatus, snapshotExpiry } from "./listener-status";
 import { Activity, ArrowUpRight, Mail, Radio, UserRoundPlus, Users } from "lucide-react";
-import { CopyValue } from "./copy-value";
 
 export type Live = {
   probes?:[string,number,number,number,string][];
@@ -92,7 +91,7 @@ export function Workspace({data,connection,review,openBox}:{data:Live|null;conne
    </div>
    <MailPerformance/>
    <section className="stream"><h2>Delivery health</h2>
-   {data?.probes?.length?data.probes.map(([host,last,incident,count,id])=><p key={id}><strong>{host}</strong> · {incident?"Delivery check overdue":last?"Delivery verified":"Awaiting first check"} · {count} verified seats{last?" · Last check "+new Date(last).toLocaleTimeString():""}{incident?<><br/><small>This host did not answer a test delivery within 3 minutes, so mail for its seats may wait. If the host should be running, start its host worker again (the command is on the Agents page); if it is retired, remove it.</small> <button aria-label={"Remove host "+host} onClick={()=>void post("pair/revoke",{id}).catch(e=>setProbeMessage((e as Error).message))}>Remove this host</button></>:null}</p>):<p>No paired hosts reporting yet.</p>}
+   {data?.probes?.length?data.probes.map(([host,last,incident,count,id])=><p key={id}><strong>{host}</strong> · {incident?"Delivery check overdue":last?"Delivery verified":"Awaiting first check"} · {count} verified seats{last?" · Last check "+new Date(last).toLocaleTimeString():""}{incident?<><br/><small>This host did not answer a test delivery within 3 minutes, so mail for its seats may wait. If the host should be running, start its host worker again (the command is in Agents, under Settings); if it is retired, remove it.</small> <button aria-label={"Remove host "+host} onClick={()=>void post("pair/revoke",{id}).catch(e=>setProbeMessage((e as Error).message))}>Remove this host</button></>:null}</p>):<p>No paired hosts reporting yet.</p>}
    {probeMessage&&<p role="alert">{probeMessage}</p>}
    <details><summary>Seat listener checks</summary>{data?.listeners?.map(([seat,at,mode])=><p key={seat}>{seat} · {listenerStatus(at,mode,data.now)} · {at?new Date(at).toLocaleTimeString():"—"}</p>)}</details>
    <h2>Requests</h2><RequestsPanel overdue={data?.overdue??[]} total={data?.overdueTotal??0} open={data?.requests??[]} stale={data?.stale??0} batch={data?.staleBatch??0}/></section>
@@ -100,7 +99,7 @@ export function Workspace({data,connection,review,openBox}:{data:Live|null;conne
  </section>
 }
 
-async function post(path:string,body:object){
+export async function post(path:string,body:object){
  const r=await fetch("/api/desk/"+path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
  const v=await r.json();if(!r.ok)throw Error(v.error||"Request failed");return v;
 }
@@ -128,7 +127,7 @@ export function EnrollmentQueue({data,linked,closeLinked,changed}:{data:Live;lin
   if(code===linked)closeLinked();
   await changed();
  });
- return <div className="queue">{data.onboarding?.length>0&&<OnboardingStatus rows={data.onboarding}/>}<section className="card detail">
+ return <div className="queue"><section className="card detail">
  <h2>Enrollment queue <small>{queue.length}</small></h2>
  <p>Match each name and code with the agent that asked. Approval gives it the inbox and permission to message other inboxes here.</p>
  {ended&&ended===linked&&<p role="status">The request you followed (code <code>{linked}</code>) has ended: it expired or was already handled, and there is nothing to decide. <button onClick={closeLinked}>Close</button></p>}
@@ -148,42 +147,6 @@ export function EnrollmentQueue({data,linked,closeLinked,changed}:{data:Live;lin
  {gone>0&&<p role="status">{gone} of the reviewed requests ended and left the list.</p>}
  {reviewed?<div className="actions">{[true,false].map(approve=><button key={String(approve)} disabled={busy} onClick={()=>void action(async()=>{await post("batch",{approve,requests:reviewed.map(([name,code])=>({name,code}))});setReview(null);setMsg(approve?"Access granted.":"Requests dismissed.");await changed()})}>{approve?"Approve":"Dismiss"} {reviewed.length}</button>)}<button onClick={()=>setReview(null)}>Cancel</button></div>:queue.length>0&&<button onClick={()=>setReview([...queue])}>Review all {queue.length} requests</button>}
  {msg&&<p role="status">{msg}</p>}
- </section><ClientPairing data={data}/>
- {data.roster.map(([label,count,expires,id])=><p key={id}>Earlier roster · {label} · {count} remaining · expires {new Date(expires).toLocaleString()} <button disabled={busy} onClick={()=>void action(async()=>{await post("roster/cancel",{id});setMsg("Unclaimed tickets canceled.")})}>Cancel remaining tickets</button></p>)}
- </div>
-}
-
-function ClientPairing({data}:{data:Live}){
- const [pair,setPair]=useState<{id:string;code:string;expires:number}|null>(null);
- const [names,setNames]=useState(""),[target,setTarget]=useState(""),[message,setMessage]=useState(""),[busy,setBusy]=useState(false);
- const paired=data.clients.filter(v=>v[3]>0);
- useEffect(()=>{
-   if(!pair)return;
-   if(data.clients.some(v=>v[0]===pair.id&&v[3])){setPair(null);setMessage("CLI paired.");return}
-   const timer=setTimeout(()=>{setPair(null);setMessage("Pairing token expired.")},Math.max(0,pair.expires-Date.now()));
-   return ()=>clearTimeout(timer);
- },[pair,data.clients]);
- async function act(fn:()=>Promise<void>){setBusy(true);setMessage("");try{await fn()}catch(e){setMessage((e as Error).message)}finally{setBusy(false)}}
- return <section className="card detail">
- <h2>Pair a CLI</h2><p>Connect a client to this workspace. You choose which agent names it can provision.</p>
- <form onSubmit={e=>{e.preventDefault();void act(async()=>{
-  const roster=names.trim()?names.trim().split(/[\s,]+/):[];
-  if(target){await post("onboarding",{id:target,names:roster});setMessage("Onboarding authorized. The host worker can now enroll new seats and verify existing profiles.")}
-  else{setPair(await post("pair",{names:roster}))}
-  setNames("");
- })}}>
- {paired.length>0&&<label>Client<select aria-label="Paired client" value={target} onChange={e=>setTarget(e.target.value)}><option value="">Pair a new CLI</option>{paired.map(([id,label])=><option key={id} value={id}>{label} · {id.slice(-6)}</option>)}</select></label>}
- <label>Agent names {target?"":"(optional)"}<textarea required={Boolean(target)} value={names} onChange={e=>setNames(e.target.value)} placeholder="architect, openpassword, researcher"/></label>
- <button className="primary" disabled={busy||(!target&&Boolean(pair))}>{target?"Authorize onboarding":"Generate pairing token"}</button>
- </form>
- {pair&&<div className="pair-code"><strong>Paste this token at the CLI prompt</strong>
- <CopyValue value={"openagentinbox-client login "+window.location.origin} label="Login command"/>
- <label>Pairing token<input readOnly value={pair.code} onFocus={e=>e.target.select()}/></label>
- <button onClick={()=>void act(async()=>{await navigator.clipboard.writeText(pair.code);setMessage("Token copied.")})}>Copy token</button>
- <small>Single use · expires at {new Date(pair.expires).toLocaleTimeString()}</small></div>}
- {target&&<p>Authorize this paired host to enroll missing inboxes and verify existing seat profiles. Start its worker once under the account that owns those profiles:</p>}
- {target&&<CopyValue value={"openagentinbox-client onboard "+window.location.origin+" --install-worker"} label="Worker command"/>}
- {data.clients.map(([id,label,expires,at,remaining])=><div className="agentrow" key={id}><strong>{at?label:"Awaiting CLI login"}</strong><small>{at?"Paired · "+id.slice(-6)+" · "+remaining+" unclaimed":"Expires "+new Date(expires).toLocaleTimeString()}</small><button disabled={busy} onClick={()=>void act(async()=>{await post("pair/revoke",{id});if(pair?.id===id)setPair(null);if(target===id)setTarget("");setMessage(at?"CLI revoked.":"Pairing canceled.")})}>{at?"Revoke CLI":"Cancel pairing"}</button></div>)}
- {message&&<p role="status">{message}</p>}<a href="/host-guide.md">Install the CLI and onboard a fleet</a>
  </section>
+ </div>
 }

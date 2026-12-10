@@ -22,8 +22,8 @@ import {MailTools} from "./mail-tools";
 import {SettingsPage} from "./settings";
 import {Mator} from "./brand-art";
 import {MailSetup} from "./mail-setup";
-import { Workspace, EnrollmentQueue, useWorkspace } from "./live";
-import { CopyValue } from "./copy-value";
+import { Workspace, useWorkspace } from "./live";
+import { AgentsPage } from "./agents";
 type Session = {
   name: string | null;
   setup: boolean;
@@ -77,52 +77,6 @@ function ConnectHelp() {
     </details>
   );
 }
-type MappingResult = {applied:boolean; conflicts:number; rows:{from:string;to:string;status:string;mailbox_id:string}[]};
-type RevokePreview={rows:{name:string;mailbox_id:string;current:string;status:string}[];preview:string;count:number;conflicts:number;applied:boolean};
-function RevokeList(){
-  const [names,edit]=useState(""),[review,show]=useState<RevokePreview|null>(null);
-  const [error,fail]=useState(""),[busy,wait]=useState(false);
-  async function submit(preview=""){
-    wait(true);fail("");
-    try{show(await api("desk/revoke-batch",{names:names.trim().split(/\s+/),preview}))}
-    catch(e){fail((e as Error).message);show(null)}finally{wait(false)}
-  }
-  return <details className="card detail"><summary>Revoke inbox access from a list</summary>
-    <label>Current addresses to revoke<textarea value={names} disabled={busy} onChange={e=>{edit(e.target.value);show(null);fail("")}} rows={4}/></label>
-    <p>Paste the old inbox addresses only, one per line. Messages and mailbox IDs are retained.</p>
-    <button disabled={busy||!names.trim()} onClick={()=>void submit()}>Preview revocation</button>
-    {error&&<p role="alert">{error}</p>}
-    {review&&<><p role="status">{review.applied?review.count+" credentials revoked.":review.conflicts?review.conflicts+" conflicts. Edit the list.":review.count+" credentials selected."}</p>
-    <ul>{review.rows.map(row=><li key={row.name}>{row.name} · <code>{row.mailbox_id}</code> · {review.applied&&row.status==="will revoke"?"revoked":row.status}{row.current&&row.current!==row.name?" (current: "+row.current+")":""}</li>)}</ul>
-    {!review.applied&&!review.conflicts&&review.count>0&&<button disabled={busy} onClick={()=>void submit(review.preview)}>Revoke {review.count} credentials</button>}</>}
-  </details>
-}
-function AddressEditor(){
-  const [text,edit]=useState("");
-  const [result,show]=useState<MappingResult|null>(null);
-  const [busy,setBusy]=useState(false);
-  const [error,setError]=useState("");
-  async function submit(apply:boolean){
-    setBusy(true);setError("");
-    try{
-      const moves=text.trim().split(/\r?\n/).filter(line=>line.trim()).map(line=>{
-        const parts=line.trim().split(/\s+/);
-        if(parts.length!==2)throw Error("Use two names on each line.");
-        return {from:parts[0],to:parts[1]};
-      });
-      show(await api("desk/addresses",{moves,apply}));
-    }catch(e){setError((e as Error).message);show(null)}finally{setBusy(false)}
-  }
-  return <details className="card detail"><summary>Rename inboxes from a roster</summary>
-    <label>Existing address and current seat name<textarea disabled={busy} rows={4} placeholder={"support support-maintainer"} value={text} onChange={e=>{edit(e.target.value);show(null)}}/></label>
-    <p>Paste two columns. Old addresses keep receiving mail. Occupied names require review.</p>
-    <button disabled={!text.trim()||busy} onClick={()=>void submit(false)}>Preview mappings</button>
-    {error&&<p role="alert">{error}</p>}
-    {result&&<><p role="status">{result.applied?"Mappings applied.":result.conflicts?result.conflicts+" conflicts. No changes saved.":"Ready to apply."}</p>
-    <ul>{result.rows.map((r,i)=><li key={i}>{r.from} → {r.to} · {r.status} <code>{r.mailbox_id}</code></li>)}</ul>
-    {!result.applied&&!result.conflicts&&<button disabled={busy} onClick={()=>void submit(true)}>Apply mappings</button>}</>}
-  </details>
-}
 export default function Home() {
   const [s, session] = useState<Session | null>(null),
     [acc, accounts] = useState<Accounts | null>(null);
@@ -169,8 +123,7 @@ export default function Home() {
   const [selected, select] = useState<{ row: Row; body: string } | null>(null),
     [busy, work] = useState(false),
     [error, warn] = useState(""),
-    [notice, say] = useState(""),
-    [credential, key] = useState("");
+    [notice, say] = useState("");
   const [attachment,setAttachment]=useState<File|null>(null);
   const [draft, write] = useState({ to: "", subject: "", body: "", key: "",intent:"fyi",replyTo:"" });
   const [linked, setLinked] = useState("");
@@ -201,13 +154,13 @@ export default function Home() {
       if(location.pathname==="/")navigate("/inboxes/"+a.operator,true);else setPath(location.pathname+location.search);
       const c = sessionStorage.getItem("enrollment");
       if (c) {
-        navigate("/agents", true);
+        navigate("/agents?tab=settings", true);
         setLinked(c);
       }
     }
   }
   useEffect(() => {
-    const restore = () => { setPath(location.pathname+location.search); warn(""); say(""); key(""); };
+    const restore = () => { setPath(location.pathname+location.search); warn(""); say(""); };
     window.addEventListener("popstate", restore);
     void task(init);
     return () => window.removeEventListener("popstate", restore);
@@ -278,7 +231,7 @@ export default function Home() {
     else if (location.pathname+location.search !== to) history.pushState({from:location.pathname}, "", to);
     setMenu(false);
     setPath(to);
-    key(""); warn(""); say("");
+    warn(""); say("");
   }
   function go(v: typeof folder, seat = box) {
     navigate(v==="settings" || v==="mail-setup" || v === "activity" || v === "compose" || v === "agents" ? "/" + v : "/inboxes/" + encodeURIComponent(seat) + (v === "sent" ? "/sent" : ""));
@@ -439,7 +392,7 @@ export default function Home() {
                     <Mator pose="searching"/>
                     <h2>{busy ? "Loading messages…" : term ? "No matching messages" : requests ? "No requests awaiting a reply" : zoom ? "No messages in this period" : "No messages yet"}</h2>
                     {!busy && !term && !requests && !agentNames.length && (
-                      <button onClick={() => go("agents")}>
+                      <button onClick={() => navigate("/agents?tab=add")}>
                         Add your first agent
                       </button>
                     )}
@@ -567,7 +520,7 @@ export default function Home() {
               </article>
             </>
           ) : folder==="settings" ? <SettingsPage/> : folder==="mail-setup" ? <MailSetup boxes={[acc.operator,...agentNames]} onChange={async()=>accounts(await api("desk/accounts"))}/> : folder === "activity" ? (
-            <Workspace data={live} connection={connection} review={()=>go("agents")} openBox={name=>go("inbox",name)}/>
+            <Workspace data={live} connection={connection} review={()=>navigate("/agents?tab=settings")} openBox={name=>go("inbox",name)}/>
           ) : folder === "compose" ? (
             <>
               <div className="section-title"><h1>New message</h1></div>
@@ -634,114 +587,22 @@ export default function Home() {
               </form>
             </>
           ) : folder === "agents" ? (
-            <>
-              <div className="section-title"><h1>Agents</h1></div>
-              {acc.email_domain&&<p>Internet email addresses use <code>inbox-name@{acc.email_domain}</code>.</p>}
-              <AddressEditor/>
-              <RevokeList/>
-              {live&&<EnrollmentQueue
-                data={live}
-                linked={linked}
-                closeLinked={() => {
-                  setLinked("");
-                  sessionStorage.removeItem("enrollment");
-                  history.replaceState(null, "", "/agents");
-                }}
-                changed={async () => accounts(await api("desk/accounts"))}
-              />}
-              <p>
-                Give a harness its own inbox and access token. A fresh agent can
-                follow the{" "}
-                <a className="underline" href="/agent-guide.md">
-                  self-enrollment guide
-                </a>
-                .
-              </p>
-              <form
-                className="card detail"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const form = e.currentTarget;
-                  const name = new FormData(form).get("name");
-                  void task(async () => {
-                    const x = await api("desk/agents", { name });
-                    key(x.credential);
-                    accounts(await api("desk/accounts"));
-                    form.reset();
-                  });
-                }}
-              >
-                <label>
-                  Agent name
-                  <input
-                    name="name"
-                    placeholder="research-assistant"
-                    required
-                    pattern="[a-z0-9][a-z0-9._\-]{0,63}"
-                  />
-                </label>
-                <button className="primary" disabled={busy}>
-                  <Plus size={16} />
-                  Create agent
-                </button>
-                {credential && (
-                  <div className="issued-credential" role="group" aria-label="New agent token">
-                    <p>
-                      Copy this token to your harness now. It is shown once and
-                      disappears when you leave this page; to get another, use
-                      Replace token on this agent below.
-                    </p>
-                    <CopyValue value={credential} label="Agent token" />
-                  </div>
-                )}
-              </form>
-              {agentNames.map((n) => (
-                <div className="agentrow" key={n}>
-                  <strong>{n}</strong><small>{live?.agents.find(([name])=>name===n)?.[1]===0?"Access revoked":live?.watching[live?.agents.find(([name])=>name===n)?.[2]??n]?"Listening now":"Enrolled"}</small>
-                  <button
-                    onClick={() => {
-                      go("inbox",n);
-                    }}
-                  >
-                    Open inbox
-                  </button>
-                  <button
-                    disabled={live?.agents.find(([name])=>name===n)?.[1]===0}
-                    onClick={() =>
-                      void task(async () => {
-                        const allow = !live?.counters?.some(([name])=>name===n);
-                        await api("desk/mail-counts-access", { name: n, allow });
-                        say(allow ? n + " may now read mail counts" : n + " may no longer read mail counts");
-                      })
-                    }
-                  >
-                    {live?.counters?.some(([name])=>name===n) ? "Stop mail counts" : "Allow mail counts"}
-                  </button>
-                  <button
-                    onClick={() =>
-                      void task(async () => {
-                        const x = await api("desk/rotate", { name: n });
-                        key(x.credential);
-                        say("New token issued for " + n);
-                      })
-                    }
-                  >
-                    Replace token
-                  </button>
-                  <button
-                    onClick={() =>
-                      void task(async () => {
-                        await api("desk/revoke", { name: n });
-                        key("");
-                        say("Token revoked for " + n);
-                      })
-                    }
-                  >
-                    Revoke token
-                  </button>
-                </div>
-              ))}
-            </>
+            <AgentsPage
+              tab={params.get("tab")==="add"?"add":params.get("tab")==="settings"?"settings":"list"}
+              follow={follow}
+              data={live}
+              accounts={acc.agents}
+              operator={acc.operator}
+              emailDomain={acc.email_domain}
+              linked={linked}
+              closeLinked={() => {
+                setLinked("");
+                sessionStorage.removeItem("enrollment");
+                history.replaceState(null, "", "/agents?tab=settings");
+              }}
+              changed={async () => accounts(await api("desk/accounts"))}
+              openBox={name => go("inbox", name)}
+            />
           ) : (
             <>
               {threadId?<section className="conversation-heading" aria-labelledby="conversation-subject">
