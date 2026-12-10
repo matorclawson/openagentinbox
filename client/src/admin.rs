@@ -24,11 +24,16 @@ fn parse(b: &[u8]) -> Result<Reply> {
             .find(|(k, _)| json::names(k, field))
             .map(|(_, v)| *v)
     };
-    let number = |field: &str| -> i64 {
-        raw(field)
-            .and_then(|v| std::str::from_utf8(v).ok())
-            .and_then(|v| v.parse::<i64>().ok())
-            .unwrap_or(0)
+    // Absent or null is 0, as Go decodes it; anything that is not a whole number is refused.
+    let number = |field: &str| -> std::result::Result<i64, &str> {
+        match raw(field) {
+            None => Ok(0),
+            Some(v) if v == b"null" => Ok(0),
+            Some(v) => std::str::from_utf8(v)
+                .ok()
+                .and_then(|v| v.parse::<i64>().ok())
+                .ok_or(invalid),
+        }
     };
     let mut rows = Vec::new();
     if let Some(list) = raw("rows") {
@@ -42,8 +47,8 @@ fn parse(b: &[u8]) -> Result<Reply> {
     }
     Ok(Reply {
         preview: json::string_field(&m, "preview").ok_or(invalid)?,
-        count: number("count"),
-        conflicts: number("conflicts"),
+        count: number("count")?,
+        conflicts: number("conflicts")?,
         applied: raw("applied") == Some(&b"true"[..]),
         rows,
     })
@@ -65,7 +70,10 @@ pub fn run(http: &Http, a: &[&str], out: &mut impl Write) -> Result<()> {
     }
     let mut raw = Vec::new();
     std::io::stdin().lock().take(8193).read_to_end(&mut raw)?;
-    let delegation = String::from_utf8_lossy(&raw).trim().to_string();
+    let delegation = String::from_utf8(raw)
+        .map_err(|_| "invalid delegation on standard input")?
+        .trim()
+        .to_string();
     if delegation.is_empty()
         || delegation.len() > 8192
         || delegation.contains([' ', '\t', '\r', '\n'])
@@ -80,6 +88,9 @@ pub fn run(http: &Http, a: &[&str], out: &mut impl Write) -> Result<()> {
         &delegation,
         json::object(&[("names", list.clone())]),
     )?)?;
+    if preview.preview.is_empty() {
+        return Err("the daemon's answer has no preview token".into());
+    }
     for row in &preview.rows {
         writeln!(out, "{}\t{}\t{}", row[0], row[1], row[2])?;
     }

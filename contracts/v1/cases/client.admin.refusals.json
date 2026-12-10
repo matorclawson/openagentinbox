@@ -1,5 +1,5 @@
 {
- "about": "A refused admin call: a name the daemon cannot change stops after the preview with nothing applied; a refusal or a changed list at apply is exit 1. A missing or malformed command, a delegation that is empty, has spaces or is over 8192 bytes, an origin that is not valid, and a seat all fail with no request.",
+ "about": "A refused admin call: a name the daemon cannot change stops after the preview with nothing applied; a refusal or a changed list at apply is exit 1. A reply with no preview token or with a count that is not a whole number stops after the preview with nothing applied. A missing or malformed command, a delegation that is empty, has spaces or is over 8192 bytes, an origin that is not valid, and a seat all fail with no request.",
  "steps": [
   {
    "run": [
@@ -143,6 +143,89 @@
     }
    ],
    "stdout": "retired\tm1\twill archive\n"
+  },
+  {
+   "run": [
+    "admin",
+    "archive",
+    "${origin}",
+    "retired"
+   ],
+   "stdin": "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJvd25lciJ9.c2ln\n",
+   "exit": 1,
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "action": "archive",
+      "rows": [
+       {
+        "name": "retired",
+        "mailbox_id": "m1",
+        "current": "retired",
+        "had_credential": true,
+        "status": "will archive"
+       }
+      ],
+      "count": 1,
+      "conflicts": 0,
+      "applied": false
+     }
+    }
+   ],
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/admin/archive",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "names": [
+       "retired"
+      ]
+     },
+     "bearer": "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJvd25lciJ9.c2ln"
+    }
+   ]
+  },
+  {
+   "run": [
+    "admin",
+    "archive",
+    "${origin}",
+    "retired"
+   ],
+   "stdin": "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJvd25lciJ9.c2ln\n",
+   "exit": 1,
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "action": "archive",
+      "rows": [],
+      "preview": "p6",
+      "count": "many",
+      "conflicts": 0,
+      "applied": false
+     }
+    }
+   ],
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/admin/archive",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "names": [
+       "retired"
+      ]
+     },
+     "bearer": "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJvd25lciJ9.c2ln"
+    }
+   ]
   },
   {
    "run": [

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 )
 
 const adminUsage = "use admin archive|unarchive ORIGIN NAME... [--dry-run], with the OpenPassword delegation on standard input"
@@ -50,7 +51,7 @@ func admin(ctx context.Context, a []string, in io.Reader, out io.Writer) error {
 		return e
 	}
 	delegation := strings.TrimSpace(string(raw))
-	if delegation == "" || len(delegation) > 8192 || strings.ContainsAny(delegation, " \t\r\n") {
+	if !utf8.Valid(raw) || delegation == "" || len(delegation) > 8192 || strings.ContainsAny(delegation, " \t\r\n") {
 		return errors.New("invalid delegation on standard input")
 	}
 	call := func(body map[string]any) (adminReply, error) {
@@ -82,6 +83,9 @@ func admin(ctx context.Context, a []string, in io.Reader, out io.Writer) error {
 	preview, e := call(map[string]any{"names": names})
 	if e != nil {
 		return e
+	}
+	if preview.Preview == "" {
+		return errors.New("the daemon's answer has no preview token")
 	}
 	for _, row := range preview.Rows {
 		fmt.Fprintf(out, "%s\t%s\t%s\n", row.Name, row.MailboxID, row.Status)

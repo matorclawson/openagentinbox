@@ -2,6 +2,7 @@ package console
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"database/sql"
@@ -12,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -92,6 +94,55 @@ func (s *server) connect(w http.ResponseWriter, r *http.Request) (any, error) {
 	params := url.Values{"application_id": {s.app}, "redirect_uri": {s.origin + "/api/callback"}, "state": {state}, "code_challenge": {base64.RawURLEncoding.EncodeToString(digest[:])}, "code_challenge_method": {"S256"}, "classes": {""}}
 	return object{"url": s.broker + "/delegate?" + params.Encode()}, nil
 }
+
+type jwk struct{ Kty, Crv, Kid, X, Alg, Use string }
+
+// keyCache holds the broker's signing keys, so a call that carries a delegation does not fetch them every time.
+type keyCache struct {
+	mu       sync.Mutex
+	at       time.Time
+	keys     []jwk
+	failedAt time.Time
+	failed   error
+}
+
+const (
+	keysHeldFor     = 10 * time.Minute
+	keysRefreshedAt = time.Minute
+	keysRetryAfter  = 30 * time.Second
+	keysFetchLimit  = 10 * time.Second
+)
+
+// brokerKeys returns the broker's signing keys from the cache for ten minutes. A call that found no cached key
+// to verify its signature asks with refresh set: that fetches again only when the copy is a minute old, so a
+// stream of forged delegations from an unauthenticated caller costs the broker one request a minute, and a key
+// the broker rotated is picked up within a minute. A fetch that fails is held against the broker for thirty
+// seconds, and calls in that time get the same error at once, so a broker that is down costs one request and at
+// most one wait for it every thirty seconds, not one for every call. A delegation whose signature is not even
+// well formed never gets here.
+func (s *server) brokerKeys(r *http.Request, refresh bool) ([]jwk, error) {
+	s.jwks.mu.Lock()
+	defer s.jwks.mu.Unlock()
+	age := time.Since(s.jwks.at)
+	if s.jwks.keys != nil && age < keysHeldFor && (!refresh || age < keysRefreshedAt) {
+		return s.jwks.keys, nil
+	}
+	if s.jwks.failed != nil && time.Since(s.jwks.failedAt) < keysRetryAfter {
+		return nil, s.jwks.failed
+	}
+	// The fetch is shared by every caller, so it does not end when this caller's request does: a client that drops
+	// its connection must not leave a cancelled fetch for the next caller to inherit. It has its own limit.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), keysFetchLimit)
+	defer cancel()
+	var doc struct{ Keys []jwk }
+	if e := request(r.WithContext(ctx), s.broker+"/.well-known/openpassword-jwks.json", nil, &doc); e != nil {
+		s.jwks.failed, s.jwks.failedAt = e, time.Now()
+		return nil, e
+	}
+	s.jwks.failed = nil
+	s.jwks.keys, s.jwks.at = append([]jwk{}, doc.Keys...), time.Now()
+	return s.jwks.keys, nil
+}
 func (s *server) identity(r *http.Request, token string) (string, int64, error) {
 	bad := failure{401, "Invalid delegated identity"}
 	parts := strings.Split(token, ".")
@@ -107,29 +158,34 @@ func (s *server) identity(r *http.Request, token string) (string, int64, error) 
 	if json.Unmarshal(h, &head) != nil || head.Alg != "EdDSA" || head.Typ != s.delegationType {
 		return "", 0, bad
 	}
-	var jwks struct {
-		Keys []struct{ Kty, Crv, Kid, X, Alg, Use string }
-	}
-	if e = request(r, s.broker+"/.well-known/openpassword-jwks.json", nil, &jwks); e != nil {
-		return "", 0, e
-	}
 	sig, e := dec(parts[2])
 	if e != nil {
 		return "", 0, bad
 	}
-	valid := false
-	for _, j := range jwks.Keys {
-		if j.Kty != "OKP" || j.Crv != "Ed25519" || head.Kid != "" && j.Kid != head.Kid || j.Alg != "" && j.Alg != "EdDSA" || j.Use != "" && j.Use != "sig" {
-			continue
+	verified := func(keys []jwk) bool {
+		for _, j := range keys {
+			if j.Kty != "OKP" || j.Crv != "Ed25519" || head.Kid != "" && j.Kid != head.Kid || j.Alg != "" && j.Alg != "EdDSA" || j.Use != "" && j.Use != "sig" {
+				continue
+			}
+			key, e := dec(j.X)
+			if e == nil && len(key) == ed25519.PublicKeySize && ed25519.Verify(key, []byte(parts[0]+"."+parts[1]), sig) {
+				return true
+			}
 		}
-		key, e := dec(j.X)
-		if e == nil && len(key) == ed25519.PublicKeySize && ed25519.Verify(key, []byte(parts[0]+"."+parts[1]), sig) {
-			valid = true
-			break
-		}
+		return false
 	}
-	if !valid {
-		return "", 0, bad
+	keys, e := s.brokerKeys(r, false)
+	if e != nil {
+		return "", 0, e
+	}
+	if !verified(keys) {
+		// A rotated key is picked up here, at most once a minute.
+		if keys, e = s.brokerKeys(r, true); e != nil {
+			return "", 0, e
+		}
+		if !verified(keys) {
+			return "", 0, bad
+		}
 	}
 	b, e := dec(parts[1])
 	if e != nil {
