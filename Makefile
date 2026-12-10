@@ -34,6 +34,7 @@ verify-go: check-go-venue
 	go vet ./...
 	bash tests/roster-apply.sh
 	$(MAKE) conformance
+	bash tests/switch-back-names.sh
 	bash tests/release-outdir.sh
 	bash tests/release-package.sh
 	bash tests/release-signed-client.sh
