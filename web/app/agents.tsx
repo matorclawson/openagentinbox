@@ -39,38 +39,39 @@ function Confirm({ label, name, question, yes, disabled, run }: { label: string;
   </div>;
 }
 
-type Added = { names: string[]; target: string; client: string };
+type Added = { name: string; target: string; client: string; token?: string };
 
-/** What was just added, one line per mailbox, kept current by the live snapshot, and what the seat runs next. */
-function NextSteps({ added, tokens, data, known }: { added: Added; tokens: Record<string, string>; data: Live | null; known: string[] }) {
-  const here = added.target === HERE;
-  const progress = (name: string) => {
-    if (here) return "Mailbox created";
-    const receipt = data?.onboarding?.find(r => r[0] === name && r[6] === added.target);
+/** What was added since the page was opened, one line per mailbox, kept current by the live snapshot, and what the seat runs next. */
+function NextSteps({ added, data, known }: { added: Added[]; data: Live | null; known: string[] }) {
+  const progress = ({ name, target, client }: Added) => {
+    if (target === HERE) return "Mailbox created";
+    const receipt = data?.onboarding?.find(r => r[0] === name && r[6] === target);
     if (receipt?.[3]) return "Ready: CLI verified";
     if (receipt?.[5]) return "Needs attention: " + (problemLabels[receipt[5]] ?? receipt[5]);
-    return known.includes(name) ? "Mailbox created, waiting for the check" : "Waiting for " + added.client + " to create the mailbox";
+    return known.includes(name) ? "Mailbox created, waiting for the check" : "Waiting for " + client + " to create the mailbox";
   };
-  const many = added.names.length > 1;
+  const clients = [...new Set(added.filter(a => a.target !== HERE).map(a => a.client))];
+  const tokens = added.some(a => a.token);
   return <section className="card detail" aria-labelledby="next-steps">
     <h2 id="next-steps">What happens next</h2>
-    {!here && <><p><strong>1.</strong> {added.client} creates each mailbox, usually within a minute. If nothing changes, start its onboarding worker, once, on that machine:</p>
+    {clients.length > 0 && <><p><strong>1.</strong> {clients.join(", ")} creates each mailbox, usually within a minute. If nothing changes, start its onboarding worker, once, on that machine:</p>
       <CopyValue value={workerCommand()} label="Worker command" />
       <p><strong>2.</strong> Each agent then reads its mail with the command under its name.</p></>}
-    {here && <p role="note">Copy {many ? "each token" : "the token"} now. It is shown once and disappears when you leave this page; to get another, use Replace token in Settings. Save it on the agent’s machine as <code>~/.config/openagentinbox/seats/NAME.json</code>, readable only by that account, containing <code>{'{"name":"NAME","origin":"' + window.location.origin + '","token":"TOKEN"}'}</code>. Then run the command under its name.</p>}
-    <ul className="added" aria-label="Added agents">{added.names.map(name => <li key={name}>
-      <div className="added-head"><strong>{name}</strong><span>{progress(name)}</span></div>
-      {tokens[name] && <div className="issued-credential" role="group" aria-label={many ? "New token for " + name : "New agent token"}>
-        <CopyValue value={tokens[name]} label={many ? "Token for " + name : "Agent token"} /></div>}
-      <CopyValue value={"openagentinbox-client --seat " + name + " inbox"} label={"Command for " + name} />
+    {tokens && <p role="note">Copy each token now. It is shown once and disappears when you leave this page; to get another, use Replace token in Settings. Save it on the agent’s machine as <code>~/.config/openagentinbox/seats/NAME.json</code>, readable only by that account, containing <code>{'{"name":"NAME","origin":"' + window.location.origin + '","token":"TOKEN"}'}</code>. Then run the command under its name.</p>}
+    <ul className="added" aria-label="Added agents">{added.map(a => <li key={a.name}>
+      <div className="added-head"><strong>{a.name}</strong><span>{progress(a)}</span></div>
+      {a.token && <div className="issued-credential" role="group" aria-label={"New token for " + a.name}>
+        <CopyValue value={a.token} label={"Token for " + a.name} /></div>}
+      <CopyValue value={"openagentinbox-client --seat " + a.name + " inbox"} label={"Command for " + a.name} />
     </li>)}</ul>
   </section>;
 }
 
 function AddAgents({ data, known, operator, changed }: { data: Live | null; known: string[]; operator: string; changed: () => Promise<void> }) {
   const [text, setText] = useState(""), [choice, setChoice] = useState<string | null>(null);
-  const [added, setAdded] = useState<Added | null>(null);
-  const [tokens, setTokens] = useState<Record<string, string>>({});
+  // Only ever added to: a token is shown once, so a later attempt must not take an earlier one off the page.
+  const [added, setAdded] = useState<Added[]>([]);
+  const keep = (more: Added[]) => setAdded(list => [...list.filter(a => !more.some(m => m.name === a.name)), ...more]);
   const { busy, act, setMessage, status } = useAction();
   const [remembered] = useState(() => { try { return localStorage.getItem(REMEMBERED) } catch { return null } });
   const paired = data?.clients.filter(v => v[3] > 0) ?? [];
@@ -82,15 +83,13 @@ function AddAgents({ data, known, operator, changed }: { data: Live | null; know
   const ready = Boolean(data) && Boolean(target) && names.length > 0 && names.length <= 512 && !invalid.length && !taken.length;
 
   async function add() {
-    setAdded(null); setTokens({});
     if (target === HERE) {
-      const made: Record<string, string> = {};
       const done: string[] = [];
       try {
         for (const name of names) {
-          made[name] = (await post("agents", { name })).credential;
+          const made = await post("agents", { name });
           done.push(name);
-          setTokens({ ...made }); setAdded({ names: [...done], target, client: "" });
+          keep([{ name, target, client: "", token: made.credential }]);
         }
         setText("");
       } catch (e) {
@@ -104,7 +103,7 @@ function AddAgents({ data, known, operator, changed }: { data: Live | null; know
     } else {
       await post("onboarding", { id: target, names });
       const client = paired.find(p => p[0] === target)![1];
-      setAdded({ names, target, client });
+      keep(names.map(name => ({ name, target, client })));
       setMessage("Added " + names.join(", ") + " to " + client + ".");
       setText("");
     }
@@ -135,7 +134,7 @@ function AddAgents({ data, known, operator, changed }: { data: Live | null; know
       </form>
       {status}
     </section>
-    {added && <NextSteps added={added} tokens={tokens} data={data} known={known} />}
+    {added.length > 0 && <NextSteps added={added} data={data} known={known} />}
   </>;
 }
 

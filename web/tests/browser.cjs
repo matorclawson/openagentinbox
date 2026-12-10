@@ -296,12 +296,12 @@ async function waitForFixture(url, instance, processError) {
     await agentsTab(/^Add an agent/);
     await page.getByLabel("Agent names",{exact:true}).fill("copy-demo");
     await page.getByRole("button",{name:"Add agent",exact:true}).click();
-    const issued=page.getByRole("group",{name:"New agent token"});
+    const issued=page.getByRole("group",{name:"New token for copy-demo",exact:true});
     await page.getByRole("note").getByText(/shown once/).waitFor();
     // A revoked name stays taken, so the way to another token is Replace token in Settings.
     await page.getByRole("note").getByText(/use Replace token in Settings/).waitFor();
     await page.getByLabel("Command for copy-demo",{exact:true}).getByText("openagentinbox-client --seat copy-demo inbox").waitFor();
-    const issuedToken=(await issued.getByLabel("Agent token",{exact:true}).textContent()).trim();
+    const issuedToken=(await issued.getByLabel("Token for copy-demo",{exact:true}).textContent()).trim();
     if(issuedToken.length<20)throw Error("Issued token missing");
     for(const width of [320,1440]){
       await page.setViewportSize({width,height:900});
@@ -317,18 +317,29 @@ async function waitForFixture(url, instance, processError) {
     await issued.getByRole("button",{name:"Copy",exact:true}).click();
     await issued.getByRole("button",{name:"Copied",exact:true}).waitFor();
     if(await page.evaluate(()=>navigator.clipboard.readText())!==issuedToken)throw Error("Copy did not put the token on the clipboard");
-    // A second token replaces the first on the same page: nothing may still say it was copied.
+    // A second token joins the first, which is still there, and only the one copied says so.
     await page.getByLabel("Agent names",{exact:true}).fill("copy-demo-2");
     await page.getByRole("button",{name:"Add agent",exact:true}).click();
-    await issued.getByLabel("Agent token",{exact:true}).filter({hasNotText:issuedToken}).waitFor();
-    const secondToken=(await issued.getByLabel("Agent token",{exact:true}).textContent()).trim();
-    await issued.getByRole("button",{name:"Copy",exact:true}).click();
-    await issued.getByRole("button",{name:"Copied",exact:true}).waitFor();
+    const second=page.getByRole("group",{name:"New token for copy-demo-2",exact:true});
+    const secondToken=(await second.getByLabel("Token for copy-demo-2",{exact:true}).textContent()).trim();
+    if((await issued.getByLabel("Token for copy-demo",{exact:true}).textContent()).trim()!==issuedToken)throw Error("The first token changed");
+    await second.getByRole("button",{name:"Copy",exact:true}).click();
+    await second.getByRole("button",{name:"Copied",exact:true}).waitFor();
     if(await page.evaluate(()=>navigator.clipboard.readText())!==secondToken)throw Error("Copy did not put the second token on the clipboard");
     // A refused clipboard says what to do instead.
     await page.evaluate(()=>{navigator.clipboard.writeText=()=>Promise.reject(new Error("refused"));});
-    await issued.getByRole("button",{name:"Copied",exact:true}).click();
-    await issued.getByRole("button",{name:"Select the value and copy it",exact:true}).waitFor();
+    await second.getByRole("button",{name:"Copied",exact:true}).click();
+    await second.getByRole("button",{name:"Select the value and copy it",exact:true}).waitFor();
+    // An addition that fails half way keeps the token it did issue, also after the rest is sent again.
+    await page.route("**/api/desk/agents",route=>route.request().postDataJSON().name==="half-b"?route.fulfill({status:500,json:{error:"refused for the test"}}):route.continue());
+    await page.getByLabel("Agent names",{exact:true}).fill("half-a half-b");
+    await page.getByRole("button",{name:"Add 2 agents",exact:true}).click();
+    await page.getByText("half-b: refused for the test (1 agent before it created)",{exact:true}).waitFor();
+    const halfToken=(await page.getByLabel("Token for half-a",{exact:true}).textContent()).trim();
+    await page.unroute("**/api/desk/agents");
+    await page.getByRole("button",{name:"Add agent",exact:true}).click();
+    await page.getByLabel("Token for half-b",{exact:true}).waitFor();
+    if((await page.getByLabel("Token for half-a",{exact:true}).textContent()).trim()!==halfToken)throw Error("The retry lost an issued token");
     // Names are pasted however they come. A bad one is named, and nothing is sent until it is gone.
     await page.getByLabel("Agent names",{exact:true}).fill("paste-a, Paste_B\npaste-c");
     await page.getByText("Not a valid name: Paste_B",{exact:true}).waitFor();
