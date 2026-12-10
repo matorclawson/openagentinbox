@@ -157,6 +157,31 @@ async function waitForFixture(url, instance, processError) {
     await card.getByRole("combobox").selectOption("waiting");
     await card.getByRole("rowheader",{name:"fleet-seat-02"}).waitFor();
     await fleet.close();
+    // Removing a silent host from Activity asks first, like every other revocation.
+    const silent = await page.context().newPage();
+    const removed = [];
+    await silent.route("**/api/desk/live?**", route => route.fulfill({json:{...snapshot,probes:[["old-host",0,1,0,"cli:old"]]}}));
+    await silent.route("**/api/desk/pair/revoke", route => { removed.push(route.request().postDataJSON().id); return route.fulfill({json:{ok:true}}); });
+    await silent.goto(url+"/activity");
+    await silent.getByRole("button",{name:"Remove host old-host",exact:true}).click();
+    await silent.getByRole("button",{name:"Cancel",exact:true}).click();
+    await silent.getByRole("button",{name:"Remove host old-host",exact:true}).click();
+    if(removed.length)throw Error("A host was removed without confirmation");
+    const sent = silent.waitForResponse("**/api/desk/pair/revoke");
+    await silent.getByRole("button",{name:"Yes, remove this host",exact:true}).click();
+    await sent;
+    if(removed.join()!=="cli:old")throw Error("The confirmation removed the wrong host: "+removed.join());
+    await silent.close();
+    // A name given a token and then sent to the CLI too keeps that token on the page.
+    await page.getByLabel("Where it runs",{exact:true}).selectOption("token");
+    await page.getByLabel("Agent names",{exact:true}).fill("kept-token");
+    await page.getByRole("button",{name:"Add agent",exact:true}).click();
+    const kept=(await page.getByLabel("Token for kept-token",{exact:true}).textContent()).trim();
+    await page.getByLabel("Where it runs",{exact:true}).selectOption({index:0});
+    await page.getByLabel("Agent names",{exact:true}).fill("kept-token");
+    await page.getByRole("button",{name:"Add agent",exact:true}).click();
+    await page.getByText(/^Added kept-token to /).waitFor();
+    if((await page.getByLabel("Token for kept-token",{exact:true}).textContent()).trim()!==kept)throw Error("Adding to the CLI dropped the token");
     // Revoking asks first: backing out leaves the CLI paired.
     await agentsTab(/^Settings/);
     await page.getByLabel("CLI to revoke",{exact:true}).selectOption({index:1});

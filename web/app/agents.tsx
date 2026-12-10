@@ -2,8 +2,9 @@
 // Three pages under Agents: the list you work from; adding an agent, with the requests waiting
 // to join and, apart from both, pairing a CLI; and settings, where revoking has its own section
 // and always asks first.
-import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useState, type MouseEvent } from "react";
 import { Plus } from "lucide-react";
+import { Confirm } from "./confirm";
 import { CopyValue } from "./copy-value";
 import { EnrollmentQueue, post, type Live } from "./live";
 import { OnboardingStatus, problemLabels } from "./onboarding-status";
@@ -26,17 +27,6 @@ function useAction() {
   }
   const status = <>{message && <p role="status">{message}</p>}{error && <p role="alert" className="error">{error}</p>}</>;
   return { busy, act, setMessage, status };
-}
-
-/** A button that only asks; the action runs from the second button, next to what it will do. */
-function Confirm({ label, name, question, yes, disabled, run }: { label: string; name?: string; question: ReactNode; yes: string; disabled?: boolean; run: () => void }) {
-  const [asking, ask] = useState(false);
-  if (!asking) return <button type="button" aria-label={name} disabled={disabled} onClick={() => ask(true)}>{label}</button>;
-  return <div className="confirm" role="group" aria-label={"Confirm: " + (name ?? label)}>
-    <p>{question}</p>
-    <button type="button" className="destructive" disabled={disabled} onClick={() => { ask(false); run() }}>{yes}</button>
-    <button type="button" onClick={() => ask(false)}>Cancel</button>
-  </div>;
 }
 
 type Added = { name: string; target: string; client: string; token?: string };
@@ -71,7 +61,8 @@ function AddAgents({ data, known, operator, changed }: { data: Live | null; know
   const [text, setText] = useState(""), [choice, setChoice] = useState<string | null>(null);
   // Only ever added to: a token is shown once, so a later attempt must not take an earlier one off the page.
   const [added, setAdded] = useState<Added[]>([]);
-  const keep = (more: Added[]) => setAdded(list => [...list.filter(a => !more.some(m => m.name === a.name)), ...more]);
+  // A name sent again, say to a CLI after a token was issued for it, updates its line and keeps that token.
+  const keep = (more: Added[]) => setAdded(list => [...list.filter(a => !more.some(m => m.name === a.name)), ...more.map(m => ({ ...list.find(a => a.name === m.name), ...m }))]);
   const { busy, act, setMessage, status } = useAction();
   const [remembered] = useState(() => { try { return localStorage.getItem(REMEMBERED) } catch { return null } });
   const paired = data?.clients.filter(v => v[3] > 0) ?? [];

@@ -2,6 +2,7 @@
 import type {Receipt} from "./onboarding-status";
 import { useEffect, useState } from "react";
 import { RequestsPanel, type OverdueRequest } from "./requests-panel";
+import { Confirm } from "./confirm";
 import { listenerStatus, snapshotExpiry } from "./listener-status";
 import { Activity, ArrowUpRight, Mail, Radio, UserRoundPlus, Users } from "lucide-react";
 
@@ -91,7 +92,11 @@ export function Workspace({data,connection,review,openBox}:{data:Live|null;conne
    </div>
    <MailPerformance/>
    <section className="stream"><h2>Delivery health</h2>
-   {data?.probes?.length?data.probes.map(([host,last,incident,count,id])=><p key={id}><strong>{host}</strong> · {incident?"Delivery check overdue":last?"Delivery verified":"Awaiting first check"} · {count} verified seats{last?" · Last check "+new Date(last).toLocaleTimeString():""}{incident?<><br/><small>This host did not answer a test delivery within 3 minutes, so mail for its seats may wait. If the host should be running, start its host worker again (the command is in Agents, under Settings); if it is retired, remove it.</small> <button aria-label={"Remove host "+host} onClick={()=>void post("pair/revoke",{id}).catch(e=>setProbeMessage((e as Error).message))}>Remove this host</button></>:null}</p>):<p>No paired hosts reporting yet.</p>}
+   {data?.probes?.length?data.probes.map(([host,last,incident,count,id])=><div key={id}><p><strong>{host}</strong> · {incident?"Delivery check overdue":last?"Delivery verified":"Awaiting first check"} · {count} verified seats{last?" · Last check "+new Date(last).toLocaleTimeString():""}{incident?<><br/><small>This host did not answer a test delivery within 3 minutes, so mail for its seats may wait. If the host should be running, start its host worker again (the command is in Agents, under Settings); if it is retired, remove it.</small></>:null}</p>
+    {incident?<Confirm label="Remove this host" name={"Remove host "+host} yes="Yes, remove this host"
+     question={<><strong>{host}</strong> is disconnected and its unclaimed names are dropped. Agents already set up keep their own access.</>}
+     run={()=>void post("pair/revoke",{id}).catch(e=>setProbeMessage((e as Error).message))}/>:null}
+   </div>):<p>No paired hosts reporting yet.</p>}
    {probeMessage&&<p role="alert">{probeMessage}</p>}
    <details><summary>Seat listener checks</summary>{data?.listeners?.map(([seat,at,mode])=><p key={seat}>{seat} · {listenerStatus(at,mode,data.now)} · {at?new Date(at).toLocaleTimeString():"—"}</p>)}</details>
    <h2>Requests</h2><RequestsPanel overdue={data?.overdue??[]} total={data?.overdueTotal??0} open={data?.requests??[]} stale={data?.stale??0} batch={data?.staleBatch??0}/></section>
