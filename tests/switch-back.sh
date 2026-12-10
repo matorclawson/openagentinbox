@@ -57,7 +57,7 @@ done
 seed=${INBOX_SEED_STORE:-}
 added=${INBOX_ADDED_SCHEMA:-}
 for entry in $added; do
-  [[ $entry =~ ^(table|index|trigger|view):[a-z0-9_]+:[0-9a-f]{64}$ ]] || die 'each INBOX_ADDED_SCHEMA entry must be TYPE:NAME:DIGEST'
+  [[ $entry =~ ^(table|index|trigger|view):[A-Za-z0-9_]+:[0-9a-f]{64}$ ]] || die 'each INBOX_ADDED_SCHEMA entry must be TYPE:NAME:DIGEST'
 done
 grants=; [[ " $added " != *' table:count_readers:'* ]] || grants=yes
 offline(){
