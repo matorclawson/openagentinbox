@@ -154,7 +154,7 @@ export default function Home() {
       if(location.pathname==="/")navigate("/inboxes/"+a.operator,true);else setPath(location.pathname+location.search);
       const c = sessionStorage.getItem("enrollment");
       if (c) {
-        navigate("/agents?tab=settings", true);
+        navigate("/agents?tab=add", true);
         setLinked(c);
       }
     }
@@ -520,7 +520,7 @@ export default function Home() {
               </article>
             </>
           ) : folder==="settings" ? <SettingsPage/> : folder==="mail-setup" ? <MailSetup boxes={[acc.operator,...agentNames]} onChange={async()=>accounts(await api("desk/accounts"))}/> : folder === "activity" ? (
-            <Workspace data={live} connection={connection} review={()=>navigate("/agents?tab=settings")} openBox={name=>go("inbox",name)}/>
+            <Workspace data={live} connection={connection} review={()=>navigate("/agents?tab=add")} openBox={name=>go("inbox",name)}/>
           ) : folder === "compose" ? (
             <>
               <div className="section-title"><h1>New message</h1></div>
@@ -598,7 +598,7 @@ export default function Home() {
               closeLinked={() => {
                 setLinked("");
                 sessionStorage.removeItem("enrollment");
-                history.replaceState(null, "", "/agents?tab=settings");
+                history.replaceState(null, "", "/agents?tab=add");
               }}
               changed={async () => accounts(await api("desk/accounts"))}
               openBox={name => go("inbox", name)}

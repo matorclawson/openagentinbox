@@ -110,7 +110,7 @@ async function waitForFixture(url, instance, processError) {
     await page.getByRole("button",{name:"Agents",exact:true}).click();
     // Agents is three pages: the list, adding, and settings.
     const agentsTab=name=>page.getByRole("navigation",{name:"Agent pages"}).getByRole("link",{name}).click();
-    await agentsTab("Add an agent");
+    await agentsTab(/^Add an agent/);
     await page.getByRole("button",{name:"Generate pairing token"}).click();
     const pairCode=await page.getByLabel("Pairing token",{exact:true}).inputValue();
     if(!(await page.getByLabel("Login command",{exact:true}).textContent()).startsWith("openagentinbox-client login http"))throw Error("The login command is not a complete copyable block");
@@ -132,7 +132,7 @@ async function waitForFixture(url, instance, processError) {
       Date.UTC(2026,10,23,4,45,40) + Math.floor(i*10/75)*1000, 0, "", "paired-mac"
     ]);
     await fleet.route("**/api/desk/live?**", route => route.fulfill({json:{...snapshot,onboarding:receipts}}));
-    await fleet.goto(url+"/agents?tab=settings");
+    await fleet.goto(url+"/agents?tab=add");
     const card = fleet.getByRole("region",{name:"Onboarding status"});
     await card.getByRole("heading",{name:"76 of 76 CLI verified"}).waitFor();
     await card.getByText("Mac-mini.local · Authorized by rodadmin",{exact:true}).waitFor();
@@ -293,7 +293,7 @@ async function waitForFixture(url, instance, processError) {
     // A token is copied, never typed: its own line, a Copy button that says what happened, the one-time wording,
     // and no overlap or overflow from 320 to 1440 px.
     await page.getByRole("button",{name:"Agents",exact:true}).click();
-    await agentsTab("Add an agent");
+    await agentsTab(/^Add an agent/);
     await page.getByLabel("Agent names",{exact:true}).fill("copy-demo");
     await page.getByRole("button",{name:"Add agent",exact:true}).click();
     const issued=page.getByRole("group",{name:"New agent token"});
@@ -358,7 +358,7 @@ async function waitForFixture(url, instance, processError) {
     await page.getByLabel("Status",{exact:true}).selectOption("revoked");
     await page.getByRole("button",{name:"Open inbox of paste-b",exact:true}).waitFor();
     if(await page.getByRole("button",{name:"Open inbox of paste-a",exact:true}).count())throw Error("The status filter did not filter");
-    for(const name of ["Agent list","Add an agent",/^Settings/]){
+    for(const name of ["Agent list",/^Add an agent/,/^Settings/]){
       await page.setViewportSize({width:1440,height:900});
       await agentsTab(name);
       await page.setViewportSize({width:320,height:900});

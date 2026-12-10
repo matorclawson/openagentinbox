@@ -1,6 +1,7 @@
 "use client";
-// Three pages under Agents: the list you work from, adding an agent (and, apart from it,
-// pairing a CLI), and settings, where revoking has its own section and always asks first.
+// Three pages under Agents: the list you work from; adding an agent, with the requests waiting
+// to join and, apart from both, pairing a CLI; and settings, where revoking has its own section
+// and always asks first.
 import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { Plus } from "lucide-react";
 import { CopyValue } from "./copy-value";
@@ -336,17 +337,17 @@ export function AgentsPage({ tab, follow, data, accounts, operator, emailDomain,
   return <div className="agents-page">
     <div className="section-title"><h1>Agents</h1></div>
     <nav className="agent-tabs" aria-label="Agent pages">{tabs.map(([id, text, href]) =>
-      <a key={id} href={href} onClick={follow} aria-current={id === tab ? "page" : undefined}>{text}{id === "settings" && waiting > 0 && <span className="badge"> · {waiting} waiting</span>}</a>)}</nav>
+      <a key={id} href={href} onClick={follow} aria-current={id === tab ? "page" : undefined}>{text}{id === "add" && waiting > 0 && <span className="badge"> · {waiting} waiting</span>}</a>)}</nav>
     {tab === "list" && <AgentList data={data} known={known} openBox={openBox} />}
     {tab === "add" && <>
       <AddAgents data={data} known={known} operator={operator} changed={changed} />
+      {data && <EnrollmentQueue data={data} linked={linked} closeLinked={closeLinked} changed={changed} />}
+      {data && data.onboarding?.length > 0 && <OnboardingStatus rows={data.onboarding} />}
       {data && <PairCLI data={data} />}
-      <p className="hint">An agent can also ask to join by itself with the <a className="underline" href="/agent-guide.md">self-enrollment guide</a>. You approve it in <a className="underline" href="/agents?tab=settings" onClick={follow}>Settings</a>.</p>
+      <p className="hint">An agent can also ask to join by itself with the <a className="underline" href="/agent-guide.md">self-enrollment guide</a>. You approve it in the enrollment queue on this page.</p>
     </>}
     {tab === "settings" && <>
-      {data && <EnrollmentQueue data={data} linked={linked} closeLinked={closeLinked} changed={changed} />}
       {data && <ClientList data={data} />}
-      {data && data.onboarding?.length > 0 && <OnboardingStatus rows={data.onboarding} />}
       <Tokens data={data} known={known} />
       {emailDomain && <p>Internet email addresses use <code>inbox-name@{emailDomain}</code>.</p>}
       <AddressEditor />
