@@ -3,6 +3,9 @@ use crate::{config::Result, json};
 use rusqlite::{Connection, OpenFlags};
 use std::io::Write;
 
+const MAX_ENTRIES: usize = 10_000;
+const MAX_BYTES: usize = 4 * 1024 * 1024;
+
 pub fn write(path: &str, out: &mut impl Write) -> Result<()> {
     let mut c = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
     c.busy_timeout(std::time::Duration::from_secs(5))?;
@@ -13,6 +16,9 @@ pub fn write(path: &str, out: &mut impl Write) -> Result<()> {
     let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?, r.get::<_, bool>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, Option<String>>(4)?)))?;
     let mut entries = Vec::new();
     for row in rows {
+        if entries.len() == MAX_ENTRIES {
+            return Err("mailbox snapshot exceeds entry limit".into());
+        }
         let (name, archived, enabled, sent, received) = row?;
         let opt = |v: Option<String>| v.map(|s| json::quote(&s)).unwrap_or_else(|| "null".into());
         entries.push(json::object(&[("name", json::quote(&name)), ("archived", archived.to_string()), ("credential_enabled", enabled.to_string()), ("last_sent_at", opt(sent)), ("last_received_at", opt(received))]));
@@ -24,6 +30,9 @@ pub fn write(path: &str, out: &mut impl Write) -> Result<()> {
     }
     tx.commit()?;
     let body = json::object(&[("schema", json::quote("openagentinbox.roster/v1")), ("generated_at", json::quote(&generated)), ("entries", format!("[{}]", entries.join(",")))]);
+    if body.len().checked_add(1).is_none_or(|n| n > MAX_BYTES) {
+        return Err("mailbox snapshot exceeds byte limit".into());
+    }
     writeln!(out, "{body}")?;
     out.flush()?;
     Ok(())
