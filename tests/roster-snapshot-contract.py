@@ -18,12 +18,12 @@ with tempfile.TemporaryDirectory(prefix="roster-snapshot-") as tmp:
         CREATE TABLE addresses(address TEXT PRIMARY KEY, box TEXT, current INTEGER);
         CREATE TABLE archived_boxes(box TEXT PRIMARY KEY);
         CREATE TABLE messages(seq INTEGER PRIMARY KEY, sender TEXT, created_at INTEGER);
-        CREATE TABLE deliveries(seat TEXT, seq INTEGER, accepted_at INTEGER);
+        CREATE TABLE deliveries(seat TEXT, seq INTEGER, accepted_at INTEGER, created_milli INTEGER);
         INSERT INTO agents VALUES ('box1','key'),('box2',NULL),('box3','key');
         INSERT INTO addresses VALUES ('old','box1',0),('renamed','box1',1),('revoked','box2',1),('archived','box3',1);
         INSERT INTO archived_boxes VALUES ('box3');
         INSERT INTO messages VALUES (1,'box1',1700000000000),(2,'box2',1700000001000);
-        INSERT INTO deliveries VALUES ('box1',2,1700000002000);
+        INSERT INTO deliveries (seat,seq,accepted_at) VALUES ('box1',2,1700000002000);
     """)
     con.commit()
     def run(path):
@@ -42,6 +42,18 @@ with tempfile.TemporaryDirectory(prefix="roster-snapshot-") as tmp:
     assert indexed['renamed']['last_sent_at'] == '2023-11-14T22:13:20.000Z'
     assert indexed['renamed']['last_received_at'] == '2023-11-14T22:13:22.000Z'
     assert indexed['archived']['last_sent_at'] is None
+    # The importer uses the message time for accepted_at, even when the
+    # recipient copy has a different created_milli. It is not proof of delivery.
+    con.execute("INSERT INTO messages VALUES (4,'box2',1700000003000)")
+    con.execute("INSERT INTO deliveries VALUES ('box1',4,1700000003000,1700000009000)")
+    con.commit()
+    imported = run(db)
+    assert imported.returncode == 0, imported.stderr.decode(errors='replace')
+    imported_entries = {e['name']: e for e in json.loads(imported.stdout)['entries']}
+    assert imported_entries['renamed']['last_received_at'] == '2023-11-14T22:13:23.000Z'
+    con.execute('DELETE FROM deliveries WHERE seq=4')
+    con.execute('DELETE FROM messages WHERE seq=4')
+    con.commit()
     # A stored event outside SQLite's timestamp range must not become a false null.
     con.execute("INSERT INTO messages VALUES (3,'box1',9223372036854775807)")
     con.commit()
