@@ -50,7 +50,8 @@ case "$old" in
   *'"version":"0.5.0"'*) before=0.5.0;;
   *) echo 'This upgrade supports a running 0.5.0, 0.6.0, 0.7.0, 0.8.0, 0.9.0, 0.9.1, 0.9.2, 0.10.0, 0.10.1, 0.10.2, 0.10.3, 0.10.4, 0.11.0, 0.12.0, 0.12.1, 0.12.2, 0.12.3, 0.12.4, 0.12.5, 0.12.6, 0.12.7, 0.12.8, 0.12.9, 0.12.10, 0.12.11, 0.12.12, 0.12.13, 0.12.14, 0.13.0, 0.13.1, 0.13.2, 0.13.3 or 0.13.4 installation.' >&2; exit 1;;
 esac
-release=$(mktemp -d "$base/releases/build.XXXXXXXX")
+# Keep the release version visible while retaining exclusive creation on retries.
+release=$(mktemp -d "$base/releases/$version.XXXXXXXX")
 bash "$root/scripts/build-console-release.sh" "$release"
 chmod -R a+rX "$release"
 # Start under the service account with a fresh private database on loopback.
