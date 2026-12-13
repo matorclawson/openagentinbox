@@ -54,6 +54,20 @@ with tempfile.TemporaryDirectory(prefix='publisher-') as tmp:
         publisher.publish('binary', 'db', tmp)
     assert json.loads(destination.read_text())['entries'] == []
     assert destination.stat().st_mode & 0o777 == 0o640
+    # Exercise subprocess timeout with a real direct child.
+    sleeper = directory / 'sleeping-producer'
+    sleeper.write_text('#!/usr/bin/env python3\nimport time\ntime.sleep(30)\n')
+    sleeper.chmod(0o700)
+    before_timeout = destination.read_bytes()
+    try:
+        with patch.object(publisher, 'EXPORT_TIMEOUT_SECONDS', 0.2):
+            publisher.publish(str(sleeper), 'db', tmp)
+        raise AssertionError('sleeping exporter accepted')
+    except publisher.subprocess.TimeoutExpired:
+        pass
+    assert destination.read_bytes() == before_timeout
+    assert not any(p.name.startswith('.roster.') and p.name != '.roster.lock' for p in directory.iterdir())
+    sleeper.unlink()
     # An untrusted or broken exporter cannot fill the destination filesystem.
     producer = directory / 'large-producer'
     producer.write_text('#!/bin/sh\nexec python3 -c "import sys; sys.stdout.write(chr(120) * (5 * 1024 * 1024))"\n')
