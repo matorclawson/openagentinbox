@@ -18,3 +18,42 @@ test('loader queries reject raw roots and nested escapes without rejecting subse
   assert.throws(() => validateQuery('loader?file='+root+'/module!', root), /Raw root/);
   assert.throws(() => validateQuery('loader?file=%252Fwork!', root), /Nested percent/);
 });
+
+test('webpack hook assigns path-independent IDs and rejects unknown and duplicate IDs', async () => {
+  const { stableModuleIds } = await import('../stable-module-ids.mjs');
+  const setup = (root: string) => {
+    const hooks: Record<string, (...args: any[]) => void> = {};
+    const ids = new Map<object, string | number>();
+    const compilation = {
+      hooks: {
+        beforeModuleIds: { tap: (_name: string, fn: (...args: any[]) => void) => { hooks.before = fn; } },
+        afterOptimizeModuleIds: { tap: (_name: string, fn: (...args: any[]) => void) => { hooks.after = fn; } },
+      },
+      chunkGraph: {
+        setModuleId: (mod: object, id: string | number) => ids.set(mod, id),
+        getModuleId: (mod: object) => ids.get(mod) ?? null,
+      },
+    };
+    const compiler = {
+      context: root,
+      hooks: { compilation: { tap: (_name: string, fn: (c: typeof compilation) => void) => fn(compilation) } },
+    };
+    stableModuleIds().apply(compiler);
+    return { hooks, ids };
+  };
+  const a = setup('/work/a');
+  const b = setup('/work/b');
+  const modA = { identifier: () => 'next-flight-client-entry-loader?file=%2Fwork%2Fa%2Fpage!' };
+  const modB = { identifier: () => 'next-flight-client-entry-loader?file=%2Fwork%2Fb%2Fpage!' };
+  a.hooks.before([modA]);
+  b.hooks.before([modB]);
+  assert.equal(a.ids.get(modA), b.ids.get(modB));
+  assert.doesNotThrow(() => a.hooks.after([modA]));
+
+  const unknown = { identifier: () => 'other-loader?file=%2fwork%2fa%2Fpage!' };
+  a.ids.set(unknown, 123);
+  assert.throws(() => a.hooks.after([modA, unknown]), /Uncovered encoded root/);
+  const duplicate = { identifier: () => 'another-loader' };
+  a.ids.set(duplicate, a.ids.get(modA)!);
+  assert.throws(() => a.hooks.after([modA, duplicate]), /Duplicate assigned module id/);
+});
