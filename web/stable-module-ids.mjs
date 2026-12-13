@@ -1,0 +1,64 @@
+import { createHash } from 'node:crypto';
+
+const selectedLoaders = ['next-flight-client-entry-loader', 'next-client-pages-loader', 'next-app-loader/'];
+const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const hex = (c) => /[A-F]/.test(c) ? `[${c}${c.toLowerCase()}]` : c;
+const byte = (n) => [...n.toString(16).toUpperCase().padStart(2, '0')].map(hex).join('');
+
+export function rootPatterns(root) {
+  if (!root || !/^[\x20-\x7e]+$/.test(root)) throw new Error('Non-ASCII or empty webpack root unsupported');
+  const pattern = [...root].map((c) => /[A-Za-z0-9_.~-]/.test(c)
+    ? `(?:${escape(c)}|%${byte(c.charCodeAt(0))})` : `%${byte(c.charCodeAt(0))}`).join('');
+  return {
+    encoded: new RegExp(pattern + '(?=%2[fF]|%22|&|$)', 'g'),
+    literal: new RegExp(escape(root) + '(?=/|[!|?]|$)', 'g'),
+  };
+}
+
+export function normalizeIdentity(identity, root) {
+  if (identity.includes('%ROOT%') || identity.includes('<ROOT>')) throw new Error('Reserved module identity sentinel');
+  const { encoded, literal } = rootPatterns(root);
+  return identity.replace(encoded, '%ROOT%').replace(literal, '<ROOT>');
+}
+
+export function validateQuery(identity, root) {
+  const query = identity.split('!').map((part) => part.includes('?') ? part.slice(part.indexOf('?')) : '').join('&');
+  if (/%25/i.test(query)) throw new Error('Nested percent encoding in module query');
+  if (query.includes(root)) throw new Error('Raw root in module query');
+}
+
+export function stableModuleIds() {
+  return { apply(compiler) {
+    compiler.hooks.compilation.tap('StableModuleIds', (compilation) => {
+      const normalizedIds = new Map();
+      compilation.hooks.beforeModuleIds.tap('StableModuleIds', (modules) => {
+        const used = new Map();
+        for (const mod of modules) {
+          const original = mod.identifier();
+          if (!selectedLoaders.some((loader) => original.includes(loader))) continue;
+          const normalized = normalizeIdentity(original, compiler.context);
+          if (used.has(normalized) && used.get(normalized) !== original) throw new Error('Module identity collision');
+          used.set(normalized, original);
+          normalizedIds.set(mod, normalized);
+          compilation.chunkGraph.setModuleId(mod, 'flight-' + createHash('sha256').update(normalized).digest('hex'));
+        }
+      });
+      compilation.hooks.afterOptimizeModuleIds.tap('StableModuleIds', (modules) => {
+        const seen = new Set();
+        const { encoded } = rootPatterns(compiler.context);
+        for (const mod of modules) {
+          const identity = mod.identifier();
+          const id = compilation.chunkGraph.getModuleId(mod);
+          if (id === null) continue;
+          const key = String(id);
+          validateQuery(identity, compiler.context);
+          if (seen.has(key)) throw new Error('Duplicate assigned module id ' + key);
+          seen.add(key);
+          const checked = key.startsWith('flight-') ? normalizedIds.get(mod) : identity;
+          encoded.lastIndex = 0;
+          if (!checked || encoded.test(checked)) throw new Error('Uncovered encoded root in module identity');
+        }
+      });
+    });
+  }};
+}
