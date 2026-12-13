@@ -410,7 +410,8 @@ async function waitForFixture(url, instance, processError) {
       const now = Date.now();
       const roster = {...snapshot, now, agents:names.map((n,i)=>[n,i<37?1:0,n]), watching:Object.fromEntries(names.slice(0,12).map(n=>[n,true])), listeners:names.slice(0,12).map((n,i)=>[n,now-i*1000,"available"]), agent_mail_times:names.slice(0,30).map((n,i)=>[n,now-i*3600000,now-i*1800000]), onboarding:[], pending:[]};
       if (archived.some(n => roster.agents.some(a => a[0] === n))) throw Error("Archived fixture leaked into current agents");
-      const review = await page.context().newPage({viewport:{width:1440,height:900}});
+      const review = await page.context().newPage();
+      await review.setViewportSize({width:1440,height:900});
       await review.route("**/api/desk/live?**", route => route.fulfill({json:roster}));
       for (const [query, file] of [["", "agent-list"], ["?tab=add", "add-agent"], ["?tab=settings", "settings"]]) {
         await review.goto(url+"/agents"+query);
