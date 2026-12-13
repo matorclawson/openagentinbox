@@ -37,3 +37,21 @@ emit("future-boundary", doc([], generated="2026-12-13T20:02:00.000Z"), True)
 emit("maximum-name", doc([entry("a" * 64)]), True)
 emit("name-too-long", doc([entry("a" * 65)]), False)
 emit("unsorted-names", doc([entry("z"), entry("a")]), False)
+emit('duplicate-entry-key', '{"schema":"openagentinbox.roster/v1","generated_at":"2026-12-13T20:00:00.000Z","entries":[{"name":"a","archived":false,"archived":true,"credential_enabled":true,"last_sent_at":null,"last_received_at":null}]}', False)
+emit('nested-additive', doc([entry('a', extension={'nested': [1, {'x': True}]})], extension={'nested': {'x': 1}}), True)
+emit('null-boolean', doc([entry('a', archived=None)]), False)
+missing_boolean = entry('a'); del missing_boolean['credential_enabled']
+emit('missing-boolean', doc([missing_boolean]), False)
+missing_timestamp = entry('a'); del missing_timestamp['last_sent_at']
+emit('missing-timestamp', doc([missing_timestamp]), False)
+emit('null-timestamps', doc([entry('a', sent=None, received=None)]), True)
+emit('trailing-json', doc([]) + '{}', False)
+base = doc([], padding='')
+exact = doc([], padding='x' * (4 * 1024 * 1024 - len(base.encode('utf-8'))))
+assert len(exact.encode('utf-8')) == 4 * 1024 * 1024
+emit('byte-limit-exact', exact, True)
+emit('byte-limit-over-one', doc([], padding='x' * (4 * 1024 * 1024 - len(base.encode('utf-8')) + 1)), False)
+# Base64 is necessary because JSON strings cannot carry invalid UTF-8 bytes.
+import base64
+bad_utf8 = b'{"schema":"openagentinbox.roster/v1","generated_at":"2026-12-13T20:00:00.000Z","entries":[],"x":"\xff"}'
+print(json.dumps({'case': 'malformed-utf8', 'document_base64': base64.b64encode(bad_utf8).decode('ascii'), 'valid': False, 'now': '2026-12-13T20:00:00.000Z', 'freshness': None}, separators=(',', ':')))
