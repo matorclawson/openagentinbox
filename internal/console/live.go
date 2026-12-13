@@ -175,7 +175,7 @@ func (s *server) workspace(_ http.ResponseWriter, r *http.Request) (any, error) 
 	// Array-valued queries keep the wire format stable for an empty workspace.
 	for key, query := range map[string]string{
 		"probes":    "SELECT c.label,p.confirmed,p.incident,(SELECT count(*) FROM onboarding WHERE host=c.id AND verified>0),c.id FROM host_probes p JOIN paired_cli c ON c.id=p.host ORDER BY p.incident DESC,c.label LIMIT 512",
-		"listeners": "SELECT a.name,coalesce(l.at,0),coalesce(l.mode,'unknown') FROM agents a LEFT JOIN listener_checks l ON a.name=l.seat WHERE a.key IS NOT NULL ORDER BY a.name LIMIT 512",
+		"listeners": "SELECT a.name,coalesce(l.at,0),coalesce(l.mode,'unknown') FROM agents a LEFT JOIN listener_checks l ON a.name=l.seat WHERE a.key IS NOT NULL AND NOT EXISTS(SELECT 1 FROM archived_boxes z WHERE z.box=a.name) ORDER BY a.name",
 		"overdue":   "SELECT r.id,r.seat,r.due,r.state,m.subject,m.created_at FROM mail_receipts r JOIN messages m ON m.id=r.id WHERE r.due IS NOT NULL AND r.escalated=r.due AND r.state IN ('pending','accepted','deferred') ORDER BY r.seat,r.due LIMIT " + strconv.Itoa(overdueShown),
 		"requests":  "SELECT state,count(*) FROM mail_receipts WHERE state IN ('pending','accepted','deferred') GROUP BY state ORDER BY state",
 		"onboarding": `SELECT o.name,c.label,o.owner,o.verified,o.expires,o.problem,o.host,
@@ -193,7 +193,7 @@ func (s *server) workspace(_ http.ResponseWriter, r *http.Request) (any, error) 
 		"agent_mail_times": `SELECT a.name,
 			coalesce((SELECT m.created_at FROM messages m WHERE m.sender=a.name ORDER BY m.seq DESC LIMIT 1),0),
 			coalesce((SELECT d.accepted_at FROM deliveries d WHERE d.seat=a.name ORDER BY d.seq DESC LIMIT 1),0)
-			FROM agents a WHERE NOT EXISTS(SELECT 1 FROM archived_boxes z WHERE z.box=a.name) ORDER BY a.name LIMIT 512`,
+			FROM agents a WHERE NOT EXISTS(SELECT 1 FROM archived_boxes z WHERE z.box=a.name) ORDER BY a.name`,
 		"activity": "SELECT kind,name,at FROM lifecycle ORDER BY id DESC LIMIT 12",
 		"counters": "SELECT a.address FROM count_readers c JOIN addresses a ON a.box=c.box AND a.current=1 ORDER BY a.address",
 		"mail":     "SELECT m.subject,m.sender,d.seat,m.created_text,m.id FROM messages m JOIN deliveries d USING(seq) ORDER BY m.seq DESC LIMIT 8",

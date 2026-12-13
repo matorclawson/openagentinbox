@@ -161,7 +161,7 @@ async function waitForFixture(url, instance, processError) {
       await card.getByLabel("Find a seat").fill("");
       await card.getByRole("combobox").selectOption("all");
       fs.mkdirSync(process.env.INBOX_SCREENSHOT_DIR, {recursive:true});
-      await fleet.screenshot({path:path.join(process.env.INBOX_SCREENSHOT_DIR,"add-agent.png"),fullPage:true});
+      await fleet.screenshot({path:path.join(process.env.INBOX_SCREENSHOT_DIR,"onboarding-status.png"),fullPage:true});
     }
     await fleet.close();
     // Removing a silent host from Activity asks first, like every other revocation.
