@@ -15,10 +15,10 @@ with tempfile.TemporaryDirectory(prefix='publisher-') as tmp:
     directory = Path(tmp)
     destination = directory / 'roster.json'
     destination.write_text('old')
-    def successful(args, stdout, check):
+    def successful(args, stdout, check, preexec_fn):
         stdout.write(json.dumps({'schema': 'openagentinbox.roster/v1', 'entries': []}).encode())
         return type('Result', (), {'returncode': 0})()
-    def failed(args, stdout, check):
+    def failed(args, stdout, check, preexec_fn):
         stdout.write(b'partial')
         return type('Result', (), {'returncode': 1})()
     with patch.object(publisher.subprocess, 'run', failed):
@@ -33,6 +33,18 @@ with tempfile.TemporaryDirectory(prefix='publisher-') as tmp:
         publisher.publish('binary', 'db', tmp)
     assert json.loads(destination.read_text())['entries'] == []
     assert destination.stat().st_mode & 0o777 == 0o640
+    # An untrusted or broken exporter cannot fill the destination filesystem.
+    producer = directory / 'large-producer'
+    producer.write_text('#!/bin/sh\nexec python3 -c "import sys; sys.stdout.write(\"x\" * (5 * 1024 * 1024))"\n')
+    producer.chmod(0o700)
+    before = destination.read_bytes()
+    try:
+        publisher.publish(str(producer), 'db', tmp)
+        raise AssertionError('oversized exporter accepted')
+    except ValueError:
+        pass
+    assert destination.read_bytes() == before
+    producer.unlink()
     (directory / '.roster.lock').unlink()
     (directory / '.roster.lock').symlink_to(destination)
     with patch.object(publisher.subprocess, 'run', successful):
