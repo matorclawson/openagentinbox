@@ -10,6 +10,7 @@ import secrets
 import stat
 import subprocess
 import sys
+import tempfile
 
 MAX_BYTES = 4 * 1024 * 1024
 EXPORT_TIMEOUT_SECONDS = 60
@@ -98,20 +99,26 @@ def publish(binary, database, directory):
         if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_nlink != 1 or st.st_mode & 0o077:
             raise ValueError('unsafe lock file')
         fcntl.flock(lockfd, fcntl.LOCK_EX)
-        name = '.roster.' + secrets.token_hex(16)
-        fd = os.open(name, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW, 0o600, dir_fd=dfd)
-        with os.fdopen(fd, 'w+b') as output:
-            result = subprocess.run([binary, 'roster-snapshot', database], stdout=output, check=False, preexec_fn=limit_child_file_size, timeout=EXPORT_TIMEOUT_SECONDS)
+        # The exporter must never receive a descriptor to the inode we publish.
+        # A descendant can retain stdout even after the direct child exits.
+        with tempfile.TemporaryFile(mode='w+b', dir=directory) as capture:
+            result = subprocess.run([binary, 'roster-snapshot', database], stdout=capture, check=False, preexec_fn=limit_child_file_size, timeout=EXPORT_TIMEOUT_SECONDS)
             if result.returncode:
                 raise ValueError('snapshot command failed')
-            output.flush()
-            if os.fstat(output.fileno()).st_size > MAX_BYTES:
+            capture.flush()
+            if os.fstat(capture.fileno()).st_size > MAX_BYTES:
                 raise ValueError('snapshot too large')
-            output.seek(0)
-            raw = output.read()
+            capture.seek(0)
+            raw = capture.read(MAX_BYTES + 1)
+            if len(raw) > MAX_BYTES:
+                raise ValueError('snapshot too large')
             check_depth(raw)
             doc = json.loads(raw.decode('utf-8'), object_pairs_hook=unique_object, parse_constant=lambda _: (_ for _ in ()).throw(ValueError('invalid JSON constant')))
             validate(doc)
+        name = '.roster.' + secrets.token_hex(16)
+        fd = os.open(name, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW, 0o600, dir_fd=dfd)
+        with os.fdopen(fd, 'w+b') as output:
+            output.write(raw)
             os.fchmod(output.fileno(), 0o640)
             os.fsync(output.fileno())
         os.rename(name, 'roster.json', src_dir_fd=dfd, dst_dir_fd=dfd)

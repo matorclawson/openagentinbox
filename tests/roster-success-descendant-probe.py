@@ -36,6 +36,6 @@ if os.fork() == 0:
         raise RuntimeError('descendant did not finish; probe inconclusive')
     after = destination.read_bytes()
     print('valid_before_descendant=' + str(before.startswith(b'{')).lower())
-    print('published_bytes_changed=' + str(before != after and after.startswith(b'X')).lower())
-    if not before.startswith(b'{') or before == after or not after.startswith(b'X'):
-        raise RuntimeError('expected diagnostic conditions not observed')
+    print('published_bytes_unchanged=' + str(before == after).lower())
+    if not before.startswith(b'{') or before != after:
+        raise RuntimeError('descendant changed published bytes')
