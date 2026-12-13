@@ -27,6 +27,8 @@ emit('missing-field', doc([{'name': 'a'}]), False)
 emit('bad-name', doc([entry('Bad Name')]), False)
 emit('bad-timestamp', doc([entry('a', sent='2026-02-30T00:00:00.000Z')]), False)
 emit('clock-regression', doc([entry('a', received='2026-12-13T20:01:00.000Z')]), True)
+# A plausible retained imported value: the wire format carries no provenance.
+emit('imported-received-time-unproven', doc([entry('a', received='2026-12-13T19:00:00.000Z')]), True)
 emit('stale', doc([], generated='2026-12-13T19:44:59.000Z'), True, freshness='stale')
 emit('future-skew', doc([], generated='2026-12-13T20:02:01.000Z'), True, freshness='unavailable')
 emit('entry-limit', doc([entry(f'a{i:05d}') for i in range(10001)]), False)
