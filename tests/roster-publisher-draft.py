@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import threading
 from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location('publisher', Path(__file__).resolve().parents[1] / 'scripts/roster-publish-draft.py')
@@ -54,6 +55,36 @@ with tempfile.TemporaryDirectory(prefix='publisher-') as tmp:
         publisher.publish('binary', 'db', tmp)
     assert json.loads(destination.read_text())['entries'] == []
     assert destination.stat().st_mode & 0o777 == 0o640
+    # The second publisher must not run its exporter until the first releases the lock.
+    first_entered, second_entered, release_first = (threading.Event() for _ in range(3))
+    errors = []
+    def controlled(args, stdout, check, preexec_fn, timeout):
+        if args[0] == 'first':
+            first_entered.set()
+            if not release_first.wait(5):
+                raise RuntimeError('test timed out')
+        else:
+            second_entered.set()
+        return successful(args, stdout, check, preexec_fn, timeout)
+    def run_publisher(binary):
+        try:
+            publisher.publish(binary, 'db', tmp)
+        except Exception as exc:
+            errors.append(exc)
+    with patch.object(publisher.subprocess, 'run', controlled):
+        first = threading.Thread(target=run_publisher, args=('first',))
+        second = threading.Thread(target=run_publisher, args=('second',))
+        first.start()
+        assert first_entered.wait(5)
+        second.start()
+        try:
+            assert not second_entered.wait(0.2)
+        finally:
+            release_first.set()
+            first.join(5)
+            second.join(5)
+        assert not first.is_alive() and not second.is_alive() and not errors
+        assert second_entered.is_set()
     # Exercise subprocess timeout with a real direct child.
     sleeper = directory / 'sleeping-producer'
     sleeper.write_text('#!/usr/bin/env python3\nimport time\ntime.sleep(30)\n')
