@@ -18,6 +18,9 @@ test('loader queries reject raw roots and nested escapes without rejecting subse
   assert.doesNotThrow(() => validateQuery('loader?label=25%25!', root));
   assert.throws(() => validateQuery('loader?file='+root+'/module!', root), /Raw root/);
   assert.throws(() => validateQuery('loader?file='+encodeURIComponent(encodeURIComponent(root))+'!', root), /Nested encoded root/);
+  assert.throws(() => validateQuery('loader?file='+encodeURIComponent(encodeURIComponent(encodeURIComponent(root)))+'!', root), /Nested encoded root/);
+  assert.doesNotThrow(() => validateQuery('loader?label=25%25&other=%25C3%25A9!', root));
+  assert.throws(() => validateQuery('loader?file='+encodeURIComponent('%25'.repeat(1))+'25'.repeat(18)+'!', root), /encoding exceeds limit/);
   assert.throws(() => validateQuery('loader?file=%zz!', root), /Malformed percent/);
 });
 

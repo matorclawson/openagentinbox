@@ -29,6 +29,19 @@ export function validateQuery(identity, root) {
   catch { throw new Error('Malformed percent encoding in module query'); }
   const { encoded } = rootPatterns(root);
   if (encoded.test(decoded)) throw new Error('Nested encoded root in module query');
+  // Inspect deeper escapes as bytes: a literal percent produced by the first
+  // decode is valid, and unrelated UTF-8 escapes need not decode as text.
+  const { literal } = rootPatterns(root);
+  for (let depth = 0; depth < 16; depth++) {
+    const next = decoded.replace(/%[0-9a-fA-F]{2}/g, (escape) =>
+      String.fromCharCode(parseInt(escape.slice(1), 16)));
+    if (next === decoded) return;
+    decoded = next;
+    encoded.lastIndex = 0;
+    literal.lastIndex = 0;
+    if (encoded.test(decoded) || literal.test(decoded)) throw new Error('Nested encoded root in module query');
+  }
+  if (/%[0-9a-fA-F]{2}/.test(decoded)) throw new Error('Module query encoding exceeds limit');
 }
 
 export function stableModuleIds() {
