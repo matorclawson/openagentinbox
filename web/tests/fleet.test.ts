@@ -47,7 +47,10 @@ test("full ordinary queue, one handshake for 76 agents, scoped wake and atomic r
  const watch=a.inject({url:"/api/agent/watch?after=0",headers:auth(keys[1])});
  const send=await post("/api/agent/send",{to:names[1],subject:"Fleet ready",body:"hello",key:randomUUID()},auth(keys[0]));assert.equal(send.statusCode,200);
  assert.ok((await watch).json().cursor>0);
- assert.equal((await desk("live")).json().mail[0][0],"Fleet ready");
+ const afterSend=(await desk("live")).json();
+ assert.equal(afterSend.mail[0][0],"Fleet ready");
+ assert.ok(afterSend.agent_mail_times.find((r:unknown[])=>r[0]===names[0])[1]>0);
+ assert.ok(afterSend.agent_mail_times.find((r:unknown[])=>r[0]===names[1])[2]>0);
  await post("/api/desk/revoke",{name:names[0]},owner);
  assert.equal((await a.inject({url:"/api/agent/inbox",headers:auth(keys[0])})).statusCode,401);
  const extra=await Promise.all(["extra-one","extra-two"].map(n=>enroll(n,key())));

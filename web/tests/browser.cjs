@@ -134,7 +134,7 @@ async function waitForFixture(url, instance, processError) {
     await fleet.route("**/api/desk/live?**", route => route.fulfill({json:{...snapshot,onboarding:receipts}}));
     await fleet.goto(url+"/agents?tab=add");
     const card = fleet.getByRole("region",{name:"Onboarding status"});
-    await card.getByRole("heading",{name:"76 of 76 CLI verified"}).waitFor();
+    await card.getByRole("heading",{name:"76 CLI verified · 0 ticket verified · 0 access enabled"}).waitFor();
     await card.getByText("Mac-mini.local · Authorized by rodadmin",{exact:true}).waitFor();
     if(await card.getByRole("table").count()) throw Error("Healthy receipts must start collapsed");
     await card.getByRole("button",{name:"Browse receipts"}).click();
@@ -149,7 +149,7 @@ async function waitForFixture(url, instance, processError) {
     receipts[1][3]=0; receipts[1][4]=Date.now()+600000; receipts[1][5]="profile-conflict";
     receipts[2][3]=0; receipts[2][4]=Date.now()+600000;
     await fleet.reload();
-    await card.getByRole("heading",{name:"73 of 76 CLI verified"}).waitFor();
+    await card.getByRole("heading",{name:"73 CLI verified · 0 ticket verified · 0 access enabled"}).waitFor();
     await card.getByText("Authorization expired",{exact:true}).waitFor();
     await card.getByText("Profile conflict",{exact:true}).waitFor();
     if(await card.locator("tbody tr").count()!==2) throw Error("Expected attention filter");
@@ -397,6 +397,11 @@ async function waitForFixture(url, instance, processError) {
     for(const name of ["Agent list",/^Add an agent/,/^Settings/]){
       await page.setViewportSize({width:1440,height:900});
       await agentsTab(name);
+      if (process.env.INBOX_SCREENSHOT_DIR) {
+        fs.mkdirSync(process.env.INBOX_SCREENSHOT_DIR, { recursive: true });
+        const label = name === "Agent list" ? "agent-list" : String(name).includes("Add an agent") ? "add-agent" : "settings";
+        await page.screenshot({path:path.join(process.env.INBOX_SCREENSHOT_DIR, label + ".png"), fullPage:true});
+      }
       await page.setViewportSize({width:320,height:900});
       if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth))throw Error(name+" overflows at 320 px");
     }

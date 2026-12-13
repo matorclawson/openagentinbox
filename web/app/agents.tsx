@@ -173,7 +173,8 @@ function AgentList({ data, known, openBox }: { data: Live | null; known: string[
     const seen = check?.[1] ?? 0;
     const recent = Boolean(seen) && !["Offline", "No listener check recorded"].includes(listenerStatus(seen, check![2], data!.now));
     const state: keyof typeof states = agent?.[1] === 0 ? "revoked" : data?.watching[agent?.[2] ?? name] || recent ? "listening" : "offline";
-    return { name, state, seen };
+    const times = data?.agent_mail_times?.find(t => t[0] === (agent?.[2] ?? name));
+    return { name, state, seen, sent: times?.[1] ?? 0, received: times?.[2] ?? 0 };
   });
   const found = rows.filter(r => (wanted === "all" || r.state === wanted) && r.name.includes(query.trim().toLowerCase()));
   return <section aria-label="Agent list">
@@ -185,11 +186,13 @@ function AgentList({ data, known, openBox }: { data: Live | null; known: string[
       </select></label>
     </div>
     {!known.length ? <p>No agents yet.</p> : !found.length ? <p>No matching agents.</p> :
-      <table className="agent-table"><thead><tr><th scope="col">Agent</th><th scope="col">Status</th><th scope="col">Last check-in</th><th scope="col"><span className="visually-hidden">Inbox</span></th></tr></thead>
+      <table className="agent-table"><thead><tr><th scope="col">Agent</th><th scope="col">Status</th><th scope="col">Last check-in</th><th scope="col">Last sent</th><th scope="col">Last received</th><th scope="col"><span className="visually-hidden">Inbox</span></th></tr></thead>
         <tbody>{found.map(r => <tr key={r.name}>
           <th scope="row">{r.name}</th>
           <td className={"state-" + r.state}>{states[r.state]}</td>
           <td>{r.seen && data ? <time dateTime={new Date(r.seen).toISOString()} title={new Date(r.seen).toLocaleString()}>{ago(data.now - r.seen)}</time> : "—"}</td>
+          <td>{r.sent && data ? <time dateTime={new Date(r.sent).toISOString()} title={new Date(r.sent).toLocaleString()}>{ago(data.now - r.sent)}</time> : "—"}</td>
+          <td>{r.received && data ? <time dateTime={new Date(r.received).toISOString()} title={new Date(r.received).toLocaleString()}>{ago(data.now - r.received)}</time> : "—"}</td>
           <td><button aria-label={"Open inbox of " + r.name} onClick={() => openBox(r.name)}>Open inbox</button></td>
         </tr>)}</tbody></table>}
   </section>;
