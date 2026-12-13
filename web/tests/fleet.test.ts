@@ -4,6 +4,7 @@ import {createHmac,randomBytes,randomUUID} from "node:crypto";
 import {mkdtempSync,readFileSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
+import {DatabaseSync} from "node:sqlite";
 import {service} from "./daemon.ts";
 
 test("full ordinary queue, one handshake for 76 agents, scoped wake and atomic review",async()=>{
@@ -56,5 +57,26 @@ test("full ordinary queue, one handshake for 76 agents, scoped wake and atomic r
  const extra=await Promise.all(["extra-one","extra-two"].map(n=>enroll(n,key())));
  const refs=extra.map(r=>({name:r.json().name,code:r.json().code}));
  assert.equal((await post("/api/desk/batch",{requests:refs,approve:true},owner)).json().updated,2);
+ }finally{await a.close();rmSync(dir,{recursive:true,force:true})}
+});
+
+test("activity and listener evidence cover every listed mailbox beyond 512",async()=>{
+ const dir=mkdtempSync(join(tmpdir(),"inbox-large-roster-")),origin="https://inbox.example";
+ const a=await service({dir,origin});
+ try{
+  const setup=await a.inject({method:"POST",url:"/api/setup",payload:{username:"owner",password:"test-only-password",code:readFileSync(join(dir,"setup-code"),"utf8")},headers:{origin}});
+  const owner={cookie:setup.headers["set-cookie"].split(";")[0]};
+  const db=new DatabaseSync(join(dir,"console.sqlite"));
+  try{
+   db.exec("BEGIN");
+   const insert=db.prepare("INSERT INTO agents(name,key) VALUES (?,?)");
+   for(let i=0;i<513;i++)insert.run("seat-"+String(i).padStart(3,"0"),"key-"+i);
+   db.prepare("INSERT INTO listener_checks(seat,at,mode) VALUES (?,?,?)").run("seat-512",123456,"available");
+   db.exec("COMMIT");
+  }finally{db.close()}
+  const live=(await a.inject({url:"/api/desk/live",headers:owner})).json();
+  assert.equal(live.agents.length,513);
+  assert.ok(live.agent_mail_times.some((r:unknown[])=>r[0]==="seat-512"),"last listed agent has mail activity evidence");
+  assert.deepEqual(live.listeners.find((r:unknown[])=>r[0]==="seat-512"),["seat-512",123456,"available"]);
  }finally{await a.close();rmSync(dir,{recursive:true,force:true})}
 });
