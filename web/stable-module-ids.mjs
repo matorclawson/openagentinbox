@@ -31,7 +31,12 @@ export function validateQuery(identity, root) {
   if (encoded.test(decoded)) throw new Error('Nested encoded root in module query');
   // Inspect deeper escapes as bytes: a literal percent produced by the first
   // decode is valid, and unrelated UTF-8 escapes need not decode as text.
-  const { literal } = rootPatterns(root);
+  // A root decoded by the first pass is expected. Hide those occurrences so
+  // subsequent unrelated escapes cannot make them look deeply encoded.
+  const literal = new RegExp(escape(root) + '(?=/|[&!|?]|$)', 'g');
+  let marker = '__OAI_DECODED_ROOT__';
+  while (decoded.includes(marker)) marker += '_';
+  decoded = decoded.replace(literal, () => marker);
   for (let depth = 0; depth < 16; depth++) {
     const next = decoded.replace(/%[0-9a-fA-F]{2}/g, (escape) =>
       String.fromCharCode(parseInt(escape.slice(1), 16)));
