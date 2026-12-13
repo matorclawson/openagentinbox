@@ -1,7 +1,7 @@
 //! A local snapshot of current credential-enabled addresses, not a seat liveness feed.
-use std::io::Write;
-use rusqlite::{Connection, OpenFlags};
 use crate::config::Result;
+use rusqlite::{Connection, OpenFlags};
+use std::io::Write;
 
 fn addresses(c: &Connection) -> rusqlite::Result<Vec<String>> {
     let mut q = c.prepare("SELECT a.address FROM agents g JOIN addresses a ON a.box=g.name AND a.current=1 WHERE g.key IS NOT NULL AND NOT EXISTS (SELECT 1 FROM archived_boxes z WHERE z.box=g.name) ORDER BY a.address")?;
@@ -10,12 +10,17 @@ fn addresses(c: &Connection) -> rusqlite::Result<Vec<String>> {
 }
 
 pub fn write(path: &str, out: &mut impl Write) -> Result<()> {
-    let c = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+    let c = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
     c.busy_timeout(std::time::Duration::from_secs(5))?;
     c.pragma_update(None, "query_only", true)?;
     // Collect before writing: a missing table or a read failure cannot appear as a complete list.
     let names = addresses(&c)?;
-    for name in names { writeln!(out, "{name}")?; }
+    for name in names {
+        writeln!(out, "{name}")?;
+    }
     out.flush()?;
     Ok(())
 }
@@ -45,8 +50,12 @@ mod tests {
         assert_eq!(output, b"current\n");
         struct Refuse;
         impl Write for Refuse {
-            fn write(&mut self, _: &[u8]) -> io::Result<usize> { Err(io::Error::other("refused")) }
-            fn flush(&mut self) -> io::Result<()> { Ok(()) }
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(io::Error::other("refused"))
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
         }
         assert!(write(db.to_str().unwrap(), &mut Refuse).is_err());
         let missing = dir.join("missing.sqlite");

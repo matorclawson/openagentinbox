@@ -13,8 +13,10 @@ mod store;
 fn run() -> config::Result<()> {
     let mut args = std::env::args().skip(1);
     match (args.next().as_deref(), args.next(), args.next()) {
-        (Some("roster"), Some(path), None) => return roster::write(&path, &mut std::io::stdout().lock()),
-        (Some("serve"), None, None) => {},
+        (Some("roster"), Some(path), None) => {
+            return roster::write(&path, &mut std::io::stdout().lock())
+        }
+        (Some("serve"), None, None) => {}
         _ => return Err("usage: openagentinbox-read serve | roster DATABASE".into()),
     }
     let config = config::Config::from_env()?;
