@@ -42,6 +42,12 @@ with tempfile.TemporaryDirectory(prefix="roster-snapshot-") as tmp:
     assert indexed['renamed']['last_sent_at'] == '2023-11-14T22:13:20.000Z'
     assert indexed['renamed']['last_received_at'] == '2023-11-14T22:13:22.000Z'
     assert indexed['archived']['last_sent_at'] is None
+    con.execute("DELETE FROM addresses WHERE box='box3'")
+    con.commit()
+    failed = run(db)
+    assert failed.returncode != 0 and not failed.stdout
+    con.execute("INSERT INTO addresses VALUES ('archived','box3',1)")
+    con.commit()
     con.execute('DROP TABLE deliveries')
     con.commit()
     failed = run(db)
