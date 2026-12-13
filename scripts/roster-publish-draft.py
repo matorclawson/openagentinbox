@@ -146,6 +146,4 @@ def publish(binary, database, directory):
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 4:
-        sys.exit('usage: roster-publish-draft.py BINARY DATABASE DIRECTORY')
-    publish(*sys.argv[1:])
+    sys.exit('experimental publisher disabled: exporter containment is not qualified')

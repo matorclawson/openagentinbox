@@ -4,6 +4,8 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import threading
 from unittest.mock import patch
@@ -16,6 +18,14 @@ with tempfile.TemporaryDirectory(prefix='publisher-') as tmp:
     directory = Path(tmp)
     destination = directory / 'roster.json'
     destination.write_text('old')
+    # The experimental CLI must fail before running any exporter or publishing.
+    marker = directory / 'launched'
+    producer = directory / 'producer'
+    producer.write_text('#!' + sys.executable + '\nfrom pathlib import Path\nPath(' + repr(str(marker)) + ').touch()\n')
+    producer.chmod(0o700)
+    disabled = subprocess.run([sys.executable, spec.origin, str(producer), str(marker), tmp], capture_output=True)
+    assert disabled.returncode != 0 and b'containment is not qualified' in disabled.stderr
+    assert not marker.exists() and destination.read_text() == 'old'
     def successful(args, stdout, check, preexec_fn, timeout):
         stdout.write(json.dumps({'schema': 'openagentinbox.roster/v1', 'generated_at': '2026-12-13T20:00:00.000Z', 'entries': []}).encode())
         return type('Result', (), {'returncode': 0})()
