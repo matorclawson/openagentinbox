@@ -29,6 +29,23 @@ with tempfile.TemporaryDirectory(prefix='publisher-') as tmp:
         except ValueError:
             pass
     assert destination.read_text() == 'old'
+    # An unlink failure must abort before exporter execution or publication.
+    unlink = os.unlink
+    launched = []
+    def deny_capture_unlink(path, *args, **kwargs):
+        if str(path).startswith('.capture.'):
+            raise PermissionError('injected capture unlink failure')
+        return unlink(path, *args, **kwargs)
+    with patch.object(publisher.os, 'unlink', side_effect=deny_capture_unlink), patch.object(publisher.subprocess, 'run', side_effect=lambda *a, **k: launched.append(True)):
+        try:
+            publisher.publish('binary', 'db', tmp)
+            raise AssertionError('capture unlink failure accepted')
+        except PermissionError:
+            pass
+    assert not launched and destination.read_text() == 'old'
+    captures = list(directory.glob('.capture.*'))
+    assert len(captures) == 1 and captures[0].stat().st_mode & 0o777 == 0o600
+    captures[0].unlink()
     def malformed(args, stdout, check, preexec_fn, timeout):
         stdout.write(b'{\"schema\":\"openagentinbox.roster/v1\",\"schema\":\"openagentinbox.roster/v1\"}')
         return type('Result', (), {'returncode': 0})()

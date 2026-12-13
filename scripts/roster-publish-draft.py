@@ -10,7 +10,6 @@ import secrets
 import stat
 import subprocess
 import sys
-import tempfile
 
 MAX_BYTES = 4 * 1024 * 1024
 EXPORT_TIMEOUT_SECONDS = 60
@@ -101,7 +100,14 @@ def publish(binary, database, directory):
         fcntl.flock(lockfd, fcntl.LOCK_EX)
         # The exporter must never receive a descriptor to the inode we publish.
         # A descendant can retain stdout even after the direct child exits.
-        with tempfile.TemporaryFile(mode='w+b', dir=directory) as capture:
+        capture_name = '.capture.' + secrets.token_hex(16)
+        capture_fd = os.open(capture_name, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW, 0o600, dir_fd=dfd)
+        try:
+            os.unlink(capture_name, dir_fd=dfd)
+        except BaseException:
+            os.close(capture_fd)
+            raise
+        with os.fdopen(capture_fd, 'w+b') as capture:
             result = subprocess.run([binary, 'roster-snapshot', database], stdout=capture, check=False, preexec_fn=limit_child_file_size, timeout=EXPORT_TIMEOUT_SECONDS)
             if result.returncode:
                 raise ValueError('snapshot command failed')
