@@ -21,6 +21,7 @@ with tempfile.TemporaryDirectory(prefix='publisher-descendant-') as tmp:
     producer.write_text('''#!/usr/bin/env python3
 import os, time
 if os.fork() == 0:
+    os.setsid()
     time.sleep(0.8)
     with open(os.path.join(os.path.dirname(__file__), "descendant-finished"), "w") as f:
         f.write("finished")
@@ -38,7 +39,7 @@ time.sleep(30)
     deadline = time.monotonic() + 5
     while not marker.exists() and time.monotonic() < deadline:
         time.sleep(0.05)
-    print('descendant_finished_after_timeout=' + str(marker.exists()).lower())
+    print('session_escaping_descendant_finished_after_timeout=' + str(marker.exists()).lower())
     if not marker.exists():
         raise RuntimeError('descendant did not finish; probe is inconclusive')
     assert destination.read_text() == 'old'
