@@ -92,6 +92,13 @@ with tempfile.TemporaryDirectory(prefix="roster-snapshot-") as tmp:
     con.execute("DELETE FROM addresses WHERE address='extra'")
     con.execute("INSERT INTO addresses VALUES ('archived','box3',1)")
     con.commit()
+    # A legacy or damaged store lacking archive status is not an empty archive.
+    con.execute('DROP TABLE archived_boxes')
+    con.commit()
+    failed = run(db)
+    assert failed.returncode != 0 and not failed.stdout
+    con.execute('CREATE TABLE archived_boxes(box TEXT PRIMARY KEY)')
+    con.commit()
     con.execute('DROP TABLE deliveries')
     con.commit()
     failed = run(db)
