@@ -15,10 +15,10 @@ with tempfile.TemporaryDirectory(prefix='publisher-') as tmp:
     directory = Path(tmp)
     destination = directory / 'roster.json'
     destination.write_text('old')
-    def successful(args, stdout, check, preexec_fn):
+    def successful(args, stdout, check, preexec_fn, timeout):
         stdout.write(json.dumps({'schema': 'openagentinbox.roster/v1', 'entries': []}).encode())
         return type('Result', (), {'returncode': 0})()
-    def failed(args, stdout, check, preexec_fn):
+    def failed(args, stdout, check, preexec_fn, timeout):
         stdout.write(b'partial')
         return type('Result', (), {'returncode': 1})()
     with patch.object(publisher.subprocess, 'run', failed):
@@ -26,6 +26,17 @@ with tempfile.TemporaryDirectory(prefix='publisher-') as tmp:
             publisher.publish('binary', 'db', tmp)
             raise AssertionError('failed exporter accepted')
         except ValueError:
+            pass
+    assert destination.read_text() == 'old'
+    def timed_out(args, stdout, check, preexec_fn, timeout):
+        assert timeout == publisher.EXPORT_TIMEOUT_SECONDS
+        stdout.write(b'partial')
+        raise publisher.subprocess.TimeoutExpired(args, timeout)
+    with patch.object(publisher.subprocess, 'run', timed_out):
+        try:
+            publisher.publish('binary', 'db', tmp)
+            raise AssertionError('timeout accepted')
+        except publisher.subprocess.TimeoutExpired:
             pass
     assert destination.read_text() == 'old'
     assert sorted(p.name for p in directory.iterdir()) == ['.roster.lock', 'roster.json']

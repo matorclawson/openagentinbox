@@ -10,6 +10,7 @@ import subprocess
 import sys
 
 MAX_BYTES = 4 * 1024 * 1024
+EXPORT_TIMEOUT_SECONDS = 60
 
 
 def limit_child_file_size():
@@ -34,7 +35,7 @@ def publish(binary, database, directory):
         name = '.roster.' + secrets.token_hex(16)
         fd = os.open(name, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW, 0o600, dir_fd=dfd)
         with os.fdopen(fd, 'w+b') as output:
-            result = subprocess.run([binary, 'roster-snapshot', database], stdout=output, check=False, preexec_fn=limit_child_file_size)
+            result = subprocess.run([binary, 'roster-snapshot', database], stdout=output, check=False, preexec_fn=limit_child_file_size, timeout=EXPORT_TIMEOUT_SECONDS)
             if result.returncode:
                 raise ValueError('snapshot command failed')
             output.flush()
