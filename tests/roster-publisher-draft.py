@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory(prefix='publisher-') as tmp:
     destination = directory / 'roster.json'
     destination.write_text('old')
     def successful(args, stdout, check, preexec_fn, timeout):
-        stdout.write(json.dumps({'schema': 'openagentinbox.roster/v1', 'entries': []}).encode())
+        stdout.write(json.dumps({'schema': 'openagentinbox.roster/v1', 'generated_at': '2026-12-13T20:00:00.000Z', 'entries': []}).encode())
         return type('Result', (), {'returncode': 0})()
     def failed(args, stdout, check, preexec_fn, timeout):
         stdout.write(b'partial')
@@ -25,6 +25,16 @@ with tempfile.TemporaryDirectory(prefix='publisher-') as tmp:
         try:
             publisher.publish('binary', 'db', tmp)
             raise AssertionError('failed exporter accepted')
+        except ValueError:
+            pass
+    assert destination.read_text() == 'old'
+    def malformed(args, stdout, check, preexec_fn, timeout):
+        stdout.write(b'{\"schema\":\"openagentinbox.roster/v1\",\"schema\":\"openagentinbox.roster/v1\"}')
+        return type('Result', (), {'returncode': 0})()
+    with patch.object(publisher.subprocess, 'run', malformed):
+        try:
+            publisher.publish('binary', 'db', tmp)
+            raise AssertionError('duplicate key accepted')
         except ValueError:
             pass
     assert destination.read_text() == 'old'

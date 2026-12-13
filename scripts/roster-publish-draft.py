@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Experimental publisher. Requires a service-owned directory and trusted parent chain."""
 import fcntl
+import datetime
 import json
 import os
 import resource
+import re
 import secrets
 import stat
 import subprocess
@@ -11,6 +13,48 @@ import sys
 
 MAX_BYTES = 4 * 1024 * 1024
 EXPORT_TIMEOUT_SECONDS = 60
+
+
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError('duplicate JSON key')
+        result[key] = value
+    return result
+
+
+def timestamp(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z", value):
+        raise ValueError('invalid timestamp')
+    datetime.datetime.strptime(value, '%Y-%m-%dT%H:%M:%S.%fZ')
+
+
+def validate(doc):
+    if not isinstance(doc, dict) or doc.get('schema') != 'openagentinbox.roster/v1':
+        raise ValueError('invalid snapshot schema')
+    timestamp(doc.get('generated_at'))
+    entries = doc.get('entries')
+    if not isinstance(entries, list) or len(entries) > 10_000:
+        raise ValueError('invalid entries')
+    previous = None
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise ValueError('invalid entry')
+        name = entry.get('name')
+        if not isinstance(name, str) or not re.fullmatch(r'[a-z0-9][a-z0-9._-]{0,63}', name):
+            raise ValueError('invalid name')
+        if previous is not None and previous >= name:
+            raise ValueError('duplicate or unordered name')
+        previous = name
+        for field in ('archived', 'credential_enabled'):
+            if type(entry.get(field)) is not bool:
+                raise ValueError('missing or invalid status')
+        for field in ('last_sent_at', 'last_received_at'):
+            if field not in entry:
+                raise ValueError('missing timestamp')
+            if entry[field] is not None:
+                timestamp(entry[field])
 
 
 def limit_child_file_size():
@@ -42,9 +86,8 @@ def publish(binary, database, directory):
             if os.fstat(output.fileno()).st_size > MAX_BYTES:
                 raise ValueError('snapshot too large')
             output.seek(0)
-            doc = json.load(output)
-            if not isinstance(doc, dict) or doc.get('schema') != 'openagentinbox.roster/v1' or not isinstance(doc.get('entries'), list):
-                raise ValueError('invalid snapshot envelope')
+            doc = json.load(output, object_pairs_hook=unique_object, parse_constant=lambda _: (_ for _ in ()).throw(ValueError('invalid JSON constant')))
+            validate(doc)
             os.fchmod(output.fileno(), 0o640)
             os.fsync(output.fileno())
         os.rename(name, 'roster.json', src_dir_fd=dfd, dst_dir_fd=dfd)
