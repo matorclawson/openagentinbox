@@ -42,6 +42,13 @@ with tempfile.TemporaryDirectory(prefix="roster-snapshot-") as tmp:
     assert indexed['renamed']['last_sent_at'] == '2023-11-14T22:13:20.000Z'
     assert indexed['renamed']['last_received_at'] == '2023-11-14T22:13:22.000Z'
     assert indexed['archived']['last_sent_at'] is None
+    # A stored event outside SQLite's timestamp range must not become a false null.
+    con.execute("INSERT INTO messages VALUES (3,'box1',9223372036854775807)")
+    con.commit()
+    failed = run(db)
+    assert failed.returncode != 0 and not failed.stdout
+    con.execute("DELETE FROM messages WHERE seq=3")
+    con.commit()
     # A refresh that exceeds either bound must emit no partial JSON.
     con.execute("INSERT INTO agents VALUES (?, ?)", ("large", "key"))
     con.execute("INSERT INTO addresses VALUES (?, ?, 1)", ("x" * (4 * 1024 * 1024), "large"))
