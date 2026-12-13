@@ -23,6 +23,7 @@ pub fn write(path: &str, out: &mut impl Write) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io;
     #[test]
     fn current_enabled_unarchived_addresses_only() {
         let c = Connection::open_in_memory().unwrap();
@@ -30,5 +31,28 @@ mod tests {
         assert_eq!(addresses(&c).unwrap(), vec!["a-current", "z-renamed"]);
         c.execute_batch("DROP TABLE archived_boxes").unwrap();
         assert!(addresses(&c).is_err());
+    }
+
+    #[test]
+    fn reads_uncheckpointed_wal_and_reports_output_failure() {
+        let dir = std::env::temp_dir().join(format!("oai-roster-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let db = dir.join("store.sqlite");
+        let c = Connection::open(&db).unwrap();
+        c.execute_batch("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE agents(name TEXT, key TEXT); CREATE TABLE addresses(address TEXT, box TEXT, current INTEGER); CREATE TABLE archived_boxes(box TEXT); INSERT INTO agents VALUES ('box','key'); INSERT INTO addresses VALUES ('current','box',1);").unwrap();
+        let mut output = Vec::new();
+        write(db.to_str().unwrap(), &mut output).unwrap();
+        assert_eq!(output, b"current\n");
+        struct Refuse;
+        impl Write for Refuse {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> { Err(io::Error::other("refused")) }
+            fn flush(&mut self) -> io::Result<()> { Ok(()) }
+        }
+        assert!(write(db.to_str().unwrap(), &mut Refuse).is_err());
+        let missing = dir.join("missing.sqlite");
+        assert!(write(missing.to_str().unwrap(), &mut Vec::new()).is_err());
+        assert!(!missing.exists());
+        drop(c);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
