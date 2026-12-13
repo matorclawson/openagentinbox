@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Black-box contract for any binary implementing `roster DATABASE`."""
 import pathlib
+import os
 import sqlite3
 import subprocess
 import sys
@@ -27,6 +28,15 @@ with tempfile.TemporaryDirectory(prefix="roster-contract-") as tmp:
     result = run(db)
     assert result.returncode == 0, result.stderr
     assert result.stdout == b"a-current\nz-renamed\n", result.stdout
+    if os.geteuid() != 0:
+        db.chmod(0)
+        try:
+            result = run(db)
+            assert result.returncode != 0 and result.stdout == b""
+        finally:
+            db.chmod(0o600)
+    else:
+        print("permission refusal skipped: privileged user")
     missing = root / "missing.sqlite"
     result = run(missing)
     assert result.returncode != 0 and result.stdout == b"" and not missing.exists()
