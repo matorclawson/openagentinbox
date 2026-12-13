@@ -1,0 +1,26 @@
+//! A complete local mailbox snapshot; this does not assert listener liveness.
+use crate::{config::Result, json};
+use rusqlite::{Connection, OpenFlags};
+use std::io::Write;
+
+pub fn write(path: &str, out: &mut impl Write) -> Result<()> {
+    let mut c = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+    c.busy_timeout(std::time::Duration::from_secs(5))?;
+    c.pragma_update(None, "query_only", true)?;
+    let tx = c.transaction()?;
+    let generated: String = tx.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')", [], |r| r.get(0))?;
+    let mut stmt = tx.prepare("SELECT a.address, EXISTS(SELECT 1 FROM archived_boxes z WHERE z.box=g.name), g.key IS NOT NULL, strftime('%Y-%m-%dT%H:%M:%fZ',(SELECT MAX(m.created_at) FROM messages m WHERE m.sender=g.name)/1000.0,'unixepoch'), strftime('%Y-%m-%dT%H:%M:%fZ',(SELECT MAX(d.accepted_at) FROM deliveries d WHERE d.seat=g.name)/1000.0,'unixepoch') FROM agents g JOIN addresses a ON a.box=g.name AND a.current=1 ORDER BY a.address")?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?, r.get::<_, bool>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, Option<String>>(4)?)))?;
+    let mut entries = Vec::new();
+    for row in rows {
+        let (name, archived, enabled, sent, received) = row?;
+        let opt = |v: Option<String>| v.map(|s| json::quote(&s)).unwrap_or_else(|| "null".into());
+        entries.push(json::object(&[("name", json::quote(&name)), ("archived", archived.to_string()), ("credential_enabled", enabled.to_string()), ("last_sent_at", opt(sent)), ("last_received_at", opt(received))]));
+    }
+    drop(stmt);
+    tx.commit()?;
+    let body = json::object(&[("schema", json::quote("openagentinbox.roster/v1")), ("generated_at", json::quote(&generated)), ("entries", format!("[{}]", entries.join(",")))]);
+    writeln!(out, "{body}")?;
+    out.flush()?;
+    Ok(())
+}
