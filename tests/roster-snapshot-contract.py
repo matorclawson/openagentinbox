@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+"""Proposed contract: invoke BINARY roster-snapshot DATABASE; no production access."""
+import datetime
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+
+binary = os.path.abspath(sys.argv[1])
+with tempfile.TemporaryDirectory(prefix="roster-snapshot-") as tmp:
+    db = os.path.join(tmp, "store.sqlite")
+    con = sqlite3.connect(db)
+    con.executescript("""
+        PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
+        CREATE TABLE agents(name TEXT PRIMARY KEY, key TEXT);
+        CREATE TABLE addresses(address TEXT PRIMARY KEY, box TEXT, current INTEGER);
+        CREATE TABLE archived_boxes(box TEXT PRIMARY KEY);
+        CREATE TABLE messages(seq INTEGER PRIMARY KEY, sender TEXT, created_at INTEGER);
+        CREATE TABLE deliveries(seat TEXT, seq INTEGER, accepted_at INTEGER);
+        INSERT INTO agents VALUES ('box1','key'),('box2',NULL),('box3','key');
+        INSERT INTO addresses VALUES ('old','box1',0),('renamed','box1',1),('revoked','box2',1),('archived','box3',1);
+        INSERT INTO archived_boxes VALUES ('box3');
+        INSERT INTO messages VALUES (1,'box1',1700000000000),(2,'box2',1700000001000);
+        INSERT INTO deliveries VALUES ('box1',2,1700000002000);
+    """)
+    con.commit()
+    def run(path):
+        return subprocess.run([binary, 'roster-snapshot', path], capture_output=True, check=False)
+    result = run(db)
+    assert result.returncode == 0, result.stderr.decode(errors='replace')
+    snapshot = json.loads(result.stdout)
+    assert snapshot['schema'] == 'openagentinbox.roster/v1'
+    datetime.datetime.fromisoformat(snapshot['generated_at'].replace('Z', '+00:00'))
+    entries = snapshot['entries']
+    assert [e['name'] for e in entries] == ['archived', 'renamed', 'revoked']
+    indexed = {e['name']: e for e in entries}
+    assert indexed['archived']['archived'] is True
+    assert indexed['revoked']['credential_enabled'] is False
+    assert indexed['renamed']['credential_enabled'] is True
+    assert indexed['renamed']['last_sent_at'] == '2023-11-14T22:13:20.000Z'
+    assert indexed['renamed']['last_received_at'] == '2023-11-14T22:13:22.000Z'
+    assert indexed['archived']['last_sent_at'] is None
+    con.execute('DROP TABLE deliveries')
+    con.commit()
+    failed = run(db)
+    assert failed.returncode != 0 and not failed.stdout
+    missing = os.path.join(tmp, 'missing.sqlite')
+    failed = run(missing)
+    assert failed.returncode != 0 and not failed.stdout and not os.path.exists(missing)
+    con.close()
+print('roster snapshot contract passed')
