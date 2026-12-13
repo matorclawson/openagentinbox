@@ -13,15 +13,27 @@ pub fn write(path: &str, out: &mut impl Write) -> Result<()> {
     let tx = c.transaction()?;
     let generated: String = tx.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')", [], |r| r.get(0))?;
     let mut stmt = tx.prepare("SELECT a.address, EXISTS(SELECT 1 FROM archived_boxes z WHERE z.box=g.name), g.key IS NOT NULL, strftime('%Y-%m-%dT%H:%M:%fZ',(SELECT MAX(m.created_at) FROM messages m WHERE m.sender=g.name)/1000.0,'unixepoch'), strftime('%Y-%m-%dT%H:%M:%fZ',(SELECT MAX(d.accepted_at) FROM deliveries d WHERE d.seat=g.name)/1000.0,'unixepoch') FROM agents g JOIN addresses a ON a.box=g.name AND a.current=1 ORDER BY a.address")?;
-    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?, r.get::<_, bool>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, Option<String>>(4)?)))?;
+    let rows = stmt.query_map([], |r| {
+        let name = r.get_ref(0)?.as_str()?;
+        if name.len() > MAX_BYTES {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        Ok((name.to_owned(), r.get::<_, bool>(1)?, r.get::<_, bool>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, Option<String>>(4)?))
+    })?;
     let mut entries = Vec::new();
+    let mut encoded_entries_bytes = 0usize;
     for row in rows {
         if entries.len() == MAX_ENTRIES {
             return Err("mailbox snapshot exceeds entry limit".into());
         }
         let (name, archived, enabled, sent, received) = row?;
         let opt = |v: Option<String>| v.map(|s| json::quote(&s)).unwrap_or_else(|| "null".into());
-        entries.push(json::object(&[("name", json::quote(&name)), ("archived", archived.to_string()), ("credential_enabled", enabled.to_string()), ("last_sent_at", opt(sent)), ("last_received_at", opt(received))]));
+        let entry = json::object(&[("name", json::quote(&name)), ("archived", archived.to_string()), ("credential_enabled", enabled.to_string()), ("last_sent_at", opt(sent)), ("last_received_at", opt(received))]);
+        encoded_entries_bytes = encoded_entries_bytes.checked_add(entry.len() + 1).ok_or("mailbox snapshot exceeds byte limit")?;
+        if encoded_entries_bytes > MAX_BYTES {
+            return Err("mailbox snapshot exceeds byte limit".into());
+        }
+        entries.push(entry);
     }
     drop(stmt);
     let agent_count: i64 = tx.query_row("SELECT COUNT(*) FROM agents", [], |r| r.get(0))?;
