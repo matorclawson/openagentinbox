@@ -174,18 +174,25 @@ func (s *server) workspace(_ http.ResponseWriter, r *http.Request) (any, error) 
 	data := object{"cursor": cursor, "peerLimit": s.peerLimit, "watching": s.live.watchers(), "now": now()}
 	// Array-valued queries keep the wire format stable for an empty workspace.
 	for key, query := range map[string]string{
-		"probes":     "SELECT c.label,p.confirmed,p.incident,(SELECT count(*) FROM onboarding WHERE host=c.id AND verified>0),c.id FROM host_probes p JOIN paired_cli c ON c.id=p.host ORDER BY p.incident DESC,c.label LIMIT 512",
-		"listeners":  "SELECT a.name,coalesce(l.at,0),coalesce(l.mode,'unknown') FROM agents a LEFT JOIN listener_checks l ON a.name=l.seat WHERE a.key IS NOT NULL ORDER BY a.name LIMIT 512",
-		"overdue":    "SELECT r.id,r.seat,r.due,r.state,m.subject,m.created_at FROM mail_receipts r JOIN messages m ON m.id=r.id WHERE r.due IS NOT NULL AND r.escalated=r.due AND r.state IN ('pending','accepted','deferred') ORDER BY r.seat,r.due LIMIT " + strconv.Itoa(overdueShown),
-		"requests":   "SELECT state,count(*) FROM mail_receipts WHERE state IN ('pending','accepted','deferred') GROUP BY state ORDER BY state",
-		"onboarding": "SELECT o.name,c.label,o.owner,o.verified,o.expires,o.problem,o.host FROM onboarding o JOIN paired_cli c ON c.id=o.host ORDER BY o.issued DESC,o.name LIMIT 512",
-		"clients":    "SELECT id,label,deadline,coalesce(paired_at,0),(SELECT count(*) FROM roster WHERE host=paired_cli.id AND expires>?1) FROM paired_cli WHERE paired_at IS NOT NULL OR deadline>?1 ORDER BY rowid DESC",
-		"pending":    "SELECT e.name,e.code,e.expires,e.peer,coalesce(r.machine,''),coalesce(c.label,'') FROM enrollments e LEFT JOIN enrollment_requesters r ON r.code=e.code LEFT JOIN paired_cli c ON c.id=r.paired AND c.paired_at IS NOT NULL WHERE e.expires>?1 ORDER BY e.expires,e.code",
-		"agents":     agentListQuery,
-		"activity":   "SELECT kind,name,at FROM lifecycle ORDER BY id DESC LIMIT 12",
-		"counters":   "SELECT a.address FROM count_readers c JOIN addresses a ON a.box=c.box AND a.current=1 ORDER BY a.address",
-		"mail":       "SELECT m.subject,m.sender,d.seat,m.created_text,m.id FROM messages m JOIN deliveries d USING(seq) ORDER BY m.seq DESC LIMIT 8",
-		"roster":     "SELECT substr(host,instr(host,'/')+1),count(*),min(expires),host,coalesce((SELECT ip FROM roster_binding b WHERE b.host=roster.host),'Reauthorize roster') FROM roster WHERE host NOT LIKE 'cli:%' AND expires>?1 GROUP BY host ORDER BY host",
+		"probes":    "SELECT c.label,p.confirmed,p.incident,(SELECT count(*) FROM onboarding WHERE host=c.id AND verified>0),c.id FROM host_probes p JOIN paired_cli c ON c.id=p.host ORDER BY p.incident DESC,c.label LIMIT 512",
+		"listeners": "SELECT a.name,coalesce(l.at,0),coalesce(l.mode,'unknown') FROM agents a LEFT JOIN listener_checks l ON a.name=l.seat WHERE a.key IS NOT NULL ORDER BY a.name LIMIT 512",
+		"overdue":   "SELECT r.id,r.seat,r.due,r.state,m.subject,m.created_at FROM mail_receipts r JOIN messages m ON m.id=r.id WHERE r.due IS NOT NULL AND r.escalated=r.due AND r.state IN ('pending','accepted','deferred') ORDER BY r.seat,r.due LIMIT " + strconv.Itoa(overdueShown),
+		"requests":  "SELECT state,count(*) FROM mail_receipts WHERE state IN ('pending','accepted','deferred') GROUP BY state ORDER BY state",
+		"onboarding": `SELECT o.name,c.label,o.owner,o.verified,o.expires,o.problem,o.host,
+            EXISTS(SELECT 1 FROM addresses a JOIN agents g ON g.name=a.box
+                   WHERE a.address=o.name AND g.key IS NOT NULL AND NOT EXISTS(SELECT 1 FROM archived_boxes z WHERE z.box=a.box)),
+            coalesce((SELECT j.joined FROM addresses a JOIN mailbox_ids i USING(box) JOIN ticket_joins j ON j.mailbox=i.id WHERE a.address=o.name),0)
+            FROM onboarding o JOIN paired_cli c ON c.id=o.host
+            WHERE NOT EXISTS(SELECT 1 FROM addresses a JOIN archived_boxes z ON z.box=a.box WHERE a.address=o.name)
+            AND NOT EXISTS(SELECT 1 FROM mailbox_ids i JOIN archived_boxes z ON z.box=i.box WHERE i.id=o.mailbox)
+            ORDER BY o.issued DESC,o.name LIMIT 512`,
+		"clients":  "SELECT id,label,deadline,coalesce(paired_at,0),(SELECT count(*) FROM roster WHERE host=paired_cli.id AND expires>?1) FROM paired_cli WHERE paired_at IS NOT NULL OR deadline>?1 ORDER BY rowid DESC",
+		"pending":  "SELECT e.name,e.code,e.expires,e.peer,coalesce(r.machine,''),coalesce(c.label,'') FROM enrollments e LEFT JOIN enrollment_requesters r ON r.code=e.code LEFT JOIN paired_cli c ON c.id=r.paired AND c.paired_at IS NOT NULL WHERE e.expires>?1 ORDER BY e.expires,e.code",
+		"agents":   agentListQuery,
+		"activity": "SELECT kind,name,at FROM lifecycle ORDER BY id DESC LIMIT 12",
+		"counters": "SELECT a.address FROM count_readers c JOIN addresses a ON a.box=c.box AND a.current=1 ORDER BY a.address",
+		"mail":     "SELECT m.subject,m.sender,d.seat,m.created_text,m.id FROM messages m JOIN deliveries d USING(seq) ORDER BY m.seq DESC LIMIT 8",
+		"roster":   "SELECT substr(host,instr(host,'/')+1),count(*),min(expires),host,coalesce((SELECT ip FROM roster_binding b WHERE b.host=roster.host),'Reauthorize roster') FROM roster WHERE host NOT LIKE 'cli:%' AND expires>?1 GROUP BY host ORDER BY host",
 	} {
 		var args []any
 		if key == "pending" || key == "roster" || key == "clients" {

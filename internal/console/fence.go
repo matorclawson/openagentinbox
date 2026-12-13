@@ -12,7 +12,7 @@ import (
 // daemon closed, by its expiry sweep, by the owner's expire route and by the owner's close of a state. A table that
 // this store has not created is left out.
 var fencedTables = []string{
-	"owner", "sessions", "attempts", "agents", "enrollments", "enrollment_requesters",
+	"owner", "sessions", "attempts", "agents", "enrollments", "enrollment_requesters", "ticket_joins",
 	"roster", "roster_binding", "paired_cli", "onboarding", "addresses", "mailbox_ids",
 	"message_readers", "mail_receipts", "count_readers", "mail_defaults", "mail_domains",
 	"mail_sender_policy", "email_outbox", "email_original", "email_files", "email_decisions", "lifecycle",

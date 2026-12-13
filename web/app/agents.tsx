@@ -37,6 +37,8 @@ function NextSteps({ added, data, known }: { added: Added[]; data: Live | null; 
     if (target === HERE) return "Mailbox created";
     const receipt = data?.onboarding?.find(r => r[0] === name && r[6] === target);
     if (receipt?.[3]) return "Ready: CLI verified";
+    if (receipt?.[7] && receipt?.[8]) return "Ready: ticket verified";
+    if (receipt?.[7]) return "Access enabled";
     if (receipt?.[5]) return "Needs attention: " + (problemLabels[receipt[5]] ?? receipt[5]);
     return known.includes(name) ? "Mailbox created, waiting for the check" : "Waiting for " + client + " to create the mailbox";
   };
