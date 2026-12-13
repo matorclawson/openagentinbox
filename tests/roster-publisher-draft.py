@@ -26,6 +26,7 @@ with tempfile.TemporaryDirectory(prefix='publisher-') as tmp:
     disabled = subprocess.run([sys.executable, spec.origin, str(producer), str(marker), tmp], capture_output=True)
     assert disabled.returncode != 0 and b'containment is not qualified' in disabled.stderr
     assert not marker.exists() and destination.read_text() == 'old'
+    producer.unlink()
     def successful(args, stdout, check, preexec_fn, timeout):
         stdout.write(json.dumps({'schema': 'openagentinbox.roster/v1', 'generated_at': '2026-12-13T20:00:00.000Z', 'entries': []}).encode())
         return type('Result', (), {'returncode': 0})()
