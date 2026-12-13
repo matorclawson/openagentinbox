@@ -39,8 +39,8 @@ pub fn write(path: &str, out: &mut impl Write) -> Result<()> {
         entries.push(entry);
     }
     drop(stmt);
-    let agent_count: i64 = tx.query_row("SELECT COUNT(*) FROM agents", [], |r| r.get(0))?;
-    if i64::try_from(entries.len())? != agent_count {
+    let invalid_addresses: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM agents g WHERE (SELECT COUNT(*) FROM addresses a WHERE a.box=g.name AND a.current=1) != 1)", [], |r| r.get(0))?;
+    if invalid_addresses {
         return Err("mailbox snapshot has missing or duplicate current addresses".into());
     }
     tx.commit()?;

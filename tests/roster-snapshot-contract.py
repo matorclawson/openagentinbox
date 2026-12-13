@@ -71,6 +71,15 @@ with tempfile.TemporaryDirectory(prefix="roster-snapshot-") as tmp:
     assert failed.returncode != 0 and not failed.stdout
     con.execute("INSERT INTO addresses VALUES ('archived','box3',1)")
     con.commit()
+    # Equal total row counts do not establish one current address per mailbox.
+    con.execute("DELETE FROM addresses WHERE box='box3'")
+    con.execute("INSERT INTO addresses VALUES ('extra','box1',1)")
+    con.commit()
+    failed = run(db)
+    assert failed.returncode != 0 and not failed.stdout
+    con.execute("DELETE FROM addresses WHERE address='extra'")
+    con.execute("INSERT INTO addresses VALUES ('archived','box3',1)")
+    con.commit()
     con.execute('DROP TABLE deliveries')
     con.commit()
     failed = run(db)
