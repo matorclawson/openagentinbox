@@ -23,7 +23,7 @@ export function normalizeIdentity(identity, root) {
 
 export function validateQuery(identity, root) {
   const query = identity.split('!').map((part) => part.includes('?') ? part.slice(part.indexOf('?')) : '').join('&');
-  if (query.includes(root)) throw new Error('Raw root in module query');
+  if (new RegExp(escape(root) + '(?=/|[&!|?]|$)').test(query)) throw new Error('Raw root in module query');
   let decoded;
   try { decoded = decodeURIComponent(query); }
   catch { throw new Error('Malformed percent encoding in module query'); }
