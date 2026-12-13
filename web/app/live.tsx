@@ -21,6 +21,7 @@ export type Live = {
   // name, code, expiry, network address, claimed machine, paired client
   pending: [string,string,number,string,string,string][];
   agents: [string,number,string][];
+  agent_mail_times?: [string,number,number][];
   activity: [string,string,number][];
   counters?: [string][];
   mail: [string,string,string,string,string][];

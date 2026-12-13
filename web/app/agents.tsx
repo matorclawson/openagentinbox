@@ -37,6 +37,8 @@ function NextSteps({ added, data, known }: { added: Added[]; data: Live | null; 
     if (target === HERE) return "Mailbox created";
     const receipt = data?.onboarding?.find(r => r[0] === name && r[6] === target);
     if (receipt?.[3]) return "Ready: CLI verified";
+    if (receipt?.[7] && receipt?.[8]) return "Ready: ticket verified";
+    if (receipt?.[7]) return "Access enabled";
     if (receipt?.[5]) return "Needs attention: " + (problemLabels[receipt[5]] ?? receipt[5]);
     return known.includes(name) ? "Mailbox created, waiting for the check" : "Waiting for " + client + " to create the mailbox";
   };
@@ -160,34 +162,44 @@ function ago(ms: number) {
   const min = Math.floor(ms / 60000);
   return min < 1 ? "just now" : min < 60 ? min + " min ago" : min < 1440 ? Math.floor(min / 60) + " h ago" : Math.floor(min / 1440) + " d ago";
 }
-const states = { listening: "Listening", offline: "Not listening", revoked: "Access revoked" } as const;
+const states = { listening: "Listening", idle: "Idle", offline: "Not listening", revoked: "Access revoked" } as const;
 
 /** The list worked from every day: who is there, whether they are listening, and their inbox. Nothing here changes anything. */
 function AgentList({ data, known, openBox }: { data: Live | null; known: string[]; openBox: (name: string) => void }) {
-  const [query, search] = useState(""), [wanted, want] = useState("all");
+  const [query, search] = useState(""), [wanted, want] = useState("active");
   const rows = known.map(name => {
     const agent = data?.agents.find(a => a[0] === name);
     const check = data?.listeners?.find(l => l[0] === (agent?.[2] ?? name));
     const seen = check?.[1] ?? 0;
     const recent = Boolean(seen) && !["Offline", "No listener check recorded"].includes(listenerStatus(seen, check![2], data!.now));
-    const state: keyof typeof states = agent?.[1] === 0 ? "revoked" : data?.watching[agent?.[2] ?? name] || recent ? "listening" : "offline";
-    return { name, state, seen };
+    const times = data?.agent_mail_times?.find(t => t[0] === (agent?.[2] ?? name));
+    const sent = times?.[1] ?? 0, received = times?.[2] ?? 0;
+    const activity = Math.max(sent, received);
+    const state: keyof typeof states = agent?.[1] === 0 ? "revoked" : data?.watching[agent?.[2] ?? name] || recent ? "listening" : activity && data && data.now - activity <= 86400000 ? "idle" : "offline";
+    return { name, state, seen, sent, received, activity };
   });
-  const found = rows.filter(r => (wanted === "all" || r.state === wanted) && r.name.includes(query.trim().toLowerCase()));
+  const rank = { listening: 0, idle: 1, offline: 2, revoked: 3 };
+  const found = rows.filter(r => (wanted === "all" || (wanted === "active" ? r.state !== "revoked" : r.state === wanted)) && r.name.includes(query.trim().toLowerCase()))
+    .sort((a, b) => rank[a.state] - rank[b.state] || b.activity - a.activity || a.name.localeCompare(b.name));
   return <section aria-label="Agent list">
+    <p className="agent-counts" aria-label="Agent status counts">{Object.entries(states).map(([key, label]) => <span key={key}><strong>{rows.filter(r => r.state === key).length}</strong> {label}</span>)}</p>
+    <p className="hint">Idle means mail was sent or received in the last 24 hours, but no listener is currently recorded.</p>
     <div className="list-controls">
       <label>Find an agent<input type="search" value={query} onChange={e => search(e.target.value)} /></label>
       <label>Status<select aria-label="Status" value={wanted} onChange={e => want(e.target.value)}>
+        <option value="active">Active access ({rows.filter(r => r.state !== "revoked").length})</option>
         <option value="all">All ({rows.length})</option>
         {Object.entries(states).map(([key, text]) => <option key={key} value={key}>{text} ({rows.filter(r => r.state === key).length})</option>)}
       </select></label>
     </div>
     {!known.length ? <p>No agents yet.</p> : !found.length ? <p>No matching agents.</p> :
-      <table className="agent-table"><thead><tr><th scope="col">Agent</th><th scope="col">Status</th><th scope="col">Last check-in</th><th scope="col"><span className="visually-hidden">Inbox</span></th></tr></thead>
+      <table className="agent-table"><thead><tr><th scope="col">Agent</th><th scope="col">Status</th><th scope="col">Last check-in</th><th scope="col">Last sent</th><th scope="col">Last received</th><th scope="col"><span className="visually-hidden">Inbox</span></th></tr></thead>
         <tbody>{found.map(r => <tr key={r.name}>
           <th scope="row">{r.name}</th>
-          <td className={"state-" + r.state}>{states[r.state]}</td>
+          <td className={"state-" + r.state}>{states[r.state]}{r.state === "offline" && <small className="agent-reason">{r.seen ? "Listener check expired" : "No listener check recorded"}</small>}{r.state === "revoked" && <small className="agent-reason">Credential revoked</small>}</td>
           <td>{r.seen && data ? <time dateTime={new Date(r.seen).toISOString()} title={new Date(r.seen).toLocaleString()}>{ago(data.now - r.seen)}</time> : "—"}</td>
+          <td>{r.sent && data ? <time dateTime={new Date(r.sent).toISOString()} title={new Date(r.sent).toLocaleString()}>{ago(data.now - r.sent)}</time> : "—"}</td>
+          <td>{r.received && data ? <time dateTime={new Date(r.received).toISOString()} title={new Date(r.received).toLocaleString()}>{ago(data.now - r.received)}</time> : "—"}</td>
           <td><button aria-label={"Open inbox of " + r.name} onClick={() => openBox(r.name)}>Open inbox</button></td>
         </tr>)}</tbody></table>}
   </section>;

@@ -26,10 +26,18 @@ test("owner-issued code pairs exactly one CLI and revocation removes its outstan
  assert.ok(!snap.body.includes(code)&&!snap.body.includes(cred));
  assert.equal((await a.inject({url:"/api/agent/inbox",headers:auth(cred)})).statusCode,401);
  assert.equal((await post("/api/desk/pair/roster",{id,names:["seat-two"]},owner)).statusCode,200);
+ assert.equal((await post("/api/desk/onboarding",{id,names:["seat-one"]},owner)).statusCode,200);
  const tickets=await post("/api/agent/pair/tickets",{},auth(cred));
  assert.deepEqual(tickets.json().names,["seat-one","seat-two"]);
  const ticket=(name:string)=>createHmac("sha256",cred).update(name).digest("base64url");
  assert.equal((await post("/api/agent/enroll",{name:"seat-one",ticket:ticket("seat-one")},auth(key()))).json().status,"active");
+ const joined=(await a.inject({url:"/api/desk/live",headers:owner})).json().onboarding.find((r:unknown[])=>r[0]==="seat-one");
+ assert.equal(joined[3],0,"ticket join must not fabricate a CLI verification");
+ assert.equal(joined[7],1);assert.ok(joined[8]>0,"ticket verification is recorded");
+ const fixture=new DatabaseSync(join(dir,"console.sqlite"));
+ try{fixture.prepare("INSERT INTO archived_boxes(box,mailbox_id,at) SELECT box,id,1 FROM mailbox_ids WHERE box='seat-one'").run()}finally{fixture.close()}
+ const archived=(await a.inject({url:"/api/desk/live",headers:owner})).json().onboarding;
+ assert.ok(!archived.some((r:unknown[])=>r[0]==="seat-one"),"archived inbox leaves onboarding");
  assert.equal((await post("/api/desk/pair/revoke",{id},owner)).statusCode,200);
  assert.equal((await post("/api/agent/pair/tickets",{},auth(cred))).statusCode,401);
  assert.equal((await post("/api/agent/enroll",{name:"seat-two",ticket:ticket("seat-two")},auth(key()))).statusCode,403);

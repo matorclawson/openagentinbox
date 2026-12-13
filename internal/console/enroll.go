@@ -17,6 +17,7 @@ import (
 // time the request is shown.
 const enrollmentSchema = `
 CREATE TABLE IF NOT EXISTS enrollment_requesters(code TEXT PRIMARY KEY, machine TEXT NOT NULL, paired TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS ticket_joins(mailbox TEXT PRIMARY KEY, joined INTEGER NOT NULL);
 CREATE TRIGGER IF NOT EXISTS forget_enrollment_requester AFTER DELETE ON enrollments BEGIN
  DELETE FROM enrollment_requesters WHERE code=OLD.code; END;`
 
@@ -132,6 +133,11 @@ func (s *server) enroll(_ http.ResponseWriter, r *http.Request) (any, error) {
 			return nil, e
 		}
 		if _, e = tx.Exec("INSERT INTO agents VALUES(?,?)", q.Name, key); e != nil {
+			return nil, e
+		}
+		// The ticket was consumed and this mailbox created in the same transaction.
+		// This records ticket verification, not a host CLI verification.
+		if _, e = tx.Exec("INSERT INTO ticket_joins(mailbox,joined) SELECT id,? FROM mailbox_ids WHERE box=?", now(), q.Name); e != nil {
 			return nil, e
 		}
 		if _, e = tx.Exec("DELETE FROM enrollments WHERE name=?", q.Name); e != nil {

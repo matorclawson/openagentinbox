@@ -134,7 +134,7 @@ async function waitForFixture(url, instance, processError) {
     await fleet.route("**/api/desk/live?**", route => route.fulfill({json:{...snapshot,onboarding:receipts}}));
     await fleet.goto(url+"/agents?tab=add");
     const card = fleet.getByRole("region",{name:"Onboarding status"});
-    await card.getByRole("heading",{name:"76 of 76 CLI verified"}).waitFor();
+    await card.getByRole("heading",{name:"76 CLI verified · 0 ticket verified · 0 access enabled"}).waitFor();
     await card.getByText("Mac-mini.local · Authorized by rodadmin",{exact:true}).waitFor();
     if(await card.getByRole("table").count()) throw Error("Healthy receipts must start collapsed");
     await card.getByRole("button",{name:"Browse receipts"}).click();
@@ -149,13 +149,20 @@ async function waitForFixture(url, instance, processError) {
     receipts[1][3]=0; receipts[1][4]=Date.now()+600000; receipts[1][5]="profile-conflict";
     receipts[2][3]=0; receipts[2][4]=Date.now()+600000;
     await fleet.reload();
-    await card.getByRole("heading",{name:"73 of 76 CLI verified"}).waitFor();
+    await card.getByRole("heading",{name:"73 CLI verified · 0 ticket verified · 0 access enabled"}).waitFor();
     await card.getByText("Authorization expired",{exact:true}).waitFor();
     await card.getByText("Profile conflict",{exact:true}).waitFor();
     if(await card.locator("tbody tr").count()!==2) throw Error("Expected attention filter");
     if(await card.evaluate(el=>el.getBoundingClientRect().right>innerWidth || el.scrollWidth>el.clientWidth+1)) throw Error("Mobile receipts overflow");
     await card.getByRole("combobox").selectOption("waiting");
     await card.getByRole("rowheader",{name:"fleet-seat-02"}).waitFor();
+    if (process.env.INBOX_SCREENSHOT_DIR) {
+      await fleet.setViewportSize({width:1440,height:900});
+      await card.getByLabel("Find a seat").fill("");
+      await card.getByRole("combobox").selectOption("all");
+      fs.mkdirSync(process.env.INBOX_SCREENSHOT_DIR, {recursive:true});
+      await fleet.screenshot({path:path.join(process.env.INBOX_SCREENSHOT_DIR,"onboarding-status.png"),fullPage:true});
+    }
     await fleet.close();
     // Removing a silent host from Activity asks first, like every other revocation.
     const silent = await page.context().newPage();
@@ -387,13 +394,37 @@ async function waitForFixture(url, instance, processError) {
     await page.getByText("Token revoked for paste-b",{exact:true}).waitFor();
     // The list is for working from: it finds an agent and opens its inbox, and changes nothing.
     await agentsTab("Agent list");
+    await page.getByLabel("Status",{exact:true}).selectOption("all");
     await page.getByLabel("Find an agent",{exact:true}).fill("paste-b");
-    await page.getByRole("row").filter({hasText:"paste-b"}).getByRole("cell",{name:"Access revoked",exact:true}).waitFor();
+    await page.getByRole("row").filter({hasText:"paste-b"}).getByRole("cell",{name:/Access revoked/}).waitFor();
     if(await page.getByRole("button",{name:/Revoke|Replace/}).count())throw Error("The agent list offers token changes");
     await page.getByLabel("Find an agent",{exact:true}).fill("");
     await page.getByLabel("Status",{exact:true}).selectOption("revoked");
     await page.getByRole("button",{name:"Open inbox of paste-b",exact:true}).waitFor();
     if(await page.getByRole("button",{name:"Open inbox of paste-a",exact:true}).count())throw Error("The status filter did not filter");
+    // A separate, synthetic roster for review captures: seven archived names are
+    // omitted from the live endpoint just as the daemon omits archived mailboxes.
+    if (process.env.INBOX_SCREENSHOT_DIR) {
+      const names = ["architect", "org-ledger-maintainer", "openagentinbox-maintainer", "harnessdoctor-maintainer", "zeoruntime-maintainer", "zeomessenger-maintainer", "nonlinear-maintainer", "org-reviewer-cc", "org-reviewer-cx", "rasa-maintainer", ...Array.from({length:30}, (_, i) => ["atlas", "birch", "cedar", "delta", "ember", "fjord", "grove", "harbor", "iris", "juniper"][i%10] + "-" + ["maintainer", "contributor", "reviewer"][Math.floor(i/10)])];
+      const archived = Array.from({length:7}, (_, i) => "retired-project-" + i);
+      const now = Date.now();
+      const roster = {...snapshot, now, agents:names.map((n,i)=>[n,i<37?1:0,n]), watching:Object.fromEntries(names.slice(0,12).map(n=>[n,true])), listeners:names.slice(0,12).map((n,i)=>[n,now-i*1000,"available"]), agent_mail_times:names.slice(0,30).map((n,i)=>[n,now-i*3600000,now-i*1800000]), onboarding:[], pending:[]};
+      if (archived.some(n => roster.agents.some(a => a[0] === n))) throw Error("Archived fixture leaked into current agents");
+      const review = await page.context().newPage();
+      await review.setViewportSize({width:1440,height:900});
+      await review.route("**/api/desk/live?**", route => route.fulfill({json:roster}));
+      for (const [query, file] of [["", "agent-list"], ["?tab=add", "add-agent"], ["?tab=settings", "settings"]]) {
+        await review.goto(url+"/agents"+query);
+        await review.getByRole("navigation",{name:"Agent pages"}).waitFor();
+        if (!query) {
+          await review.getByRole("button",{name:"Open inbox of architect"}).waitFor();
+          if (await review.getByRole("button",{name:"Open inbox of juniper-reviewer"}).count()) throw Error("Revoked agents must be hidden by default");
+          if (await review.getByRole("button",{name:"Open inbox of retired-project-0"}).count()) throw Error("Archived agents must be hidden");
+        }
+        await review.screenshot({path:path.join(process.env.INBOX_SCREENSHOT_DIR,file+".png"),fullPage:true});
+      }
+      await review.close();
+    }
     for(const name of ["Agent list",/^Add an agent/,/^Settings/]){
       await page.setViewportSize({width:1440,height:900});
       await agentsTab(name);

@@ -47,6 +47,11 @@ test("paired host reconciles a mixed 73-seat roster using direct owner authority
   const auth={authorization:"Bearer "+existing};
   assert.equal((await post("/api/desk/onboarding",{id:pair.id,names},auth)).statusCode,401);
   assert.equal((await post("/api/desk/onboarding",{id:pair.id,names},owner)).json().authorized,73);
+  // A missing CLI profile does not make an existing credential an expired inbox.
+  const beforeWork=(await a.inject({url:"/api/desk/live",headers:owner})).json().onboarding;
+  assert.equal(beforeWork.find((r:unknown[])=>r[0]===names[1])[3],0);
+  assert.equal(beforeWork.find((r:unknown[])=>r[0]===names[1])[7],1);
+  assert.equal(beforeWork.find((r:unknown[])=>r[0]===names[2])[7],0);
   const first=run(["onboard",a.base]);assert.equal(first.status,1,first.stderr);
   const results=first.stdout.trim().split("\n").map(s=>JSON.parse(s));
   assert.equal(results.filter(r=>r.status==="verified").length,72,JSON.stringify(results.slice(0,4)));
