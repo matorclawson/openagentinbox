@@ -58,6 +58,10 @@ mod tests {
             }
         }
         assert!(write(db.to_str().unwrap(), &mut Refuse).is_err());
+        c.execute_batch("DROP TABLE archived_boxes").unwrap();
+        let mut incomplete = Vec::new();
+        assert!(write(db.to_str().unwrap(), &mut incomplete).is_err());
+        assert!(incomplete.is_empty(), "schema failure must not emit a partial roster");
         let missing = dir.join("missing.sqlite");
         assert!(write(missing.to_str().unwrap(), &mut Vec::new()).is_err());
         assert!(!missing.exists());
