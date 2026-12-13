@@ -10,6 +10,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import uuid
 
 daemon, exporter = map(os.path.abspath, sys.argv[1:])
 with tempfile.TemporaryDirectory(prefix='roster-daemon-') as tmp:
@@ -17,16 +18,20 @@ with tempfile.TemporaryDirectory(prefix='roster-daemon-') as tmp:
         sock.bind(('127.0.0.1', 0))
         port = sock.getsockname()[1]
     origin = f'http://127.0.0.1:{port}'
-    env = dict(os.environ, HOME=tmp, INBOX_DATA=tmp, INBOX_UI=tmp,
-               INBOX_PORT=str(port), INBOX_ORIGIN=origin)
+    with open(os.path.join(tmp, 'index.html'), 'w') as ui:
+        ui.write('<title>fixture</title>')
+    instance = str(uuid.uuid4())
+    env = dict(PATH=os.defpath, HOME=tmp, INBOX_DATA=tmp, INBOX_UI=tmp,
+               INBOX_PORT=str(port), INBOX_ORIGIN=origin, INBOX_DEPLOY_INSTANCE=instance)
     proc = subprocess.Popen([daemon, 'serve'], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     try:
         for _ in range(200):
             if proc.poll() is not None:
-                raise RuntimeError('daemon exited before health check')
+                raise RuntimeError('daemon exited before health check: ' + proc.stderr.read().decode(errors='replace'))
             try:
                 with urllib.request.urlopen(origin + '/api/health', timeout=1) as response:
-                    assert response.status == 200
+                    health = json.load(response)
+                    assert (health['product'], health['instance']) == ('openagentinbox', instance)
                 break
             except (OSError, urllib.error.URLError):
                 time.sleep(.05)
