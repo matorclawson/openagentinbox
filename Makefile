@@ -100,6 +100,7 @@ verify-read-service:
 	@cargo --version | grep -Eq '^cargo 1\.100\.0([[:space:]]|$$)' || { echo 'Use Cargo 1.100.0 for the read service gate.' >&2; exit 2; }
 	CARGO_TARGET_DIR="$(CURDIR)/build/read-service" cargo build --manifest-path server/Cargo.toml --locked --offline
 	CARGO_TARGET_DIR="$(CURDIR)/build/read-service" cargo test --manifest-path server/Cargo.toml --locked --offline
+	$(PYTHON) tests/roster-contract.py build/read-service/debug/openagentinbox-read
 	CARGO_TARGET_DIR="$(CURDIR)/build/client-rust" cargo build --manifest-path client/Cargo.toml --locked --offline
 	mkdir -p build/conformance
 	go build -o build/conformance/ ./cmd/openagentinbox-client ./cmd/openagentinboxd
