@@ -18,8 +18,8 @@ pub fn write(path: &str, out: &mut impl Write) -> Result<()> {
         entries.push(json::object(&[("name", json::quote(&name)), ("archived", archived.to_string()), ("credential_enabled", enabled.to_string()), ("last_sent_at", opt(sent)), ("last_received_at", opt(received))]));
     }
     drop(stmt);
-    let agent_count: usize = tx.query_row("SELECT COUNT(*) FROM agents", [], |r| r.get(0))?;
-    if entries.len() != agent_count {
+    let agent_count: i64 = tx.query_row("SELECT COUNT(*) FROM agents", [], |r| r.get(0))?;
+    if i64::try_from(entries.len())? != agent_count {
         return Err("mailbox snapshot has missing or duplicate current addresses".into());
     }
     tx.commit()?;
