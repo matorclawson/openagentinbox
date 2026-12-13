@@ -12,7 +12,7 @@ pub fn write(path: &str, out: &mut impl Write) -> Result<()> {
     c.pragma_update(None, "query_only", true)?;
     let tx = c.transaction()?;
     let generated: String = tx.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')", [], |r| r.get(0))?;
-    let mut stmt = tx.prepare("SELECT a.address, EXISTS(SELECT 1 FROM archived_boxes z WHERE z.box=g.name), g.key IS NOT NULL, strftime('%Y-%m-%dT%H:%M:%fZ',(SELECT MAX(m.created_at) FROM messages m WHERE m.sender=g.name)/1000.0,'unixepoch'), strftime('%Y-%m-%dT%H:%M:%fZ',(SELECT MAX(d.accepted_at) FROM deliveries d WHERE d.seat=g.name)/1000.0,'unixepoch'), (SELECT MAX(m.created_at) FROM messages m WHERE m.sender=g.name), (SELECT MAX(d.accepted_at) FROM deliveries d WHERE d.seat=g.name) FROM agents g JOIN addresses a ON a.box=g.name AND a.current=1 ORDER BY a.address")?;
+    let mut stmt = tx.prepare("SELECT a.address, EXISTS(SELECT 1 FROM archived_boxes z WHERE z.box=g.name), g.key IS NOT NULL, strftime('%Y-%m-%dT%H:%M:%fZ',(SELECT MAX(m.created_at) FROM messages m WHERE m.sender=g.name)/1000.0,'unixepoch'), strftime('%Y-%m-%dT%H:%M:%fZ',(SELECT MAX(d.accepted_at) FROM deliveries d WHERE d.seat=g.name)/1000.0,'unixepoch'), (SELECT MAX(m.created_at) FROM messages m WHERE m.sender=g.name), (SELECT MAX(d.accepted_at) FROM deliveries d WHERE d.seat=g.name) FROM agents g JOIN addresses a ON a.box=g.name AND a.current=1 ORDER BY a.address COLLATE BINARY")?;
     let rows = stmt.query_map([], |r| {
         let name = r.get_ref(0)?.as_str()?;
         if name.len() > MAX_BYTES {
@@ -22,11 +22,16 @@ pub fn write(path: &str, out: &mut impl Write) -> Result<()> {
     })?;
     let mut entries = Vec::new();
     let mut encoded_entries_bytes = 0usize;
+    let mut previous_name: Option<String> = None;
     for row in rows {
         if entries.len() == MAX_ENTRIES {
             return Err("mailbox snapshot exceeds entry limit".into());
         }
         let (name, archived, enabled, sent, received, sent_raw, received_raw) = row?;
+        if previous_name.as_deref() == Some(name.as_str()) {
+            return Err("mailbox snapshot has duplicate current addresses".into());
+        }
+        previous_name = Some(name.clone());
         if (sent_raw.is_some() && sent.is_none()) || (received_raw.is_some() && received.is_none()) {
             return Err("mailbox snapshot contains an unrepresentable event timestamp".into());
         }

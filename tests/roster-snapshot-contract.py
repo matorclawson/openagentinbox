@@ -92,6 +92,16 @@ with tempfile.TemporaryDirectory(prefix="roster-snapshot-") as tmp:
     con.execute("DELETE FROM addresses WHERE address='extra'")
     con.execute("INSERT INTO addresses VALUES ('archived','box3',1)")
     con.commit()
+    # A malformed schema can give two mailboxes the same current address.
+    con.executescript("""
+        ALTER TABLE addresses RENAME TO addresses_original;
+        CREATE TABLE addresses(address TEXT, box TEXT, current INTEGER);
+        INSERT INTO addresses SELECT * FROM addresses_original;
+        UPDATE addresses SET address='renamed' WHERE box='box2';
+    """)
+    failed = run(db)
+    assert failed.returncode != 0 and not failed.stdout
+    con.executescript("DROP TABLE addresses; ALTER TABLE addresses_original RENAME TO addresses;")
     # A legacy or damaged store lacking archive status is not an empty archive.
     con.execute('DROP TABLE archived_boxes')
     con.commit()
