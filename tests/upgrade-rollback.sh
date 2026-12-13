@@ -422,6 +422,11 @@ echo 'upgrade with the unmodified candidate: the host must still upgrade' >&2
 bash "$candidate_installer" --upgrade >&2
 new=$(sed -n 's/^version=//p' "$work/forced/web/deploy/upgrade-native.sh")
 wait_version "$new" || die "unmodified candidate is not serving $new"
+active=$(readlink -f /opt/openagentinbox/active)
+case "$active" in
+  /opt/openagentinbox/releases/"$new".????????) ;;
+  *) die "active release directory does not carry candidate version: $active" ;;
+esac
 login_ok || die 'owner login failed after the real upgrade'
 [[ $(count_matches '/var/lib/openagentinbox/upgrade-snapshots/pre-*.sqlite') -le 3 ]] || die 'old pre-upgrade copies were not pruned to three'
 [[ $(count_matches '/var/lib/openagentinbox/failed-upgrade-*') == 1 ]] || die 'a failed store was removed'
