@@ -35,7 +35,7 @@ with tempfile.TemporaryDirectory(prefix='publisher-') as tmp:
     assert destination.stat().st_mode & 0o777 == 0o640
     # An untrusted or broken exporter cannot fill the destination filesystem.
     producer = directory / 'large-producer'
-    producer.write_text('#!/bin/sh\nexec python3 -c "import sys; sys.stdout.write(\"x\" * (5 * 1024 * 1024))"\n')
+    producer.write_text('#!/bin/sh\nexec python3 -c "import sys; sys.stdout.write(chr(120) * (5 * 1024 * 1024))"\n')
     producer.chmod(0o700)
     before = destination.read_bytes()
     try:
