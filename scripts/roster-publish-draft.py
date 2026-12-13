@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Experimental publisher. Requires a service-owned directory and trusted parent chain."""
+import fcntl
+import json
+import os
+import secrets
+import stat
+import subprocess
+import sys
+
+MAX_BYTES = 4 * 1024 * 1024
+
+
+def publish(binary, database, directory):
+    dfd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    lockfd = None
+    name = None
+    renamed = False
+    try:
+        st = os.fstat(dfd)
+        if st.st_uid != os.geteuid() or st.st_mode & 0o022:
+            raise ValueError('directory must be owned by publisher and not group/world writable')
+        lockfd = os.open('.roster.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600, dir_fd=dfd)
+        st = os.fstat(lockfd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_nlink != 1 or st.st_mode & 0o077:
+            raise ValueError('unsafe lock file')
+        fcntl.flock(lockfd, fcntl.LOCK_EX)
+        name = '.roster.' + secrets.token_hex(16)
+        fd = os.open(name, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW, 0o600, dir_fd=dfd)
+        with os.fdopen(fd, 'w+b') as output:
+            result = subprocess.run([binary, 'roster-snapshot', database], stdout=output, check=False)
+            if result.returncode:
+                raise ValueError('snapshot command failed')
+            output.flush()
+            if os.fstat(output.fileno()).st_size > MAX_BYTES:
+                raise ValueError('snapshot too large')
+            output.seek(0)
+            doc = json.load(output)
+            if not isinstance(doc, dict) or doc.get('schema') != 'openagentinbox.roster/v1' or not isinstance(doc.get('entries'), list):
+                raise ValueError('invalid snapshot envelope')
+            os.fchmod(output.fileno(), 0o640)
+            os.fsync(output.fileno())
+        os.rename(name, 'roster.json', src_dir_fd=dfd, dst_dir_fd=dfd)
+        renamed = True
+        os.fsync(dfd)
+    except Exception as exc:
+        if renamed:
+            raise RuntimeError('published, but directory durability is uncertain') from exc
+        raise
+    finally:
+        if name is not None and not renamed:
+            try:
+                os.unlink(name, dir_fd=dfd)
+            except FileNotFoundError:
+                pass
+        if lockfd is not None:
+            os.close(lockfd)
+        os.close(dfd)
+
+
+if __name__ == '__main__':
+    if len(sys.argv) != 4:
+        sys.exit('usage: roster-publish-draft.py BINARY DATABASE DIRECTORY')
+    publish(*sys.argv[1:])
