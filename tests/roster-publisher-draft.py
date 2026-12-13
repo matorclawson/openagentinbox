@@ -75,3 +75,24 @@ with tempfile.TemporaryDirectory(prefix='publisher-') as tmp:
         except OSError:
             pass
 print('draft publisher smoke checks passed')
+
+# Exercise the publisher's proposed structural rules against shared vectors.
+import base64
+import subprocess
+root = Path(__file__).resolve().parents[1]
+result = subprocess.run(['python3', str(root / 'contracts/roster-v1/vectors.py')], capture_output=True, check=True)
+for line in result.stdout.splitlines():
+    vector = json.loads(line)
+    raw = (base64.b64decode(vector['document_base64']) if 'document_base64' in vector
+           else vector['document'].encode('utf-8'))
+    try:
+        if len(raw) > publisher.MAX_BYTES:
+            raise ValueError('snapshot too large')
+        doc = json.loads(raw.decode('utf-8'), object_pairs_hook=publisher.unique_object,
+                         parse_constant=lambda _: (_ for _ in ()).throw(ValueError('invalid JSON constant')))
+        publisher.validate(doc)
+        valid = True
+    except (ValueError, UnicodeError):
+        valid = False
+    assert valid == vector['valid'], vector['case']
+print('draft publisher vector checks passed')
