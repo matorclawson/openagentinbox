@@ -156,6 +156,13 @@ async function waitForFixture(url, instance, processError) {
     if(await card.evaluate(el=>el.getBoundingClientRect().right>innerWidth || el.scrollWidth>el.clientWidth+1)) throw Error("Mobile receipts overflow");
     await card.getByRole("combobox").selectOption("waiting");
     await card.getByRole("rowheader",{name:"fleet-seat-02"}).waitFor();
+    if (process.env.INBOX_SCREENSHOT_DIR) {
+      await fleet.setViewportSize({width:1440,height:900});
+      await card.getByLabel("Find a seat").fill("");
+      await card.getByRole("combobox").selectOption("all");
+      fs.mkdirSync(process.env.INBOX_SCREENSHOT_DIR, {recursive:true});
+      await fleet.screenshot({path:path.join(process.env.INBOX_SCREENSHOT_DIR,"add-agent.png"),fullPage:true});
+    }
     await fleet.close();
     // Removing a silent host from Activity asks first, like every other revocation.
     const silent = await page.context().newPage();
@@ -397,9 +404,10 @@ async function waitForFixture(url, instance, processError) {
     for(const name of ["Agent list",/^Add an agent/,/^Settings/]){
       await page.setViewportSize({width:1440,height:900});
       await agentsTab(name);
-      if (process.env.INBOX_SCREENSHOT_DIR) {
+      if (process.env.INBOX_SCREENSHOT_DIR && !String(name).includes("Add an agent")) {
         fs.mkdirSync(process.env.INBOX_SCREENSHOT_DIR, { recursive: true });
-        const label = name === "Agent list" ? "agent-list" : String(name).includes("Add an agent") ? "add-agent" : "settings";
+        if (name === "Agent list") await page.getByLabel("Status",{exact:true}).selectOption("all");
+        const label = name === "Agent list" ? "agent-list" : "settings";
         await page.screenshot({path:path.join(process.env.INBOX_SCREENSHOT_DIR, label + ".png"), fullPage:true});
       }
       await page.setViewportSize({width:320,height:900});
