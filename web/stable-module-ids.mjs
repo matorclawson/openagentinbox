@@ -23,8 +23,12 @@ export function normalizeIdentity(identity, root) {
 
 export function validateQuery(identity, root) {
   const query = identity.split('!').map((part) => part.includes('?') ? part.slice(part.indexOf('?')) : '').join('&');
-  if (/%25/i.test(query)) throw new Error('Nested percent encoding in module query');
   if (query.includes(root)) throw new Error('Raw root in module query');
+  let decoded;
+  try { decoded = decodeURIComponent(query); }
+  catch { throw new Error('Malformed percent encoding in module query'); }
+  const { encoded } = rootPatterns(root);
+  if (encoded.test(decoded)) throw new Error('Nested encoded root in module query');
 }
 
 export function stableModuleIds() {

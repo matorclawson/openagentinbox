@@ -15,8 +15,10 @@ test('module identities normalize root without changing sibling or path case', (
 test('loader queries reject raw roots and nested escapes without rejecting subsequent loader paths', () => {
   const root = '/work/Ab/web';
   assert.doesNotThrow(() => validateQuery('loader??rule!'+root+'/module', root));
+  assert.doesNotThrow(() => validateQuery('loader?label=25%25!', root));
   assert.throws(() => validateQuery('loader?file='+root+'/module!', root), /Raw root/);
-  assert.throws(() => validateQuery('loader?file=%252Fwork!', root), /Nested percent/);
+  assert.throws(() => validateQuery('loader?file='+encodeURIComponent(encodeURIComponent(root))+'!', root), /Nested encoded root/);
+  assert.throws(() => validateQuery('loader?file=%zz!', root), /Malformed percent/);
 });
 
 test('webpack hook assigns path-independent IDs and rejects unknown and duplicate IDs', async () => {
