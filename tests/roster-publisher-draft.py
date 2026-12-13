@@ -88,6 +88,7 @@ for line in result.stdout.splitlines():
     try:
         if len(raw) > publisher.MAX_BYTES:
             raise ValueError('snapshot too large')
+        publisher.check_depth(raw)
         doc = json.loads(raw.decode('utf-8'), object_pairs_hook=publisher.unique_object,
                          parse_constant=lambda _: (_ for _ in ()).throw(ValueError('invalid JSON constant')))
         publisher.validate(doc)

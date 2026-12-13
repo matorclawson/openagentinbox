@@ -55,3 +55,7 @@ emit('byte-limit-over-one', doc([], padding='x' * (4 * 1024 * 1024 - len(base.en
 import base64
 bad_utf8 = b'{"schema":"openagentinbox.roster/v1","generated_at":"2026-12-13T20:00:00.000Z","entries":[],"x":"\xff"}'
 print(json.dumps({'case': 'malformed-utf8', 'document_base64': base64.b64encode(bad_utf8).decode('ascii'), 'valid': False, 'now': '2026-12-13T20:00:00.000Z', 'freshness': None}, separators=(',', ':')))
+
+prefix = '{"schema":"openagentinbox.roster/v1","generated_at":"2026-12-13T20:00:00.000Z","entries":[],"extension":'
+emit('nesting-128', prefix + '[' * 127 + '0' + ']' * 127 + '}', True)
+emit('nesting-129', prefix + '[' * 128 + '0' + ']' * 128 + '}', False)

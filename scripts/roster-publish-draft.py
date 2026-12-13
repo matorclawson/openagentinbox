@@ -15,6 +15,28 @@ MAX_BYTES = 4 * 1024 * 1024
 EXPORT_TIMEOUT_SECONDS = 60
 
 
+def check_depth(raw):
+    depth = 0
+    in_string = False
+    escaped = False
+    for byte in raw:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif byte == 0x5c:
+                escaped = True
+            elif byte == 0x22:
+                in_string = False
+        elif byte == 0x22:
+            in_string = True
+        elif byte in (0x7b, 0x5b):
+            depth += 1
+            if depth > 128:
+                raise ValueError('JSON nesting limit exceeded')
+        elif byte in (0x7d, 0x5d):
+            depth -= 1
+
+
 def unique_object(pairs):
     result = {}
     for key, value in pairs:
@@ -86,7 +108,9 @@ def publish(binary, database, directory):
             if os.fstat(output.fileno()).st_size > MAX_BYTES:
                 raise ValueError('snapshot too large')
             output.seek(0)
-            doc = json.load(output, object_pairs_hook=unique_object, parse_constant=lambda _: (_ for _ in ()).throw(ValueError('invalid JSON constant')))
+            raw = output.read()
+            check_depth(raw)
+            doc = json.loads(raw.decode('utf-8'), object_pairs_hook=unique_object, parse_constant=lambda _: (_ for _ in ()).throw(ValueError('invalid JSON constant')))
             validate(doc)
             os.fchmod(output.fileno(), 0o640)
             os.fsync(output.fileno())
