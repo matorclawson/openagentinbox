@@ -20,6 +20,7 @@ test('loader queries reject raw roots and nested escapes without rejecting subse
   assert.throws(() => validateQuery('loader?file='+root+'/module!', root), /Raw root/);
   assert.throws(() => validateQuery('loader?file='+root+'&other=value!', root), /Raw root/);
   assert.throws(() => validateQuery('loader?file='+encodeURIComponent(encodeURIComponent(root))+'!', root), /Nested encoded root/);
+  assert.throws(() => validateQuery('loader?file='+encodeURIComponent(encodeURIComponent(root))+'%22!', root), /Nested encoded root/);
   assert.throws(() => validateQuery('loader?file='+encodeURIComponent(encodeURIComponent(encodeURIComponent(root)))+'!', root), /Nested encoded root/);
   assert.doesNotThrow(() => validateQuery('loader?label=25%25&other=%25C3%25A9!', root));
   assert.doesNotThrow(() => validateQuery('loader?file='+encodeURIComponent(root+'/page')+'&label=25%2525!', root));

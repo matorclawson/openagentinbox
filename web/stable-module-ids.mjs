@@ -10,8 +10,8 @@ export function rootPatterns(root) {
   const pattern = [...root].map((c) => /[A-Za-z0-9_.~-]/.test(c)
     ? `(?:${escape(c)}|%${byte(c.charCodeAt(0))})` : `%${byte(c.charCodeAt(0))}`).join('');
   return {
-    encoded: new RegExp(pattern + '(?=%2[fF]|%22|&|$)', 'g'),
-    literal: new RegExp(escape(root) + '(?=/|[!|?]|$)', 'g'),
+    encoded: new RegExp(pattern + '(?=%2[fF]|%22|["&]|$)', 'g'),
+    literal: new RegExp(escape(root) + '(?=/|["!|?]|$)', 'g'),
   };
 }
 
@@ -23,7 +23,7 @@ export function normalizeIdentity(identity, root) {
 
 export function validateQuery(identity, root) {
   const query = identity.split('!').map((part) => part.includes('?') ? part.slice(part.indexOf('?')) : '').join('&');
-  if (new RegExp(escape(root) + '(?=/|[&!|?]|$)').test(query)) throw new Error('Raw root in module query');
+  if (new RegExp(escape(root) + '(?=/|["&!|?]|$)').test(query)) throw new Error('Raw root in module query');
   let decoded;
   try { decoded = decodeURIComponent(query); }
   catch { throw new Error('Malformed percent encoding in module query'); }
@@ -33,7 +33,7 @@ export function validateQuery(identity, root) {
   // decode is valid, and unrelated UTF-8 escapes need not decode as text.
   // A root decoded by the first pass is expected. Hide those occurrences so
   // subsequent unrelated escapes cannot make them look deeply encoded.
-  const literal = new RegExp(escape(root) + '(?=/|[&!|?]|$)', 'g');
+  const literal = new RegExp(escape(root) + '(?=/|["&!|?]|$)', 'g');
   let marker = '__OAI_DECODED_ROOT__';
   while (decoded.includes(marker)) marker += '_';
   decoded = decoded.replace(literal, () => marker);
