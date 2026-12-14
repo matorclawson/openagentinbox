@@ -66,3 +66,37 @@ func TestClearBoundLateImportSameCountCandidate(t *testing.T) {
 		t.Fatal(before, after)
 	}
 }
+
+// Existing delivery keys do not identify an insertion across prune and import.
+func TestClearCandidateDeliveryKeyReusedAfterPrune(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	row := ImportRow{ID: "m", Sender: "sender", Priority: 1, CreatedMilli: 1, Body: []byte("m"), Deliveries: []ImportDelivery{{Seat: "reader"}}}
+	if _, _, err := s.ImportBatch([]ImportRow{row}); err != nil {
+		t.Fatal(err)
+	}
+	var before int64
+	if err := s.db.QueryRow(`SELECT seq FROM deliveries WHERE seat=?`, "reader").Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.PruneSeat("reader", nil); err != nil || n != 1 {
+		t.Fatalf("prune: %d %v", n, err)
+	}
+	var count int
+	if err := s.db.QueryRow(`SELECT count(*) FROM deliveries WHERE seat=?`, "reader").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("after prune: %d %v", count, err)
+	}
+	if _, _, err := s.ImportBatch([]ImportRow{row}); err != nil {
+		t.Fatal(err)
+	}
+	var after int64
+	if err := s.db.QueryRow(`SELECT seq FROM deliveries WHERE seat=?`, "reader").Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	if before != after {
+		t.Fatalf("delivery key changed: %d -> %d", before, after)
+	}
+}
