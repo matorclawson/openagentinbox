@@ -3,6 +3,7 @@ use crate::{files, text, worker, Result};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 #[allow(dead_code)]
 fn definition(
@@ -87,9 +88,48 @@ fn linux_uninstall_command(id: &str) -> Vec<String> {
         .collect()
 }
 
+// Stops at the first failed command; published definitions remain for retry.
+#[allow(dead_code)]
+fn run_commands(program: &Path, commands: &[Vec<String>]) -> Result<()> {
+    for args in commands {
+        if !Command::new(program).args(args).status()?.success() {
+            return Err(format!("{} failed", program.display()).into());
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn supervisor_stops_after_failure() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!(
+            "oai-supervisor-test-{}",
+            u64::from_le_bytes(files::random().unwrap())
+        ));
+        fs::create_dir(&dir).unwrap();
+        let script = dir.join("manager");
+        let log = dir.join("calls");
+        fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$1\" >> '{}'\n[ \"$1\" != fail ]\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+        let commands = [
+            vec!["first".into()],
+            vec!["fail".into()],
+            vec!["never".into()],
+        ];
+        assert!(run_commands(&script, &commands).is_err());
+        assert_eq!(fs::read_to_string(log).unwrap(), "first\nfail\n");
+        fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn linux_supervisor_order() {
         assert_eq!(
