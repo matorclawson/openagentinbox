@@ -27,7 +27,7 @@ def ignore_sigchld():
     signal.signal(signal.SIGCHLD, signal.SIG_IGN)
 
 process = subprocess.Popen(
-    [sys.argv[1], "--ignored", "--nocapture", "--exact", "tests::inherited_ignored_sigchld_keeps_slot_on_wait_error"],
+    [sys.argv[1], "--ignored", "--nocapture", "--exact", "tests::inherited_ignored_sigchld_observes_wait_outcome"],
     start_new_session=True,
     preexec_fn=ignore_sigchld,
 )

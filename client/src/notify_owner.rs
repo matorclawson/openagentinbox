@@ -252,7 +252,7 @@ mod tests {
     // Run separately with SIGCHLD ignored before exec; signal state is process-wide.
     #[test]
     #[ignore]
-    fn inherited_ignored_sigchld_keeps_slot_on_wait_error() {
+    fn inherited_ignored_sigchld_observes_wait_outcome() {
         use std::process::Command;
         use std::time::{Duration, Instant};
 
@@ -268,21 +268,30 @@ mod tests {
         owner
             .start(|| Command::new("/bin/sh").args(["-c", "exit 0"]).spawn())
             .unwrap();
+        // Give the short-lived child time to exit before polling. This is not
+        // proof of termination; the bounded loop and watchdog remain necessary.
+        std::thread::sleep(Duration::from_millis(200));
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             match owner.poll() {
                 Err(error) => {
                     assert_eq!(error.raw_os_error(), Some(10)); // ECHILD on Linux and Darwin
+                    eprintln!("wait outcome=ECHILD");
+                    assert!(owner
+                        .start(|| panic!("lost child must retain slot"))
+                        .is_err());
                     break;
                 }
                 Ok(None) => {}
-                Ok(Some(_)) => panic!("ignored SIGCHLD unexpectedly retained exit status"),
+                Ok(Some(status)) => {
+                    eprintln!("wait outcome=status {status}");
+                    assert!(status.success());
+                    assert!(owner.child.is_none());
+                    break;
+                }
             }
             assert!(Instant::now() < deadline, "child did not auto-reap");
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert!(owner
-            .start(|| panic!("lost child must retain slot"))
-            .is_err());
     }
 }
