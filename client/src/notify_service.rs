@@ -72,6 +72,26 @@ fn write_service(path: &Path, body: &str) -> Result<()> {
 mod tests {
     use super::*;
     #[test]
+    fn publication_preserves_unrecognized_definition() {
+        let dir = std::env::temp_dir().join(format!(
+            "oai-notify-test-{}",
+            u64::from_le_bytes(files::random().unwrap())
+        ));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("example.service");
+        let recognized = "Description=OpenAgentInbox mail wake service\n";
+        write_service(&path, recognized).unwrap();
+        write_service(&path, &format!("{recognized}updated\n")).unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!("{recognized}updated\n")
+        );
+        fs::write(&path, "foreign\n").unwrap();
+        assert!(write_service(&path, recognized).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "foreign\n");
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn service_definitions_and_label_validation() {
         let home = Path::new("/home/a & b");
         let (id, path, body) = definition("linux", home, "/opt/a $%/client", "Example").unwrap();
