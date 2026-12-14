@@ -12,6 +12,10 @@ pub fn write(path: &str, out: &mut impl Write) -> Result<()> {
     c.pragma_update(None, "query_only", true)?;
     let tx = c.transaction()?;
     let generated: String = tx.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')", [], |r| r.get(0))?;
+    let invalid_archive: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM archived_boxes z LEFT JOIN mailbox_ids i ON i.box=z.box LEFT JOIN agents g ON g.name=z.box WHERE i.id IS NULL OR i.id != z.mailbox_id OR g.name IS NULL)", [], |r| r.get(0))?;
+    if invalid_archive {
+        return Err("mailbox snapshot has inconsistent archive identity".into());
+    }
     let mut stmt = tx.prepare("SELECT a.address, EXISTS(SELECT 1 FROM archived_boxes z WHERE z.box=g.name), g.key IS NOT NULL, strftime('%Y-%m-%dT%H:%M:%fZ',(SELECT MAX(m.created_at) FROM messages m WHERE m.sender=g.name)/1000.0,'unixepoch'), strftime('%Y-%m-%dT%H:%M:%fZ',(SELECT MAX(d.accepted_at) FROM deliveries d WHERE d.seat=g.name)/1000.0,'unixepoch'), (SELECT MAX(m.created_at) FROM messages m WHERE m.sender=g.name), (SELECT MAX(d.accepted_at) FROM deliveries d WHERE d.seat=g.name) FROM agents g JOIN addresses a ON a.box=g.name AND a.current=1 ORDER BY a.address COLLATE BINARY")?;
     let rows = stmt.query_map([], |r| {
         let name = r.get_ref(0)?.as_str()?;

@@ -16,12 +16,14 @@ with tempfile.TemporaryDirectory(prefix='roster-cost-') as tmp:
         PRAGMA journal_mode=WAL;
         CREATE TABLE agents(name TEXT PRIMARY KEY, key TEXT);
         CREATE TABLE addresses(address TEXT PRIMARY KEY, box TEXT, current INTEGER);
-        CREATE TABLE archived_boxes(box TEXT PRIMARY KEY);
+        CREATE TABLE mailbox_ids(box TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE);
+        CREATE TABLE archived_boxes(box TEXT PRIMARY KEY, mailbox_id TEXT NOT NULL);
         CREATE TABLE messages(seq INTEGER PRIMARY KEY, sender TEXT, created_at INTEGER);
         CREATE INDEX messages_sender_created ON messages(sender, created_at);
         CREATE TABLE deliveries(seat TEXT, seq INTEGER, accepted_at INTEGER, PRIMARY KEY(seat, seq));
     ''')
     con.executemany('INSERT INTO agents VALUES (?, ?)', ((f'box{i:03}', 'key') for i in range(100)))
+    con.executemany('INSERT INTO mailbox_ids VALUES (?, ?)', ((f'box{i:03}', f'id{i:03}') for i in range(100)))
     con.executemany('INSERT INTO addresses VALUES (?, ?, 1)', ((f'box{i:03}', f'box{i:03}') for i in range(100)))
     # One large mailbox and 99 small ones; timestamps are synthetic milliseconds.
     con.executemany('INSERT INTO deliveries VALUES (?, ?, ?)', (('box000', i, 1700000000000+i) for i in range(1000000)))

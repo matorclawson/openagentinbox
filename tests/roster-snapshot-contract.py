@@ -16,12 +16,14 @@ with tempfile.TemporaryDirectory(prefix="roster-snapshot-") as tmp:
         PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
         CREATE TABLE agents(name TEXT PRIMARY KEY, key TEXT);
         CREATE TABLE addresses(address TEXT PRIMARY KEY, box TEXT, current INTEGER);
-        CREATE TABLE archived_boxes(box TEXT PRIMARY KEY);
+        CREATE TABLE mailbox_ids(box TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE);
+        CREATE TABLE archived_boxes(box TEXT PRIMARY KEY, mailbox_id TEXT NOT NULL);
         CREATE TABLE messages(seq INTEGER PRIMARY KEY, sender TEXT, created_at INTEGER);
         CREATE TABLE deliveries(seat TEXT, seq INTEGER, accepted_at INTEGER, created_milli INTEGER);
         INSERT INTO agents VALUES ('box1','key'),('box2',NULL),('box3','key');
         INSERT INTO addresses VALUES ('old','box1',0),('renamed','box1',1),('revoked','box2',1),('archived','box3',1);
-        INSERT INTO archived_boxes VALUES ('box3');
+        INSERT INTO mailbox_ids VALUES ('box1','id1'),('box2','id2'),('box3','id3');
+        INSERT INTO archived_boxes VALUES ('box3','id3');
         INSERT INTO messages VALUES (1,'box1',1700000000000),(2,'box2',1700000001000);
         INSERT INTO deliveries (seat,seq,accepted_at) VALUES ('box1',2,1700000002000);
     """)
@@ -115,12 +117,19 @@ with tempfile.TemporaryDirectory(prefix="roster-snapshot-") as tmp:
     assert ordered.returncode == 0, ordered.stderr.decode(errors='replace')
     assert [e['name'] for e in json.loads(ordered.stdout)['entries']] == ['ALPHA', 'Beta', 'alpha']
     con.executescript("DROP TABLE addresses; ALTER TABLE addresses_original RENAME TO addresses;")
+    # A retained archive row with a different stable identity is inconsistent.
+    con.execute("UPDATE archived_boxes SET mailbox_id='wrong' WHERE box='box3'")
+    con.commit()
+    failed = run(db)
+    assert failed.returncode != 0 and not failed.stdout
+    con.execute("UPDATE archived_boxes SET mailbox_id='id3' WHERE box='box3'")
+    con.commit()
     # A legacy or damaged store lacking archive status is not an empty archive.
     con.execute('DROP TABLE archived_boxes')
     con.commit()
     failed = run(db)
     assert failed.returncode != 0 and not failed.stdout
-    con.execute('CREATE TABLE archived_boxes(box TEXT PRIMARY KEY)')
+    con.execute('CREATE TABLE archived_boxes(box TEXT PRIMARY KEY, mailbox_id TEXT NOT NULL)')
     con.commit()
     con.execute('DROP TABLE deliveries')
     con.commit()

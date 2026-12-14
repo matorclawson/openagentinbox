@@ -22,8 +22,10 @@ func main() {
 	}
 	_, err = s.Writer().Exec(`CREATE TABLE agents(name TEXT PRIMARY KEY, key TEXT);
 CREATE TABLE addresses(address TEXT PRIMARY KEY, box TEXT, current INTEGER);
-CREATE TABLE archived_boxes(box TEXT PRIMARY KEY);
+CREATE TABLE mailbox_ids(box TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE);
+CREATE TABLE archived_boxes(box TEXT PRIMARY KEY, mailbox_id TEXT NOT NULL);
 INSERT INTO agents VALUES ('sender','key'),('recipient','key');
+INSERT INTO mailbox_ids VALUES ('sender','id-sender'),('recipient','id-recipient');
 INSERT INTO addresses VALUES ('sender','sender',1),('recipient','recipient',1);`)
 	if err != nil {
 		log.Fatal(err)

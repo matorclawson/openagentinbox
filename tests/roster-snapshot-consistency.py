@@ -16,10 +16,12 @@ with tempfile.TemporaryDirectory(prefix='roster-consistency-') as tmp:
         PRAGMA journal_mode=WAL;
         CREATE TABLE agents(name TEXT PRIMARY KEY, key TEXT);
         CREATE TABLE addresses(address TEXT PRIMARY KEY, box TEXT, current INTEGER);
-        CREATE TABLE archived_boxes(box TEXT PRIMARY KEY);
+        CREATE TABLE mailbox_ids(box TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE);
+        CREATE TABLE archived_boxes(box TEXT PRIMARY KEY, mailbox_id TEXT NOT NULL);
         CREATE TABLE messages(seq INTEGER PRIMARY KEY, sender TEXT, created_at INTEGER);
         CREATE TABLE deliveries(seat TEXT, seq INTEGER, accepted_at INTEGER);
         INSERT INTO agents VALUES ('alpha',NULL),('beta',NULL);
+        INSERT INTO mailbox_ids VALUES ('alpha','id-alpha'),('beta','id-beta');
         INSERT INTO addresses VALUES ('alpha','alpha',1),('beta','beta',1);
     ''')
     con.commit()
@@ -36,7 +38,7 @@ with tempfile.TemporaryDirectory(prefix='roster-consistency-') as tmp:
                     with c:
                         c.execute('UPDATE agents SET key=?', ('key' if enabled else None,))
                         if enabled:
-                            c.execute("INSERT INTO archived_boxes VALUES ('alpha'),('beta')")
+                            c.execute("INSERT INTO archived_boxes VALUES ('alpha','id-alpha'),('beta','id-beta')")
                         else:
                             c.execute('DELETE FROM archived_boxes')
                     commits.append(enabled)
