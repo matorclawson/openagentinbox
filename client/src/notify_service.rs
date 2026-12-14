@@ -123,12 +123,40 @@ fn retry_bootstrap(
     }
 }
 
-// Stops at the first failed command; published definitions remain for retry.
+// Stops on the first failed command or cancellation; published definitions remain.
+// Only the direct child is terminated, not any descendants it may create.
 #[allow(dead_code)]
-fn run_commands(program: &Path, commands: &[Vec<String>]) -> Result<()> {
+fn run_commands(
+    program: &Path,
+    commands: &[Vec<String>],
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> Result<()> {
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
     for args in commands {
-        if !Command::new(program).args(args).status()?.success() {
-            return Err(format!("{} failed", program.display()).into());
+        if cancelled.load(Ordering::SeqCst) {
+            return Err("supervisor command cancelled".into());
+        }
+        let mut child = Command::new(program).args(args).spawn()?;
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) if status.success() => break,
+                Ok(Some(_)) => return Err(format!("{} failed", program.display()).into()),
+                Ok(None) => {}
+                Err(e) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(e.into());
+                }
+            }
+            if cancelled.load(Ordering::SeqCst) {
+                let killed = child.kill();
+                let waited = child.wait();
+                killed?;
+                waited?;
+                return Err("supervisor command cancelled".into());
+            }
+            std::thread::sleep(Duration::from_millis(50));
         }
     }
     Ok(())
@@ -171,6 +199,31 @@ mod tests {
         );
     }
     #[test]
+    fn supervisor_cancels_running_child() {
+        use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+        use std::time::{Duration, Instant};
+        let dir = std::env::temp_dir().join(format!("oai-cancel-test-{}", u64::from_le_bytes(files::random().unwrap())));
+        fs::create_dir(&dir).unwrap();
+        let marker = dir.join("started");
+        let later = dir.join("later");
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = stop.clone();
+        let commands = vec![
+            vec!["-c".into(), format!("printf started > '{}'; exec /bin/sleep 30", marker.display())],
+            vec!["-c".into(), format!("printf later > '{}'", later.display())],
+        ];
+        let thread = std::thread::spawn(move || run_commands(Path::new("/bin/sh"), &commands, &flag));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !marker.exists() && Instant::now() < deadline { std::thread::sleep(Duration::from_millis(10)); }
+        let started = marker.exists();
+        stop.store(true, Ordering::SeqCst);
+        let result = thread.join().unwrap();
+        assert!(started);
+        assert!(result.is_err());
+        assert!(!later.exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn supervisor_stops_after_failure() {
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!(
@@ -194,7 +247,7 @@ mod tests {
             vec!["fail".into()],
             vec!["never".into()],
         ];
-        assert!(run_commands(&script, &commands).is_err());
+        assert!(run_commands(&script, &commands, &std::sync::atomic::AtomicBool::new(false)).is_err());
         assert_eq!(fs::read_to_string(log).unwrap(), "first\nfail\n");
         fs::remove_dir_all(dir).unwrap();
     }
