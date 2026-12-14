@@ -1,5 +1,37 @@
 //! Experimental direct-child ownership; not connected to the CLI.
 use std::io;
+use std::time::Duration;
+
+// Experimental scheduling component only; callers supply monotonic elapsed time.
+struct DrainSchedule {
+    next_poll: Option<Duration>,
+    next_kill: Option<Duration>,
+}
+
+impl DrainSchedule {
+    fn new(now: Duration) -> Self {
+        Self {
+            next_poll: Some(now),
+            next_kill: Some(now),
+        }
+    }
+
+    fn poll_due(&mut self, now: Duration) -> bool {
+        if self.next_poll.is_none_or(|deadline| now < deadline) {
+            return false;
+        }
+        self.next_poll = now.checked_add(Duration::from_millis(100));
+        true
+    }
+
+    fn kill_due(&mut self, now: Duration) -> bool {
+        if self.next_kill.is_none_or(|deadline| now < deadline) {
+            return false;
+        }
+        self.next_kill = now.checked_add(Duration::from_secs(1));
+        true
+    }
+}
 
 trait ChildHandle {
     type Exit;
@@ -127,6 +159,24 @@ mod tests {
     struct Fake {
         kills: Arc<AtomicUsize>,
         results: VecDeque<io::Result<Option<i32>>>,
+    }
+
+    #[test]
+    fn drain_schedule_rate_limits_independent_actions() {
+        let mut schedule = DrainSchedule::new(Duration::ZERO);
+        assert!(schedule.poll_due(Duration::ZERO));
+        assert!(schedule.kill_due(Duration::ZERO));
+        assert!(!schedule.poll_due(Duration::from_millis(99)));
+        assert!(!schedule.kill_due(Duration::from_millis(999)));
+        assert!(schedule.poll_due(Duration::from_millis(100)));
+        assert!(!schedule.kill_due(Duration::from_millis(100)));
+        assert!(schedule.kill_due(Duration::from_secs(1)));
+        assert!(!schedule.kill_due(Duration::from_secs(1)));
+        let mut overflow = DrainSchedule::new(Duration::MAX);
+        assert!(overflow.poll_due(Duration::MAX));
+        assert!(!overflow.poll_due(Duration::MAX));
+        assert!(overflow.kill_due(Duration::MAX));
+        assert!(!overflow.kill_due(Duration::MAX));
     }
     impl ChildHandle for Fake {
         type Exit = i32;
