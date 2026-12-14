@@ -7,6 +7,18 @@ trait ChildHandle {
     fn poll(&mut self) -> io::Result<Option<Self::Exit>>;
 }
 
+impl ChildHandle for std::process::Child {
+    type Exit = std::process::ExitStatus;
+
+    fn terminate(&mut self) -> io::Result<()> {
+        self.kill()
+    }
+
+    fn poll(&mut self) -> io::Result<Option<Self::Exit>> {
+        self.try_wait()
+    }
+}
+
 /// A single occupied slot provides backpressure until a poll proves reaping.
 struct Owner<C> {
     child: Option<C>,
