@@ -256,6 +256,18 @@ mod tests {
         use std::process::Command;
         use std::time::{Duration, Instant};
 
+        #[cfg(target_os = "macos")]
+        const SIGCHLD: i32 = 20;
+        #[cfg(target_os = "linux")]
+        const SIGCHLD: i32 = 17;
+        unsafe extern "C" {
+            fn signal(sig: i32, handler: usize) -> usize;
+        }
+        // This test runs in its own process. Capture the inherited disposition
+        // before asserting anything about the subsequent wait behavior.
+        let previous = unsafe { signal(SIGCHLD, 1) };
+        assert_eq!(previous, 1, "SIGCHLD was not ignored at test entry");
+
         let mut owner = Owner::new();
         owner
             .start(|| Command::new("/bin/sh").args(["-c", "exit 0"]).spawn())
