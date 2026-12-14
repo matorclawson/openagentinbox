@@ -40,3 +40,40 @@ func TestWriterPoolWaitCancellationAudit(t *testing.T) {
 		t.Fatalf("writer unavailable after release: %v", err)
 	}
 }
+
+// This characterizes a context deadline while another connection owns the
+// SQLite write lock. It reports duration; it does not assert a hard bound.
+func TestWriterSQLiteLockWaitCancellationAudit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lock.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	other, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	tx, err := other.Writer().Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err = s.Writer().ExecContext(ctx, "UPDATE deliveries SET noticed_at=1 WHERE seat='missing'")
+	t.Logf("contended operation: elapsed=%s err=%v", time.Since(start), err)
+	if err == nil {
+		t.Fatal("contended write unexpectedly succeeded")
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel2()
+	if _, err := s.Writer().ExecContext(ctx2, "UPDATE deliveries SET noticed_at=1 WHERE seat='missing'"); err != nil {
+		t.Fatalf("write after lock release: %v", err)
+	}
+}
