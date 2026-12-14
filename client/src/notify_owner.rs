@@ -219,7 +219,7 @@ impl<C: ChildHandle> DrainDriver<C> {
         mut now: impl FnMut() -> Duration,
         mut wait: impl FnMut(),
         mut report_pending: impl FnMut(Option<&str>, Option<&str>),
-        mut report_lost: impl FnMut(),
+        mut report_lost: impl FnMut(Option<&str>, Option<&str>),
     ) -> Option<C::Exit> {
         let mut reported_lost = false;
         let mut reported_pending = false;
@@ -230,7 +230,7 @@ impl<C: ChildHandle> DrainDriver<C> {
                 DrainStep::Empty => return None,
                 DrainStep::Reaped(exit) => return Some(exit),
                 DrainStep::Lost if !reported_lost => {
-                    report_lost();
+                    report_lost(self.first_error.as_deref(), self.latest_error.as_deref());
                     reported_lost = true;
                 }
                 DrainStep::Pending { .. }
@@ -437,7 +437,7 @@ mod tests {
                 || time.get(),
                 || time.set(time.get() + Duration::from_millis(100)),
                 |_, _| panic!("unexpected pending report"),
-                || panic!("unexpected ownership loss"),
+                |_, _| panic!("unexpected ownership loss"),
             ),
             Some(7)
         );
@@ -467,7 +467,11 @@ mod tests {
                     }
                 },
                 |_, _| panic!("unexpected pending report"),
-                || reports.set(reports.get() + 1),
+                |first, latest| {
+                    assert!(first.unwrap().starts_with("terminate:"));
+                    assert!(latest.unwrap().starts_with("poll:"));
+                    reports.set(reports.get() + 1);
+                },
             );
         }));
         assert!(stopped.is_err());
@@ -510,7 +514,7 @@ mod tests {
                     assert!(latest.unwrap().contains("kill failed"));
                     reports.set(reports.get() + 1);
                 },
-                || panic!("unexpected ownership loss"),
+                |_, _| panic!("unexpected ownership loss"),
             ),
             Some(0)
         );
