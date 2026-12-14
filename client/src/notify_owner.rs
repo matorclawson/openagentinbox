@@ -532,6 +532,29 @@ mod tests {
     }
 
     #[test]
+    fn caller_retains_child_when_cancellation_arrives_inside_spawn() {
+        use std::sync::atomic::AtomicBool;
+
+        let cancelled = AtomicBool::new(false);
+        let kills = Arc::new(AtomicUsize::new(0));
+        let mut owner = Owner::new();
+        owner.start(|| {
+            cancelled.store(true, Ordering::SeqCst);
+            Ok(Fake {
+                kills: kills.clone(),
+                results: VecDeque::from([Ok(None), Ok(Some(0))]),
+            })
+        }).unwrap();
+        assert!(cancelled.load(Ordering::SeqCst));
+        assert!(owner.child.is_some());
+        assert!(owner.terminate().is_err());
+        assert_eq!(kills.load(Ordering::SeqCst), 1);
+        assert_eq!(owner.poll().unwrap(), None);
+        assert_eq!(owner.start(|| panic!("slot must remain occupied")).unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(owner.poll().unwrap(), Some(0));
+    }
+
+    #[test]
     fn failed_cleanup_keeps_slot_until_reaped() {
         let kills = Arc::new(AtomicUsize::new(0));
         let mut owner = Owner::new();
