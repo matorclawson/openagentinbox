@@ -124,6 +124,18 @@ with tempfile.TemporaryDirectory(prefix="roster-snapshot-") as tmp:
     assert failed.returncode != 0 and not failed.stdout
     con.execute("UPDATE archived_boxes SET mailbox_id='id3' WHERE box='box3'")
     con.commit()
+    # An archive record cannot name a missing agent or missing stable identity.
+    con.execute("INSERT INTO archived_boxes VALUES ('ghost', 'id-ghost')")
+    con.commit()
+    failed = run(db)
+    assert failed.returncode != 0 and not failed.stdout
+    con.execute("DELETE FROM archived_boxes WHERE box='ghost'")
+    con.execute("DELETE FROM mailbox_ids WHERE box='box3'")
+    con.commit()
+    failed = run(db)
+    assert failed.returncode != 0 and not failed.stdout
+    con.execute("INSERT INTO mailbox_ids VALUES ('box3', 'id3')")
+    con.commit()
     # A malformed schema may permit NULL even though the daemon schema does not.
     con.executescript("""
         ALTER TABLE archived_boxes RENAME TO archived_original;
