@@ -1,6 +1,9 @@
 package console
 
 import (
+	"errors"
+
+	"modernc.org/sqlite"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -110,12 +113,18 @@ func TestMailboxIdentityRetainedRowsPreventDirectRecreation(t *testing.T) {
 	if n, err := res.RowsAffected(); err != nil || n != 1 {
 		t.Fatalf("delete rows=%d err=%v", n, err)
 	}
-	if _, err := tx.Exec("INSERT INTO agents VALUES('retired', ?)", hash(token())); err == nil {
-		t.Fatal("recreation succeeded with retained identity and address")
+	_, err = tx.Exec("INSERT INTO agents VALUES('retired', ?)", hash(token()))
+	var sqliteErr *sqlite.Error
+	if !errors.As(err, &sqliteErr) || sqliteErr.Code()&255 != 19 || !strings.Contains(err.Error(), "mailbox_ids.box") {
+		t.Fatalf("expected retained mailbox identity constraint, got %v", err)
 	}
 	var id string
 	if err := tx.QueryRow("SELECT id FROM mailbox_ids WHERE box='retired'").Scan(&id); err != nil || id != original {
 		t.Fatalf("identity after failed insert: id=%q err=%v", id, err)
+	}
+	var addresses int
+	if err := tx.QueryRow("SELECT count(*) FROM addresses WHERE box='retired' AND address='retired' AND current=1").Scan(&addresses); err != nil || addresses != 1 {
+		t.Fatalf("address after failed insert: count=%d err=%v", addresses, err)
 	}
 	var agents int
 	if err := tx.QueryRow("SELECT count(*) FROM agents WHERE name='retired'").Scan(&agents); err != nil || agents != 0 {
