@@ -8,6 +8,7 @@ mod http;
 mod json;
 mod mcp;
 mod notify;
+mod notify_service;
 mod onboard;
 mod serve_command;
 mod supervise;
@@ -16,7 +17,6 @@ mod tmux;
 mod watch;
 #[allow(dead_code)]
 mod worker;
-mod notify_service;
 
 use files::Profile;
 use std::ffi::OsString;
@@ -244,7 +244,11 @@ fn service_supervise(home: &std::path::Path, a: &[&str], stop: &Stop) -> Result<
 enum ParsedCommand {
     Version,
     Help,
-    Command { words: Vec<String>, home: PathBuf, offset: usize },
+    Command {
+        words: Vec<String>,
+        home: PathBuf,
+        offset: usize,
+    },
 }
 
 impl ParsedCommand {
@@ -252,7 +256,12 @@ impl ParsedCommand {
     // cannot select the lifecycle policy.
     #[allow(dead_code)]
     fn lifecycle(&self) -> bool {
-        let Self::Command { words, offset: 0, .. } = self else { return false };
+        let Self::Command {
+            words, offset: 0, ..
+        } = self
+        else {
+            return false;
+        };
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
         matches!(words.as_slice(), ["notify", "serve", rest @ ..]
             if matches!(serve_command::classify(rest),
@@ -261,10 +270,20 @@ impl ParsedCommand {
 }
 
 fn parse_command(arguments: &[OsString], home: Option<OsString>) -> Result<ParsedCommand> {
-    let words: Vec<String> = arguments.iter().map(|s| s.to_string_lossy().into_owned()).collect();
-    if words == ["version"] { return Ok(ParsedCommand::Version); }
-    if words.first().is_none_or(|w| w == "help") { return Ok(ParsedCommand::Help); }
-    let home = home.filter(|h| !h.is_empty()).map(PathBuf::from).ok_or("$HOME is not defined")?;
+    let words: Vec<String> = arguments
+        .iter()
+        .map(|s| s.to_string_lossy().into_owned())
+        .collect();
+    if words == ["version"] {
+        return Ok(ParsedCommand::Version);
+    }
+    if words.first().is_none_or(|w| w == "help") {
+        return Ok(ParsedCommand::Help);
+    }
+    let home = home
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+        .ok_or("$HOME is not defined")?;
     let offset = if words[0] == "--seat" {
         if words.len() < 3 || !text::safe_name(&words[1]) {
             return Err("expected --seat NAME and a seat command".into());
@@ -273,22 +292,43 @@ fn parse_command(arguments: &[OsString], home: Option<OsString>) -> Result<Parse
             return Err("expected a seat command".into());
         }
         2
-    } else { 0 };
-    Ok(ParsedCommand::Command { words, home, offset })
+    } else {
+        0
+    };
+    Ok(ParsedCommand::Command {
+        words,
+        home,
+        offset,
+    })
 }
 
 fn run(arguments: Vec<OsString>, parsed: ParsedCommand, stop: &Stop) -> Result<()> {
     let (words, home, offset) = match parsed {
-        ParsedCommand::Version => { println!("{}", VERSION.trim()); return Ok(()); }
-        ParsedCommand::Help => { println!("{USAGE}"); return Ok(()); }
-        ParsedCommand::Command { words, home, offset } => (words, home, offset),
+        ParsedCommand::Version => {
+            println!("{}", VERSION.trim());
+            return Ok(());
+        }
+        ParsedCommand::Help => {
+            println!("{USAGE}");
+            return Ok(());
+        }
+        ParsedCommand::Command {
+            words,
+            home,
+            offset,
+        } => (words, home, offset),
     };
     let seat = if offset == 0 { "" } else { words[1].as_str() };
     let path = if offset == 0 {
-        std::env::var_os("OPENAGENTINBOX_PROFILE").filter(|p| !p.is_empty())
-            .map_or_else(|| home.join(".config/openagentinbox/agent.json"), PathBuf::from)
+        std::env::var_os("OPENAGENTINBOX_PROFILE")
+            .filter(|p| !p.is_empty())
+            .map_or_else(
+                || home.join(".config/openagentinbox/agent.json"),
+                PathBuf::from,
+            )
     } else {
-        home.join(".config/openagentinbox/seats").join(format!("{seat}.json"))
+        home.join(".config/openagentinbox/seats")
+            .join(format!("{seat}.json"))
     };
     let words: Vec<&str> = words[offset..].iter().map(String::as_str).collect();
     let command = words[0];
@@ -541,7 +581,10 @@ mod command_parse_tests {
     use std::os::unix::ffi::OsStringExt;
 
     fn parse(args: &[&str], home: bool) -> Result<ParsedCommand> {
-        parse_command(&args.iter().map(OsString::from).collect::<Vec<_>>(), home.then(|| OsString::from("/home/test")))
+        parse_command(
+            &args.iter().map(OsString::from).collect::<Vec<_>>(),
+            home.then(|| OsString::from("/home/test")),
+        )
     }
 
     #[test]
@@ -554,15 +597,40 @@ mod command_parse_tests {
             (&["notify", "serve", "status"][..], false),
             (&["notify", "serve", "refresh", "x"][..], false),
             (&["notify", "serve", "install", "x", "y"][..], false),
-            (&["--seat", "alice", "notify", "serve", "refresh"][..], false),
-            (&["notify", "--seat", "alice", "serve", "refresh"][..], false),
-        ] { assert_eq!(parse(args, true).unwrap().lifecycle(), expected, "{args:?}"); }
+            (
+                &["--seat", "alice", "notify", "serve", "refresh"][..],
+                false,
+            ),
+            (
+                &["notify", "--seat", "alice", "serve", "refresh"][..],
+                false,
+            ),
+        ] {
+            assert_eq!(parse(args, true).unwrap().lifecycle(), expected, "{args:?}");
+        }
         assert!(parse(&["--seat", "../bad", "notify"], true).is_err());
         assert!(parse(&["--seat", "alice", "bogus"], true).is_err());
-        assert_eq!(parse(&["--seat", "../bad", "notify"], false).unwrap_err().to_string(), "$HOME is not defined");
-        assert!(matches!(parse(&["version"], false).unwrap(), ParsedCommand::Version));
-        assert!(matches!(parse(&["help", "extra"], false).unwrap(), ParsedCommand::Help));
-        let args = vec![OsString::from("notify"), OsString::from("serve"), OsString::from_vec(vec![0xff])];
-        assert!(!parse_command(&args, Some(OsString::from("/home/test"))).unwrap().lifecycle());
+        assert_eq!(
+            parse(&["--seat", "../bad", "notify"], false)
+                .unwrap_err()
+                .to_string(),
+            "$HOME is not defined"
+        );
+        assert!(matches!(
+            parse(&["version"], false).unwrap(),
+            ParsedCommand::Version
+        ));
+        assert!(matches!(
+            parse(&["help", "extra"], false).unwrap(),
+            ParsedCommand::Help
+        ));
+        let args = vec![
+            OsString::from("notify"),
+            OsString::from("serve"),
+            OsString::from_vec(vec![0xff]),
+        ];
+        assert!(!parse_command(&args, Some(OsString::from("/home/test")))
+            .unwrap()
+            .lifecycle());
     }
 }
