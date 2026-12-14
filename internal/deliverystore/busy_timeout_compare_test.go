@@ -2,10 +2,13 @@ package deliverystore
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"modernc.org/sqlite"
 )
 
 // Characterizes lock waits; elapsed times are observations, not hard bounds.
@@ -53,6 +56,10 @@ func TestSQLiteBusyTimeoutComparisonAudit(t *testing.T) {
 				t.Logf("effective=%d elapsed=%s err=%v context=%v", effective, elapsed, err, ctxErr)
 				if err == nil {
 					t.Fatal("contended update unexpectedly succeeded")
+				}
+				var sqliteErr *sqlite.Error
+				if !errors.Is(err, context.DeadlineExceeded) && !(errors.As(err, &sqliteErr) && sqliteErr.Code()&0xff == 5) {
+					t.Fatalf("unexpected contended update error: %v", err)
 				}
 				if err := tx.Rollback(); err != nil {
 					t.Fatal(err)
@@ -103,8 +110,8 @@ func TestSQLiteBusyTimeoutControlsAudit(t *testing.T) {
 	defer tx.Rollback()
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := conn.ExecContext(cancelled, "UPDATE audit_controls SET value=1 WHERE id=1"); err == nil {
-		t.Fatal("pre-cancelled update succeeded")
+	if _, err := conn.ExecContext(cancelled, "UPDATE audit_controls SET value=1 WHERE id=1"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("pre-cancelled update: %v", err)
 	}
 	var value int
 	if err := conn.QueryRowContext(context.Background(), "SELECT value FROM audit_controls WHERE id=1").Scan(&value); err != nil || value != 0 {
