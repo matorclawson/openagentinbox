@@ -62,6 +62,15 @@ impl<C: ChildHandle> Owner<C> {
         }
     }
 
+    // An explicit retry permits recovery after a failed termination. The caller
+    // decides when to retry; polling alone never loops on kill.
+    fn retry_terminate(&mut self) -> io::Result<()> {
+        if self.child.is_some() {
+            self.kill_requested = false;
+        }
+        self.terminate()
+    }
+
     // A caller must keep this owner alive and call again until it reports an exit.
     // An error never releases the slot. This function does not bound OS call latency.
     fn shutdown_step(&mut self) -> io::Result<Shutdown<C::Exit>> {
@@ -206,6 +215,25 @@ mod tests {
         assert_eq!(owner.shutdown_step().unwrap(), Shutdown::Empty);
         assert!(owner.child.is_none());
         assert_eq!(kills.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn termination_retry_is_explicit_and_keeps_slot() {
+        let kills = Arc::new(AtomicUsize::new(0));
+        let mut owner = Owner::new();
+        owner.start(|| Ok(Fake {
+            kills: kills.clone(),
+            results: VecDeque::from([Ok(None), Ok(Some(0))]),
+        })).unwrap();
+        assert!(owner.terminate().is_err());
+        assert_eq!(owner.poll().unwrap(), None);
+        assert_eq!(kills.load(Ordering::SeqCst), 1);
+        assert!(owner.retry_terminate().is_err());
+        assert_eq!(kills.load(Ordering::SeqCst), 2);
+        assert!(owner.start(|| panic!("slot still occupied")).is_err());
+        assert_eq!(owner.poll().unwrap(), Some(0));
+        assert!(owner.retry_terminate().is_ok());
+        assert_eq!(kills.load(Ordering::SeqCst), 2);
     }
 
     #[test]
