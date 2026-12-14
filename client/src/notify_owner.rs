@@ -19,6 +19,13 @@ impl ChildHandle for std::process::Child {
     }
 }
 
+#[derive(Debug, PartialEq)]
+enum Shutdown<E> {
+    Empty,
+    Pending,
+    Reaped(E),
+}
+
 /// A single occupied slot provides backpressure until a poll proves reaping.
 struct Owner<C> {
     child: Option<C>,
@@ -57,9 +64,15 @@ impl<C: ChildHandle> Owner<C> {
 
     // A caller must keep this owner alive and call again until it reports an exit.
     // An error never releases the slot. This function does not bound OS call latency.
-    fn shutdown_step(&mut self) -> io::Result<Option<C::Exit>> {
+    fn shutdown_step(&mut self) -> io::Result<Shutdown<C::Exit>> {
+        if self.child.is_none() {
+            return Ok(Shutdown::Empty);
+        }
         self.terminate()?;
-        self.poll()
+        Ok(match self.poll()? {
+            Some(exit) => Shutdown::Reaped(exit),
+            None => Shutdown::Pending,
+        })
     }
 
     fn poll(&mut self) -> io::Result<Option<C::Exit>> {
@@ -183,9 +196,10 @@ mod tests {
         })).unwrap();
         assert!(owner.shutdown_step().is_err());
         assert!(owner.shutdown_step().is_err());
-        assert_eq!(owner.shutdown_step().unwrap(), None);
+        assert_eq!(owner.shutdown_step().unwrap(), Shutdown::Pending);
         assert!(owner.start(|| panic!("occupied during shutdown")).is_err());
-        assert_eq!(owner.shutdown_step().unwrap(), Some(0));
+        assert_eq!(owner.shutdown_step().unwrap(), Shutdown::Reaped(0));
+        assert_eq!(owner.shutdown_step().unwrap(), Shutdown::Empty);
         assert!(owner.child.is_none());
         assert_eq!(kills.load(Ordering::SeqCst), 1);
     }
