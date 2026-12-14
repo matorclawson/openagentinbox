@@ -140,16 +140,28 @@ fn reap_bounded(
     }
 }
 
+// Abstract the two child operations so failure paths can be exercised without
+// depending on host-specific process permissions.
+#[allow(dead_code)]
+trait ReapChild: Send + 'static {
+    fn terminate(&mut self) -> std::io::Result<()>;
+    fn reap(&mut self) -> std::io::Result<()>;
+}
+impl ReapChild for std::process::Child {
+    fn terminate(&mut self) -> std::io::Result<()> { self.kill() }
+    fn reap(&mut self) -> std::io::Result<()> { self.wait().map(|_| ()) }
+}
+
 // Return promptly on kill failure while a reaper retains the direct child.
 #[allow(dead_code)]
-fn stop_child(mut child: std::process::Child) -> Result<()> {
-    let killed = child.kill();
+fn stop_child(mut child: impl ReapChild) -> Result<()> {
+    let killed = child.terminate();
     let timeout = if killed.is_ok() {
         std::time::Duration::from_secs(1)
     } else {
         std::time::Duration::ZERO
     };
-    let reaped = reap_bounded(move || child.wait().map(|_| ()), timeout);
+    let reaped = reap_bounded(move || child.reap(), timeout);
     if let Err(e) = killed {
         return Err(format!(
             "could not terminate supervisor child; cleanup may be pending: {e}; {reaped:?}"
@@ -231,6 +243,31 @@ mod tests {
             })
             .is_err()
         );
+    }
+    #[test]
+    fn failed_kill_returns_and_reaper_keeps_child() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+        struct Denied { started: mpsc::Sender<()>, release: mpsc::Receiver<()>, finished: mpsc::Sender<()> }
+        impl ReapChild for Denied {
+            fn terminate(&mut self) -> std::io::Result<()> { Err(std::io::Error::other("injected kill failure")) }
+            fn reap(&mut self) -> std::io::Result<()> {
+                self.started.send(()).unwrap();
+                self.release.recv().unwrap();
+                self.finished.send(()).unwrap();
+                Ok(())
+            }
+        }
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let (finished_tx, finished_rx) = mpsc::channel();
+        let child = Denied { started: started_tx, release: release_rx, finished: finished_tx };
+        let error = stop_child(child).unwrap_err();
+        assert!(error.to_string().contains("injected kill failure"));
+        started_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert!(finished_rx.try_recv().is_err());
+        release_tx.send(()).unwrap();
+        finished_rx.recv_timeout(Duration::from_secs(1)).unwrap();
     }
     #[test]
     fn reaper_reports_wait_failure_and_timeout() {
