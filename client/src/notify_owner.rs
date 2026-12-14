@@ -267,6 +267,46 @@ impl<C: ChildHandle> DrainDriver<C> {
     }
 }
 
+// Experimental boundary: its caller must retain the driver in every state.
+// Quarantined does not mean the child was reaped or that process exit is safe.
+#[derive(Debug, PartialEq)]
+enum RecoveryOutcome {
+    Completed,
+    Recovered,
+    Quarantined,
+}
+
+fn try_recover<C: ChildHandle>(
+    driver: &mut DrainDriver<C>,
+    operation: impl FnOnce(&mut DrainDriver<C>),
+    recovery: impl FnOnce(&mut DrainDriver<C>),
+) -> RecoveryOutcome {
+    let failure = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| operation(driver)))
+    {
+        Ok(()) => return RecoveryOutcome::Completed,
+        Err(payload) => payload,
+    };
+    // The owner remains with the caller. Never run a panic payload destructor here.
+    std::mem::forget(failure);
+    if driver.owner.child.is_none() {
+        return RecoveryOutcome::Recovered;
+    }
+    if driver.owner.ownership_lost {
+        return RecoveryOutcome::Quarantined;
+    }
+    if let Err(payload) =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| recovery(driver)))
+    {
+        std::mem::forget(payload);
+        return RecoveryOutcome::Quarantined;
+    }
+    if driver.owner.child.is_some() {
+        RecoveryOutcome::Quarantined
+    } else {
+        RecoveryOutcome::Recovered
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -662,6 +702,39 @@ mod tests {
             );
             assert_eq!(calls.load(Ordering::SeqCst), 1);
         }
+    }
+
+    #[test]
+    fn boundary_quarantines_after_recovery_panic_with_owner_retained() {
+        let kills = Arc::new(AtomicUsize::new(0));
+        let mut owner = Owner::new();
+        owner
+            .start(|| {
+                Ok(Fake {
+                    kills: kills.clone(),
+                    results: VecDeque::new(),
+                })
+            })
+            .unwrap();
+        let mut driver = DrainDriver {
+            owner,
+            schedule: DrainSchedule::new(Duration::ZERO),
+            can_signal: false,
+            first_error: None,
+            latest_error: None,
+        };
+        let result = try_recover(&mut driver, |_| panic!("operation"), |_| panic!("recovery"));
+        assert_eq!(result, RecoveryOutcome::Quarantined);
+        assert!(driver.owner.child.is_some());
+        assert_eq!(kills.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            driver
+                .owner
+                .start(|| panic!("must not spawn"))
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::WouldBlock
+        );
     }
 
     #[test]
