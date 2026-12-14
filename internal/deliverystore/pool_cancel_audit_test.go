@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql/driver"
 	"sync"
+	"sync/atomic"
 
 	"errors"
+	"fmt"
 	"modernc.org/sqlite"
 	"path/filepath"
 	"testing"
@@ -82,12 +84,15 @@ func TestWriterSQLiteLockWaitCancellationAudit(t *testing.T) {
 	}
 }
 
+var auditMarkerSerial atomic.Uint64
+
 // This observes cancellation during a read-only recursive statement, not
 // cancellation during a write, commit, rollback, or trigger execution.
 func TestSQLiteStatementCancellationAudit(t *testing.T) {
 	entered := make(chan struct{})
 	var once sync.Once
-	if err := sqlite.RegisterScalarFunction("audit_phase_marker_623d41f", 1, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+	marker := fmt.Sprintf("audit_phase_marker_%d", auditMarkerSerial.Add(1))
+	if err := sqlite.RegisterScalarFunction(marker, 1, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
 		once.Do(func() { close(entered) })
 		return args[0], nil
 	}); err != nil {
@@ -103,7 +108,7 @@ func TestSQLiteStatementCancellationAudit(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		var sum int64
-		done <- s.Writer().QueryRowContext(ctx, `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1000000000) SELECT sum(audit_phase_marker_623d41f(x)) FROM n`).Scan(&sum)
+		done <- s.Writer().QueryRowContext(ctx, `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1000000000) SELECT sum(`+marker+`(x)) FROM n`).Scan(&sum)
 	}()
 	select {
 	case <-entered:
@@ -117,8 +122,9 @@ func TestSQLiteStatementCancellationAudit(t *testing.T) {
 	select {
 	case err := <-done:
 		t.Logf("statement returned after cancellation: elapsed=%s err=%v", time.Since(start), err)
-		if err == nil {
-			t.Fatal("statement succeeded after cancellation")
+		var sqliteErr *sqlite.Error
+		if !errors.Is(err, context.Canceled) && !(errors.As(err, &sqliteErr) && sqliteErr.Code() == 9) {
+			t.Fatalf("unexpected cancellation result: %v", err)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("statement did not return after cancellation")
