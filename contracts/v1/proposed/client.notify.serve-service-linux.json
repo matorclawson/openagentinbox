@@ -30,6 +30,42 @@
       "text": "systemctl --user daemon-reload\nsystemctl --user enable example.service\nsystemctl --user restart example.service\n"
     },
     {
+      "keep": [
+        ".config/systemd/user/example.service",
+        "service-manager.log"
+      ]
+    },
+    {
+      "run": [
+        "notify",
+        "serve",
+        "install",
+        "../escape"
+      ],
+      "env": {
+        "PATH": "${home}/bin"
+      },
+      "exit": 1
+    },
+    {
+      "run": [
+        "notify",
+        "serve",
+        "uninstall",
+        "../escape"
+      ],
+      "env": {
+        "PATH": "${home}/bin"
+      },
+      "exit": 1
+    },
+    {
+      "kept": [
+        ".config/systemd/user/example.service",
+        "service-manager.log"
+      ]
+    },
+    {
       "write": ".config/systemd/user/other.service",
       "text": "[Unit]\nDescription=OpenAgentInbox mail wake service\n[Service]\nExecStart=\"/different/client\" notify serve\n",
       "mode": "0600"
