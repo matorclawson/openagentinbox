@@ -9,6 +9,7 @@ mod json;
 mod mcp;
 mod notify;
 mod onboard;
+mod serve_command;
 mod supervise;
 mod text;
 mod tmux;
@@ -190,8 +191,8 @@ fn onboarding_runner(home: &std::path::Path) -> supervise::Run {
 }
 
 fn service_serve(home: &std::path::Path, a: &[&str], stop: &Stop) -> Result<()> {
-    match a {
-        [] => {
+    match serve_command::classify(a) {
+        serve_command::ServeCommand::Run => {
             stop.service.store(true, Ordering::SeqCst);
             let home_owned = home.to_path_buf();
             let agent: supervise::ServeAgentRun = Arc::new(move |name, c, tmux, socket, ctl| {
@@ -205,14 +206,14 @@ fn service_serve(home: &std::path::Path, a: &[&str], stop: &Stop) -> Result<()> 
                 std::time::Duration::from_secs(5),
             )
         }
-        ["status"] => print_report(
+        serve_command::ServeCommand::Status => print_report(
             supervise::serve_status(home),
             "not everything watched is connected",
         ),
-        ["refresh"] | ["install" | "uninstall"] | ["install" | "uninstall", _] => {
-            Err(NOT_PORTED.into())
-        }
-        _ => Err(notify::HELP.into()),
+        serve_command::ServeCommand::Refresh
+        | serve_command::ServeCommand::Install(_)
+        | serve_command::ServeCommand::Uninstall(_) => Err(NOT_PORTED.into()),
+        serve_command::ServeCommand::Invalid => Err(notify::HELP.into()),
     }
 }
 
