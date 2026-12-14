@@ -960,19 +960,16 @@ mod tests {
         use std::process::{Command, Stdio};
         use std::time::Instant;
 
-        let mut child = Command::new("/bin/sh")
-            .args(["-c", "echo ready; exec /bin/cat"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut line = String::new();
-        BufReader::new(child.stdout.take().unwrap())
-            .read_line(&mut line)
-            .unwrap();
-        assert_eq!(line, "ready\n");
         let mut owner = Owner::new();
-        owner.start(|| Ok(child)).unwrap();
+        owner
+            .start(|| {
+                Command::new("/bin/sh")
+                    .args(["-c", "echo ready; exec /bin/cat"])
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .spawn()
+            })
+            .unwrap();
         let mut interrupted = DrainDriver {
             owner,
             schedule: DrainSchedule::new(Duration::ZERO),
@@ -980,10 +977,24 @@ mod tests {
             first_error: None,
             latest_error: None,
         };
+        let mut ready = false;
         let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let stdout = interrupted
+                .owner
+                .child
+                .as_mut()
+                .unwrap()
+                .stdout
+                .take()
+                .unwrap();
+            let mut line = String::new();
+            BufReader::new(stdout).read_line(&mut line).unwrap();
+            assert_eq!(line, "ready\n");
+            ready = true;
             interrupted.drain(|| panic!("clock failed"), || {}, |_, _| {}, |_, _| {});
         }));
         assert!(failure.is_err());
+        assert!(ready, "failure occurred before readiness");
         assert!(interrupted
             .owner
             .child
