@@ -289,6 +289,66 @@ mod tests {
         assert_eq!(kills.load(Ordering::SeqCst), 1);
         assert!(driver.owner.child.is_some());
     }
+
+    #[test]
+    fn driver_retries_on_schedule_and_stops_after_reap() {
+        use std::sync::Mutex;
+
+        struct Recorded {
+            calls: Arc<Mutex<Vec<&'static str>>>,
+            polls: VecDeque<Option<i32>>,
+        }
+        impl ChildHandle for Recorded {
+            type Exit = i32;
+            fn terminate(&mut self) -> io::Result<()> {
+                self.calls.lock().unwrap().push("kill");
+                Ok(())
+            }
+            fn poll(&mut self) -> io::Result<Option<i32>> {
+                self.calls.lock().unwrap().push("poll");
+                Ok(self.polls.pop_front().expect("unexpected poll"))
+            }
+        }
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mut owner = Owner::new();
+        owner
+            .start(|| {
+                Ok(Recorded {
+                    calls: calls.clone(),
+                    polls: VecDeque::from([None, None, None, Some(0)]),
+                })
+            })
+            .unwrap();
+        let mut driver = DrainDriver {
+            owner,
+            schedule: DrainSchedule::new(Duration::ZERO),
+            can_signal: false,
+        };
+        assert!(matches!(
+            driver.step(Duration::ZERO),
+            DrainStep::Pending { .. }
+        ));
+        assert!(matches!(
+            driver.step(Duration::from_millis(999)),
+            DrainStep::Pending { .. }
+        ));
+        assert!(matches!(
+            driver.step(Duration::from_millis(1099)),
+            DrainStep::Pending { .. }
+        ));
+        assert!(matches!(
+            driver.step(Duration::from_millis(1199)),
+            DrainStep::Reaped(0)
+        ));
+        assert!(matches!(
+            driver.step(Duration::from_secs(10)),
+            DrainStep::Empty
+        ));
+        assert_eq!(
+            *calls.lock().unwrap(),
+            ["poll", "kill", "poll", "poll", "kill", "poll"]
+        );
+    }
     impl ChildHandle for Fake {
         type Exit = i32;
         fn terminate(&mut self) -> io::Result<()> {
