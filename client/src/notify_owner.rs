@@ -210,6 +210,30 @@ impl<C: ChildHandle> DrainDriver<C> {
             kill_error,
         }
     }
+
+    // A normal return is possible only after the slot is empty. The caller
+    // supplies monotonic time and a wait; panic and forced exit remain outside
+    // this prototype's guarantee. Lost ownership is reported once and held.
+    fn drain(
+        &mut self,
+        mut now: impl FnMut() -> Duration,
+        mut wait: impl FnMut(),
+        mut report_lost: impl FnMut(),
+    ) -> Option<C::Exit> {
+        let mut reported_lost = false;
+        loop {
+            match self.step(now()) {
+                DrainStep::Empty => return None,
+                DrainStep::Reaped(exit) => return Some(exit),
+                DrainStep::Lost if !reported_lost => {
+                    report_lost();
+                    reported_lost = true;
+                }
+                DrainStep::Lost | DrainStep::Pending { .. } => {}
+            }
+            wait();
+        }
+    }
 }
 
 #[cfg(test)]
@@ -372,6 +396,71 @@ mod tests {
             *calls.lock().unwrap(),
             ["poll", "kill", "poll", "poll", "kill", "poll"]
         );
+    }
+
+    #[test]
+    fn drain_returns_only_after_reap_and_retains_lost_slot() {
+        use std::cell::Cell;
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+
+        let kills = Arc::new(AtomicUsize::new(0));
+        let mut owner = Owner::new();
+        owner
+            .start(|| {
+                Ok(Fake {
+                    kills: kills.clone(),
+                    results: VecDeque::from([Ok(None), Ok(Some(7))]),
+                })
+            })
+            .unwrap();
+        let mut driver = DrainDriver {
+            owner,
+            schedule: DrainSchedule::new(Duration::ZERO),
+            can_signal: false,
+            first_error: None,
+            latest_error: None,
+        };
+        let time = Cell::new(Duration::ZERO);
+        assert_eq!(
+            driver.drain(
+                || time.get(),
+                || time.set(time.get() + Duration::from_millis(100)),
+                || panic!("unexpected ownership loss"),
+            ),
+            Some(7)
+        );
+        assert!(driver.owner.child.is_none());
+
+        driver
+            .owner
+            .start(|| {
+                Ok(Fake {
+                    kills,
+                    results: VecDeque::from([Err(io::Error::from_raw_os_error(10))]),
+                })
+            })
+            .unwrap();
+        driver.schedule = DrainSchedule::new(time.get());
+        driver.can_signal = false;
+        let reports = Cell::new(0);
+        let waits = Cell::new(0);
+        // Stop the otherwise deliberately non-returning lost-owner loop.
+        let stopped = catch_unwind(AssertUnwindSafe(|| {
+            driver.drain(
+                || time.get(),
+                || {
+                    waits.set(waits.get() + 1);
+                    if waits.get() == 3 {
+                        panic!("stop test");
+                    }
+                },
+                || reports.set(reports.get() + 1),
+            );
+        }));
+        assert!(stopped.is_err());
+        assert_eq!(reports.get(), 1);
+        assert!(driver.owner.child.is_some());
+        assert!(driver.owner.ownership_lost);
     }
     impl ChildHandle for Fake {
         type Exit = i32;
