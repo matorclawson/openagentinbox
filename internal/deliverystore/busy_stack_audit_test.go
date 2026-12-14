@@ -63,6 +63,7 @@ func TestSQLiteBusyStackObservationAudit(t *testing.T) {
 			if err := conn.QueryRowContext(context.Background(), "PRAGMA busy_timeout").Scan(&effective); err != nil || effective != 1200 {
 				t.Fatalf("timeout=%d err=%v", effective, err)
 			}
+			t.Logf("effective busy timeout: %d ms", effective)
 			var tx *sql.Tx
 			if mode == "release" || mode == "held" || mode == "precancelled" {
 				tx, err = other.Writer().Begin()
@@ -78,13 +79,32 @@ func TestSQLiteBusyStackObservationAudit(t *testing.T) {
 			}
 			result := make(chan error, 1)
 			go func() { result <- busyStackUpdateMarker(ctx, conn) }()
+			finished := false
+			defer func() {
+				if finished {
+					return
+				}
+				cancel()
+				cleaned := make(chan struct{})
+				go func() {
+					if tx != nil {
+						_ = tx.Rollback()
+					}
+					<-result
+					close(cleaned)
+				}()
+				select {
+				case <-cleaned:
+				case <-time.After(2 * time.Second):
+					t.Error("worker did not stop within cleanup budget; process containment required")
+				}
+			}()
 			seen := false
 			deadline := time.NewTimer(3 * time.Second)
 			defer deadline.Stop()
 			poll := time.NewTicker(time.Millisecond)
 			defer poll.Stop()
 			var outcome error
-			finished := false
 			for !finished {
 				select {
 				case outcome = <-result:
@@ -105,11 +125,6 @@ func TestSQLiteBusyStackObservationAudit(t *testing.T) {
 						}
 					}
 				case <-deadline.C:
-					cancel()
-					if tx != nil {
-						_ = tx.Rollback()
-					}
-					<-result
 					t.Fatal("trial exceeded observation budget")
 				}
 			}
