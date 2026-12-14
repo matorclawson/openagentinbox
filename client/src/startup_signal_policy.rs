@@ -61,6 +61,34 @@ impl StartupPolicy {
     }
 }
 
+// Experimental admission state. All methods must be called under the same
+// lock as cancellation; a successful check does not make OS spawn atomic.
+#[derive(Default)]
+pub struct Reservation {
+    occupied: bool,
+}
+
+impl Reservation {
+    pub fn reserve(&mut self, policy: &StartupPolicy) -> bool {
+        if self.occupied || !policy.may_admit() { return false; }
+        self.occupied = true;
+        true
+    }
+
+    // Call immediately before the spawn attempt; false frees the empty slot.
+    pub fn pre_spawn(&mut self, policy: &StartupPolicy) -> bool {
+        if !self.occupied { return false; }
+        if !policy.may_admit() { self.occupied = false; return false; }
+        true
+    }
+
+    // A returned child remains represented by this slot until reap. The caller
+    // must install the actual handle before doing any fallible work.
+    pub fn release_after_reap_or_failed_spawn(&mut self) {
+        self.occupied = false;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,4 +146,31 @@ mod tests {
         assert_eq!(state.signal(), Action::Cancel);
         assert!(!state.may_admit());
     }
+    #[test]
+    fn cancellation_on_either_side_of_last_check_keeps_admission_closed() {
+        let mut policy = StartupPolicy::default();
+        policy.select(Policy::Lifecycle);
+        let mut slot = Reservation::default();
+        policy.signal();
+        assert!(!slot.reserve(&policy));
+
+        let mut policy = StartupPolicy::default();
+        policy.select(Policy::Lifecycle);
+        assert!(slot.reserve(&policy));
+        policy.signal();
+        assert!(!slot.pre_spawn(&policy));
+        assert!(!slot.occupied);
+        assert!(!slot.reserve(&policy));
+
+        let mut policy = StartupPolicy::default();
+        policy.select(Policy::Lifecycle);
+        assert!(slot.reserve(&policy));
+        assert!(slot.pre_spawn(&policy));
+        policy.signal(); // A concurrent spawn may now return a child.
+        assert!(slot.occupied);
+        assert!(!slot.reserve(&policy));
+        slot.release_after_reap_or_failed_spawn();
+        assert!(!slot.reserve(&policy));
+    }
+
 }
