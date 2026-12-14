@@ -186,14 +186,18 @@ mod tests {
     fn shutdown_retains_child_across_kill_and_poll_errors() {
         let kills = Arc::new(AtomicUsize::new(0));
         let mut owner = Owner::new();
-        owner.start(|| Ok(Fake {
-            kills: kills.clone(),
-            results: VecDeque::from([
-                Err(io::Error::other("wait failed")),
-                Ok(None),
-                Ok(Some(0)),
-            ]),
-        })).unwrap();
+        owner
+            .start(|| {
+                Ok(Fake {
+                    kills: kills.clone(),
+                    results: VecDeque::from([
+                        Err(io::Error::other("wait failed")),
+                        Ok(None),
+                        Ok(Some(0)),
+                    ]),
+                })
+            })
+            .unwrap();
         assert!(owner.shutdown_step().is_err());
         assert!(owner.shutdown_step().is_err());
         assert_eq!(owner.shutdown_step().unwrap(), Shutdown::Pending);
