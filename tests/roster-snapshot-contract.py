@@ -65,19 +65,23 @@ with tempfile.TemporaryDirectory(prefix="roster-snapshot-") as tmp:
     con.commit()
     # A refresh that exceeds either bound must emit no partial JSON.
     con.execute("INSERT INTO agents VALUES (?, ?)", ("large", "key"))
+    con.execute("INSERT INTO mailbox_ids VALUES (?, ?)", ("large", "id-large"))
     con.execute("INSERT INTO addresses VALUES (?, ?, 1)", ("x" * (4 * 1024 * 1024), "large"))
     con.commit()
     failed = run(db)
     assert failed.returncode != 0 and not failed.stdout
     con.execute("DELETE FROM addresses WHERE box='large'")
     con.execute("DELETE FROM agents WHERE name='large'")
+    con.execute("DELETE FROM mailbox_ids WHERE box='large'")
     con.executemany("INSERT INTO agents VALUES (?, NULL)", ((f"bulk{i}",) for i in range(9998)))
+    con.executemany("INSERT INTO mailbox_ids VALUES (?, ?)", ((f"bulk{i}", f"bulk-id{i}") for i in range(9998)))
     con.executemany("INSERT INTO addresses VALUES (?, ?, 1)", ((f"bulk{i}", f"bulk{i}") for i in range(9998)))
     con.commit()
     failed = run(db)
     assert failed.returncode != 0 and not failed.stdout
     con.execute("DELETE FROM addresses WHERE box LIKE 'bulk%'")
     con.execute("DELETE FROM agents WHERE name LIKE 'bulk%'")
+    con.execute("DELETE FROM mailbox_ids WHERE box LIKE 'bulk%'")
     con.commit()
     con.execute("DELETE FROM addresses WHERE box='box3'")
     con.commit()
