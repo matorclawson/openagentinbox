@@ -221,10 +221,14 @@ mod tests {
     fn termination_retry_is_explicit_and_keeps_slot() {
         let kills = Arc::new(AtomicUsize::new(0));
         let mut owner = Owner::new();
-        owner.start(|| Ok(Fake {
-            kills: kills.clone(),
-            results: VecDeque::from([Ok(None), Ok(Some(0))]),
-        })).unwrap();
+        owner
+            .start(|| {
+                Ok(Fake {
+                    kills: kills.clone(),
+                    results: VecDeque::from([Ok(None), Ok(Some(0))]),
+                })
+            })
+            .unwrap();
         assert!(owner.terminate().is_err());
         assert_eq!(owner.poll().unwrap(), None);
         assert_eq!(kills.load(Ordering::SeqCst), 1);
