@@ -65,8 +65,8 @@ func TestWriterSQLiteLockWaitCancellationAudit(t *testing.T) {
 	start := time.Now()
 	_, err = s.Writer().ExecContext(ctx, "UPDATE deliveries SET noticed_at=1 WHERE seat='missing'")
 	t.Logf("contended operation: elapsed=%s err=%v", time.Since(start), err)
-	if err == nil {
-		t.Fatal("contended write unexpectedly succeeded")
+	if err == nil || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		t.Fatalf("contended write did not reach deadline: err=%v context=%v", err, ctx.Err())
 	}
 	if err := tx.Rollback(); err != nil {
 		t.Fatal(err)
@@ -92,8 +92,8 @@ func TestSQLiteStatementCancellationAudit(t *testing.T) {
 	var sum int64
 	err = s.Writer().QueryRowContext(ctx, `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1000000000) SELECT sum(x) FROM n`).Scan(&sum)
 	t.Logf("recursive statement: elapsed=%s err=%v", time.Since(start), err)
-	if err == nil {
-		t.Fatalf("long statement unexpectedly completed: %d", sum)
+	if err == nil || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		t.Fatalf("statement did not reach deadline: value=%d err=%v context=%v", sum, err, ctx.Err())
 	}
 	ctx2, cancel2 := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel2()
