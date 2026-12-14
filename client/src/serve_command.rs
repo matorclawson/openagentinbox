@@ -33,10 +33,21 @@ mod tests {
         assert_eq!(classify(&["status"]), ServeCommand::Status);
         assert_eq!(classify(&["refresh"]), ServeCommand::Refresh);
         assert_eq!(classify(&["install"]), ServeCommand::Install(None));
-        assert_eq!(classify(&["install", "x"]), ServeCommand::Install(Some("x")));
+        assert_eq!(
+            classify(&["install", "x"]),
+            ServeCommand::Install(Some("x"))
+        );
         assert_eq!(classify(&["uninstall"]), ServeCommand::Uninstall(None));
-        assert_eq!(classify(&["uninstall", "x"]), ServeCommand::Uninstall(Some("x")));
-        for args in [&["refresh", "x"][..], &["status", "x"], &["install", "x", "y"], &["other"]] {
+        assert_eq!(
+            classify(&["uninstall", "x"]),
+            ServeCommand::Uninstall(Some("x"))
+        );
+        for args in [
+            &["refresh", "x"][..],
+            &["status", "x"],
+            &["install", "x", "y"],
+            &["other"],
+        ] {
             assert_eq!(classify(args), ServeCommand::Invalid);
         }
     }
