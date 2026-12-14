@@ -30,6 +30,7 @@ enum Shutdown<E> {
 struct Owner<C> {
     child: Option<C>,
     kill_requested: bool,
+    ownership_lost: bool,
 }
 
 impl<C: ChildHandle> Owner<C> {
@@ -37,6 +38,7 @@ impl<C: ChildHandle> Owner<C> {
         Self {
             child: None,
             kill_requested: false,
+            ownership_lost: false,
         }
     }
 
@@ -53,6 +55,9 @@ impl<C: ChildHandle> Owner<C> {
     }
 
     fn terminate(&mut self) -> io::Result<()> {
+        if self.ownership_lost {
+            return Err(io::Error::other("child ownership lost; refusing to signal"));
+        }
         match self.child.as_mut() {
             Some(child) if !self.kill_requested => {
                 self.kill_requested = true;
@@ -85,8 +90,21 @@ impl<C: ChildHandle> Owner<C> {
     }
 
     fn poll(&mut self) -> io::Result<Option<C::Exit>> {
+        if self.ownership_lost {
+            return Err(io::Error::other("child ownership lost; refusing to wait"));
+        }
         let result = match self.child.as_mut() {
-            Some(child) => child.poll()?,
+            Some(child) => match child.poll() {
+                Ok(result) => result,
+                Err(error) => {
+                    // ECHILD is 10 on the supported Linux and Darwin targets.
+                    // A different waiter may have reaped it; its PID may be reused.
+                    if error.raw_os_error() == Some(10) {
+                        self.ownership_lost = true;
+                    }
+                    return Err(error);
+                }
+            },
             None => return Ok(None),
         };
         if result.is_some() {
@@ -297,9 +315,30 @@ mod tests {
         let pid = owner.child.as_ref().unwrap().id() as i32;
         assert_eq!(unsafe { probe_reap_child(pid) }, 1);
         assert_eq!(owner.poll().unwrap_err().raw_os_error(), Some(10));
+        assert!(owner.retry_terminate().is_err());
         assert!(owner
             .start(|| panic!("lost child must retain slot"))
             .is_err());
+    }
+
+    #[test]
+    fn echild_permanently_disables_termination_retry() {
+        let kills = Arc::new(AtomicUsize::new(0));
+        let mut owner = Owner::new();
+        owner
+            .start(|| {
+                Ok(Fake {
+                    kills: kills.clone(),
+                    results: VecDeque::from([Err(io::Error::from_raw_os_error(10))]),
+                })
+            })
+            .unwrap();
+        assert!(owner.poll().is_err());
+        assert!(owner.retry_terminate().is_err());
+        assert!(owner.terminate().is_err());
+        assert!(owner.poll().is_err());
+        assert_eq!(kills.load(Ordering::SeqCst), 0);
+        assert!(owner.child.is_some());
     }
 
     // Run separately with SIGCHLD ignored before exec; signal state is process-wide.
