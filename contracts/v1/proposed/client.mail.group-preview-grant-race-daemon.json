@@ -1,0 +1,249 @@
+{
+ "about": "Proposed HTTP advisory preview: a grant revoked after preview refuses a new send, and a recipient added after preview produces count_mismatch. A corrected count sends once. Inbox observations alone do not establish full store snapshots or MCP behavior.",
+ "server": "daemon",
+ "steps": [
+  {
+   "api": "desk/agents",
+   "data": {
+    "name": "writer"
+   },
+   "json": {
+    "$has": {
+     "credential": {
+      "$any": true,
+      "$save": "writer_token"
+     }
+    }
+   }
+  },
+  {
+   "api": "desk/agents",
+   "data": {
+    "name": "a"
+   },
+   "json": {
+    "$has": {
+     "credential": {
+      "$any": true,
+      "$save": "a_token"
+     }
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "a",
+    "bind",
+    "${origin}",
+    "--token-stdin"
+   ],
+   "stdin": "${a_token}"
+  },
+  {
+   "api": "desk/group-send-access",
+   "data": {
+    "name": "writer",
+    "allow": true
+   },
+   "json": {
+    "name": "writer",
+    "allowed": true
+   }
+  },
+  {
+   "api": "agent/send-group",
+   "token": "${writer_token}",
+   "data": {
+    "to": "all",
+    "dryRun": true
+   },
+   "json": {
+    "recipients": [
+     "a"
+    ],
+    "count": 1
+   }
+  },
+  {
+   "api": "desk/group-send-access",
+   "data": {
+    "name": "writer",
+    "allow": false
+   },
+   "json": {
+    "name": "writer",
+    "allowed": false
+   }
+  },
+  {
+   "api": "agent/send-group",
+   "token": "${writer_token}",
+   "data": {
+    "to": "all",
+    "count": 1,
+    "subject": "S",
+    "body": "B",
+    "intent": "fyi",
+    "key": "44444444-5555-4666-8777-888888888888"
+   },
+   "status": 403,
+   "json": {
+    "$has": {
+     "code": "all_not_granted"
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "a",
+    "inbox"
+   ],
+   "stdout_json": {
+    "$has": {
+     "rows": []
+    }
+   }
+  },
+  {
+   "api": "desk/group-send-access",
+   "data": {
+    "name": "writer",
+    "allow": true
+   },
+   "json": {
+    "name": "writer",
+    "allowed": true
+   }
+  },
+  {
+   "api": "desk/agents",
+   "data": {
+    "name": "b"
+   },
+   "json": {
+    "$has": {
+     "credential": {
+      "$any": true,
+      "$save": "b_token"
+     }
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "b",
+    "bind",
+    "${origin}",
+    "--token-stdin"
+   ],
+   "stdin": "${b_token}"
+  },
+  {
+   "api": "agent/send-group",
+   "token": "${writer_token}",
+   "data": {
+    "to": "all",
+    "count": 1,
+    "subject": "S",
+    "body": "B",
+    "intent": "fyi",
+    "key": "44444444-5555-4666-8777-888888888888"
+   },
+   "status": 409,
+   "json": {
+    "$has": {
+     "code": "count_mismatch",
+     "count": 2
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "a",
+    "inbox"
+   ],
+   "stdout_json": {
+    "$has": {
+     "rows": []
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "b",
+    "inbox"
+   ],
+   "stdout_json": {
+    "$has": {
+     "rows": []
+    }
+   }
+  },
+  {
+   "api": "agent/send-group",
+   "token": "${writer_token}",
+   "data": {
+    "to": "all",
+    "count": 2,
+    "subject": "S",
+    "body": "B",
+    "intent": "fyi",
+    "key": "44444444-5555-4666-8777-888888888888"
+   },
+   "json": {
+    "ids": {
+     "a": {
+      "$any": true,
+      "$save": "id_a"
+     },
+     "b": {
+      "$any": true,
+      "$save": "id_b"
+     }
+    },
+    "count": 2
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "a",
+    "inbox"
+   ],
+   "stdout_json": {
+    "$has": {
+     "rows": [
+      {
+       "$has": {
+        "id": "${id_a}"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "b",
+    "inbox"
+   ],
+   "stdout_json": {
+    "$has": {
+     "rows": [
+      {
+       "$has": {
+        "id": "${id_b}"
+       }
+      }
+     ]
+    }
+   }
+  }
+ ]
+}
