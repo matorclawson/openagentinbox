@@ -480,8 +480,7 @@ mod tests {
     fn drain_reports_pending_once_with_retained_errors() {
         use std::cell::Cell;
 
-        let mut results: VecDeque<io::Result<Option<i32>>> =
-            (0..11).map(|_| Ok(None)).collect();
+        let mut results: VecDeque<io::Result<Option<i32>>> = (0..11).map(|_| Ok(None)).collect();
         results.push_back(Ok(Some(0)));
         let mut owner = Owner::new();
         owner
