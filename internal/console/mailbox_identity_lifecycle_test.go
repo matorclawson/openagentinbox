@@ -18,6 +18,16 @@ func TestMailboxIdentityPersistsAcrossRenameRotationAndArchive(t *testing.T) {
 		}
 		return id
 	}
+	state := func(query string, want int) {
+		t.Helper()
+		var got int
+		if err := s.db.QueryRow(query).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Fatalf("state query %q: got %d want %d", query, got, want)
+		}
+	}
 	original := identity()
 	if original == "" {
 		t.Fatal("empty mailbox identity")
@@ -30,11 +40,29 @@ func TestMailboxIdentityPersistsAcrossRenameRotationAndArchive(t *testing.T) {
 	if result.(object)["applied"] != true {
 		t.Fatalf("rename not applied: %v", result)
 	}
+	state("SELECT count(*) FROM addresses WHERE box='retired' AND address='renamed' AND current=1", 1)
 	if got := identity(); got != original {
 		t.Fatalf("identity changed on rename: %s != %s", got, original)
 	}
-	if _, err := s.db.Exec("UPDATE agents SET key=? WHERE name='retired'", hash(token())); err != nil {
+	var oldKey string
+	if err := s.db.QueryRow("SELECT key FROM agents WHERE name='retired'").Scan(&oldKey); err != nil {
 		t.Fatal(err)
+	}
+	newKey := hash(token())
+	if newKey == oldKey {
+		t.Fatal("replacement credential did not change")
+	}
+	res, err := s.db.Exec("UPDATE agents SET key=? WHERE name='retired'", newKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil || n != 1 {
+		t.Fatalf("credential update rows=%d err=%v", n, err)
+	}
+	var storedKey string
+	if err := s.db.QueryRow("SELECT key FROM agents WHERE name='retired'").Scan(&storedKey); err != nil || storedKey != newKey {
+		t.Fatalf("credential readback mismatch: %v", err)
 	}
 	if got := identity(); got != original {
 		t.Fatalf("identity changed on credential update: %s != %s", got, original)
@@ -46,6 +74,7 @@ func TestMailboxIdentityPersistsAcrossRenameRotationAndArchive(t *testing.T) {
 	if _, err := archiveCall(s, "archive", `{"names":["renamed"],"preview":"`+preview["preview"].(string)+`"}`); err != nil {
 		t.Fatal(err)
 	}
+	state("SELECT count(*) FROM archived_boxes WHERE box='retired'", 1)
 	if got := identity(); got != original {
 		t.Fatalf("identity changed on archive: %s != %s", got, original)
 	}
@@ -56,6 +85,7 @@ func TestMailboxIdentityPersistsAcrossRenameRotationAndArchive(t *testing.T) {
 	if _, err := archiveCall(s, "unarchive", `{"names":["renamed"],"preview":"`+undo["preview"].(string)+`"}`); err != nil {
 		t.Fatal(err)
 	}
+	state("SELECT count(*) FROM archived_boxes WHERE box='retired'", 0)
 	if got := identity(); got != original {
 		t.Fatalf("identity changed on unarchive: %s != %s", got, original)
 	}
