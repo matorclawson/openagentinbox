@@ -65,7 +65,7 @@ func TestSQLiteBusyTimeoutComparisonAudit(t *testing.T) {
 					t.Fatal(err)
 				}
 				var value int
-				if err := conn.QueryRowContext(context.Background(), "SELECT value FROM audit_busy WHERE id=1").Scan(&value); err != nil || value != 0 {
+				if err := other.Reader().QueryRowContext(context.Background(), "SELECT value FROM audit_busy WHERE id=1").Scan(&value); err != nil || value != 0 {
 					t.Fatalf("value=%d err=%v", value, err)
 				}
 				if _, err := conn.ExecContext(context.Background(), "UPDATE audit_busy SET value=2 WHERE id=1"); err != nil {
@@ -114,23 +114,49 @@ func TestSQLiteBusyTimeoutControlsAudit(t *testing.T) {
 		t.Fatalf("pre-cancelled update: %v", err)
 	}
 	var value int
-	if err := conn.QueryRowContext(context.Background(), "SELECT value FROM audit_controls WHERE id=1").Scan(&value); err != nil || value != 0 {
+	if err := other.Reader().QueryRowContext(context.Background(), "SELECT value FROM audit_controls WHERE id=1").Scan(&value); err != nil || value != 0 {
 		t.Fatalf("after cancellation: value=%d err=%v", value, err)
 	}
-	released := make(chan error, 1)
-	go func() { time.Sleep(100 * time.Millisecond); released <- tx.Rollback() }()
+	// Establish actual contention immediately before the release control.
+	if _, err := conn.ExecContext(context.Background(), "PRAGMA busy_timeout=50"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = conn.ExecContext(context.Background(), "UPDATE audit_controls SET value=1 WHERE id=1")
+	var sqliteErr *sqlite.Error
+	if !errors.As(err, &sqliteErr) || sqliteErr.Code()&0xff != 5 {
+		t.Fatalf("contention probe: %v", err)
+	}
+	if _, err := conn.ExecContext(context.Background(), "PRAGMA busy_timeout=1000"); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.QueryRowContext(context.Background(), "PRAGMA busy_timeout").Scan(&effective); err != nil || effective != 1000 {
+		t.Fatalf("release timeout=%d err=%v", effective, err)
+	}
 	ctx, done := context.WithTimeout(context.Background(), 3*time.Second)
 	defer done()
 	start := time.Now()
-	_, err = conn.ExecContext(ctx, "UPDATE audit_controls SET value=2 WHERE id=1")
-	t.Logf("early release: elapsed=%s err=%v", time.Since(start), err)
-	if releaseErr := <-released; releaseErr != nil {
-		t.Fatalf("release: %v", releaseErr)
+	started := make(chan struct{})
+	result := make(chan error, 1)
+	go func() {
+		close(started)
+		_, err := conn.ExecContext(ctx, "UPDATE audit_controls SET value=2 WHERE id=1")
+		result <- err
+	}()
+	<-started
+	select {
+	case err := <-result:
+		t.Fatalf("update returned before lock release: %v", err)
+	case <-time.After(100 * time.Millisecond):
 	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatalf("release: %v", err)
+	}
+	err = <-result
+	t.Logf("early release: elapsed=%s err=%v", time.Since(start), err)
 	if err != nil {
 		t.Fatalf("update after release: %v", err)
 	}
-	if err := conn.QueryRowContext(context.Background(), "SELECT value FROM audit_controls WHERE id=1").Scan(&value); err != nil || value != 2 {
+	if err := other.Reader().QueryRowContext(context.Background(), "SELECT value FROM audit_controls WHERE id=1").Scan(&value); err != nil || value != 2 {
 		t.Fatalf("after release: value=%d err=%v", value, err)
 	}
 }
