@@ -829,6 +829,75 @@ mod tests {
     }
 
     #[test]
+    fn caught_clock_panic_retains_and_reaps_a_real_child() {
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+        use std::time::Instant;
+
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "echo ready; exec /bin/cat"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut line = String::new();
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        assert_eq!(line, "ready\n");
+        let mut owner = Owner::new();
+        owner.start(|| Ok(child)).unwrap();
+        let mut interrupted = DrainDriver {
+            owner,
+            schedule: DrainSchedule::new(Duration::ZERO),
+            can_signal: false,
+            first_error: None,
+            latest_error: None,
+        };
+        let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            interrupted.drain(|| panic!("clock failed"), || {}, |_, _| {}, |_, _| {});
+        }));
+        assert!(failure.is_err());
+        assert!(interrupted
+            .owner
+            .child
+            .as_mut()
+            .unwrap()
+            .try_wait()
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            interrupted
+                .owner
+                .start(|| panic!("must not spawn"))
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::WouldBlock
+        );
+        let mut recovery = DrainDriver {
+            owner: interrupted.owner,
+            schedule: DrainSchedule::new(Duration::ZERO),
+            can_signal: false,
+            first_error: None,
+            latest_error: None,
+        };
+        let start = Instant::now();
+        loop {
+            match recovery.step(start.elapsed()) {
+                DrainStep::Reaped(_) => break,
+                DrainStep::Pending { .. } => {}
+                _ => panic!("lost real child ownership"),
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "child did not reap"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(recovery.owner.child.is_none());
+    }
+
+    #[test]
     fn real_direct_child_is_terminated_and_reaped() {
         use std::io::{BufRead, BufReader};
         use std::process::{Command, Stdio};
