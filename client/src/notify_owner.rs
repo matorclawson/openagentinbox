@@ -307,11 +307,7 @@ mod tests {
             .as_deref()
             .unwrap()
             .contains("temporary poll failure"));
-        assert!(driver
-            .latest_error
-            .as_deref()
-            .unwrap()
-            .starts_with("poll:"));
+        assert!(driver.latest_error.as_deref().unwrap().starts_with("poll:"));
         assert_eq!(kills.load(Ordering::SeqCst), 1);
         assert!(driver.owner.child.is_some());
     }
