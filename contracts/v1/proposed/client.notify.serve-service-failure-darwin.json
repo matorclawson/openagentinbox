@@ -1,0 +1,77 @@
+{
+ "about": "Proposed Darwin notify service preserves a definition when launchctl bootout fails during install or uninstall; disposable home and stub launchctl.",
+ "platform": "darwin",
+ "steps": [
+  {
+   "write": "bin/launchctl",
+   "text": "#!/bin/sh\nif [ \"$1\" = print ]; then exit 113; fi\nexit 0\n",
+   "mode": "0700"
+  },
+  {
+   "run": [
+    "notify",
+    "serve",
+    "install",
+    "failure"
+   ],
+   "env": {
+    "PATH": "${home}/bin"
+   }
+  },
+  {
+   "file": "Library/LaunchAgents/failure.plist",
+   "mode": "0600"
+  },
+  {
+   "write": "bin/launchctl",
+   "text": "#!/bin/sh\nprintf \"%s\\n\" \"launchctl $*\" >> \"$HOME/service-manager.log\"\nif [ \"$1\" = bootout ]; then exit 5; fi\nexit 0\n",
+   "mode": "0700"
+  },
+  {
+   "keep": [
+    "Library/LaunchAgents/failure.plist"
+   ]
+  },
+  {
+   "run": [
+    "notify",
+    "serve",
+    "install",
+    "failure"
+   ],
+   "env": {
+    "PATH": "${home}/bin"
+   },
+   "exit": 1,
+   "stdout": "User service: ${home}/Library/LaunchAgents/failure.plist\n"
+  },
+  {
+   "kept": [
+    "Library/LaunchAgents/failure.plist"
+   ]
+  },
+  {
+   "run": [
+    "notify",
+    "serve",
+    "uninstall",
+    "failure"
+   ],
+   "env": {
+    "PATH": "${home}/bin"
+   },
+   "exit": 1
+  },
+  {
+   "kept": [
+    "Library/LaunchAgents/failure.plist"
+   ]
+  },
+  {
+   "file": "service-manager.log",
+   "text": {
+    "$match": "launchctl print gui/([0-9]+)/failure\nlaunchctl bootout gui/\\1/failure\nlaunchctl print gui/\\1/failure\nlaunchctl bootout gui/\\1/failure\n"
+   }
+  }
+ ]
+}
