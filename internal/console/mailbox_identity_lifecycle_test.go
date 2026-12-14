@@ -90,3 +90,35 @@ func TestMailboxIdentityPersistsAcrossRenameRotationAndArchive(t *testing.T) {
 		t.Fatalf("identity changed on unarchive: %s != %s", got, original)
 	}
 }
+
+// This models a direct database edit, not a supported deletion API.
+func TestMailboxIdentityRetainedRowsPreventDirectRecreation(t *testing.T) {
+	s := archiveServer(t)
+	tx, err := s.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	var original string
+	if err := tx.QueryRow("SELECT id FROM mailbox_ids WHERE box='retired'").Scan(&original); err != nil {
+		t.Fatal(err)
+	}
+	res, err := tx.Exec("DELETE FROM agents WHERE name='retired'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		t.Fatalf("delete rows=%d err=%v", n, err)
+	}
+	if _, err := tx.Exec("INSERT INTO agents VALUES('retired', ?)", hash(token())); err == nil {
+		t.Fatal("recreation succeeded with retained identity and address")
+	}
+	var id string
+	if err := tx.QueryRow("SELECT id FROM mailbox_ids WHERE box='retired'").Scan(&id); err != nil || id != original {
+		t.Fatalf("identity after failed insert: id=%q err=%v", id, err)
+	}
+	var agents int
+	if err := tx.QueryRow("SELECT count(*) FROM agents WHERE name='retired'").Scan(&agents); err != nil || agents != 0 {
+		t.Fatalf("failed insert left agent count=%d err=%v", agents, err)
+	}
+}
