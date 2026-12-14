@@ -71,6 +71,21 @@ with tempfile.TemporaryDirectory(prefix="roster-snapshot-") as tmp:
     assert b'mailbox snapshot contains an unrepresentable event timestamp' in failed.stderr
     con.execute("DELETE FROM deliveries WHERE seq=99")
     con.commit()
+    # Negative out-of-range maxima must fail as well; test each event source
+    # in isolation so a valid later event cannot mask the invalid maximum.
+    con.execute("UPDATE messages SET created_at=? WHERE sender='box1'", (-9223372036854775808,))
+    con.commit()
+    failed = run(db)
+    assert failed.returncode != 0 and not failed.stdout
+    assert b'mailbox snapshot contains an unrepresentable event timestamp' in failed.stderr
+    con.execute("UPDATE messages SET created_at=1700000000000 WHERE sender='box1'")
+    con.execute("UPDATE deliveries SET accepted_at=? WHERE seat='box1'", (-9223372036854775808,))
+    con.commit()
+    failed = run(db)
+    assert failed.returncode != 0 and not failed.stdout
+    assert b'mailbox snapshot contains an unrepresentable event timestamp' in failed.stderr
+    con.execute("UPDATE deliveries SET accepted_at=1700000002000 WHERE seat='box1'")
+    con.commit()
     # Encoded output includes the envelope and newline; the byte cap is inclusive.
     con.execute("INSERT INTO agents VALUES ('boundary', 'key')")
     con.execute("INSERT INTO mailbox_ids VALUES ('boundary', 'id-boundary')")
