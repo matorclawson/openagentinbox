@@ -148,8 +148,12 @@ trait ReapChild: Send + 'static {
     fn reap(&mut self) -> std::io::Result<()>;
 }
 impl ReapChild for std::process::Child {
-    fn terminate(&mut self) -> std::io::Result<()> { self.kill() }
-    fn reap(&mut self) -> std::io::Result<()> { self.wait().map(|_| ()) }
+    fn terminate(&mut self) -> std::io::Result<()> {
+        self.kill()
+    }
+    fn reap(&mut self) -> std::io::Result<()> {
+        self.wait().map(|_| ())
+    }
 }
 
 // Return promptly on kill failure while a reaper retains the direct child.
@@ -248,9 +252,15 @@ mod tests {
     fn failed_kill_returns_and_reaper_keeps_child() {
         use std::sync::mpsc;
         use std::time::Duration;
-        struct Denied { started: mpsc::Sender<()>, release: mpsc::Receiver<()>, finished: mpsc::Sender<()> }
+        struct Denied {
+            started: mpsc::Sender<()>,
+            release: mpsc::Receiver<()>,
+            finished: mpsc::Sender<()>,
+        }
         impl ReapChild for Denied {
-            fn terminate(&mut self) -> std::io::Result<()> { Err(std::io::Error::other("injected kill failure")) }
+            fn terminate(&mut self) -> std::io::Result<()> {
+                Err(std::io::Error::other("injected kill failure"))
+            }
             fn reap(&mut self) -> std::io::Result<()> {
                 self.started.send(()).unwrap();
                 self.release.recv().unwrap();
@@ -261,7 +271,11 @@ mod tests {
         let (started_tx, started_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
         let (finished_tx, finished_rx) = mpsc::channel();
-        let child = Denied { started: started_tx, release: release_rx, finished: finished_tx };
+        let child = Denied {
+            started: started_tx,
+            release: release_rx,
+            finished: finished_tx,
+        };
         let error = stop_child(child).unwrap_err();
         assert!(error.to_string().contains("injected kill failure"));
         started_rx.recv_timeout(Duration::from_secs(1)).unwrap();
