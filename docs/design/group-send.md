@@ -152,3 +152,15 @@ For decoded input `to=["a"]`, `except=[]`, `count=1`, `subject="S"`, `body="B"`,
 ```
 
 SHA-256: `04c5496f12cf871d7da13e1ebdf2846a9e7cbaabaf7fdb0b494dc2bf0076a840`. This vector fixes the format for review, not a deployed contract. In particular, review whether treating omitted defaults and reordered recipients as distinct is the desired retry experience, and define replay handling for requests that cannot be parsed under a future validation rule. Do not implement or migrate stored digests until both transports and rollback semantics are agreed and independent executable vectors exist.
+
+### Presence vectors for both transports (proposed)
+
+Use the preceding decoded input as a base and pass each variant through both HTTP and MCP without inserting defaults in either adapter. Candidate encodings distinguish these `except` states; the hashes below describe encoding only, not whether a new send accepts the state:
+
+| `except` input | Encoded field hex | Complete candidate SHA-256 |
+|---|---|---|
+| omitted | `00` | `a91f24b7d5428d70ceb2831f11951b594b75ef5d3ed78abaafdd1027dd225000` |
+| explicit null | `01` | `1fd40925a7d245a538b9a1df9e60e36efb24bb3bfdb8fad92876edd6518277d2` |
+| explicit empty list | `0400000000` | `04c5496f12cf871d7da13e1ebdf2846a9e7cbaabaf7fdb0b494dc2bf0076a840` |
+
+The other five fields and their order are unchanged. Verify each full byte sequence and digest independently for each adapter, then exercise a committed send and retries through the other adapter under the same key. Decide explicitly which variants are valid and whether omitted and empty are equivalent before freezing: if they are equivalent, normalize both identically before encoding and replace these candidate vectors. Invalid null must be rejected without a write; do not treat this table as authorization to accept it. Also specify and test omitted versus explicit default `intent`, since transport-generated defaults can otherwise defeat replay. These are proposed vectors, not evidence that either transport currently supports group send.
