@@ -71,11 +71,16 @@ func TestSQLiteBusyTimeoutComparisonAudit(t *testing.T) {
 				if _, err := conn.ExecContext(context.Background(), "UPDATE audit_busy SET value=2 WHERE id=1"); err != nil {
 					t.Fatalf("uncontended update: %v", err)
 				}
+				if err := other.Reader().QueryRowContext(context.Background(), "SELECT value FROM audit_busy WHERE id=1").Scan(&value); err != nil || value != 2 {
+					t.Fatalf("after recovery: value=%d err=%v", value, err)
+				}
 			})
 		}
 	}
 }
 
+// The probe confirms contention, but the release update has no instrumented
+// SQLite entry point; scheduling can delay its entry until after rollback.
 func TestSQLiteBusyTimeoutControlsAudit(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "controls.db")
 	s, err := Open(path)
@@ -125,6 +130,9 @@ func TestSQLiteBusyTimeoutControlsAudit(t *testing.T) {
 	var sqliteErr *sqlite.Error
 	if !errors.As(err, &sqliteErr) || sqliteErr.Code()&0xff != 5 {
 		t.Fatalf("contention probe: %v", err)
+	}
+	if err := other.Reader().QueryRowContext(context.Background(), "SELECT value FROM audit_controls WHERE id=1").Scan(&value); err != nil || value != 0 {
+		t.Fatalf("after contention probe: value=%d err=%v", value, err)
 	}
 	if _, err := conn.ExecContext(context.Background(), "PRAGMA busy_timeout=1000"); err != nil {
 		t.Fatal(err)
