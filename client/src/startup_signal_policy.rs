@@ -185,13 +185,18 @@ mod tests {
         use std::thread;
 
         for after_final_check in [false, true] {
-            let shared = Arc::new(Mutex::new((StartupPolicy::default(), Reservation::default())));
+            let shared = Arc::new(Mutex::new((
+                StartupPolicy::default(),
+                Reservation::default(),
+            )));
             {
                 let mut state = shared.lock().unwrap();
                 state.0.select(Policy::Lifecycle);
                 let (policy, slot) = &mut *state;
                 assert!(slot.reserve(policy));
-                if after_final_check { assert!(slot.pre_spawn(policy)); }
+                if after_final_check {
+                    assert!(slot.pre_spawn(policy));
+                }
             }
             let before_signal = Arc::new(Barrier::new(2));
             let after_signal = Arc::new(Barrier::new(2));
@@ -221,5 +226,4 @@ mod tests {
             worker.join().unwrap();
         }
     }
-
 }
