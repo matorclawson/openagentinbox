@@ -70,6 +70,7 @@ with tempfile.TemporaryDirectory(prefix="roster-snapshot-") as tmp:
     con.commit()
     failed = run(db)
     assert failed.returncode != 0 and not failed.stdout
+    assert b'mailbox snapshot exceeds byte limit' in failed.stderr
     con.execute("DELETE FROM addresses WHERE box='large'")
     con.execute("DELETE FROM agents WHERE name='large'")
     con.execute("DELETE FROM mailbox_ids WHERE box='large'")
@@ -79,6 +80,7 @@ with tempfile.TemporaryDirectory(prefix="roster-snapshot-") as tmp:
     con.commit()
     failed = run(db)
     assert failed.returncode != 0 and not failed.stdout
+    assert b'mailbox snapshot exceeds entry limit' in failed.stderr
     con.execute("DELETE FROM addresses WHERE box LIKE 'bulk%'")
     con.execute("DELETE FROM agents WHERE name LIKE 'bulk%'")
     con.execute("DELETE FROM mailbox_ids WHERE box LIKE 'bulk%'")
@@ -147,6 +149,7 @@ with tempfile.TemporaryDirectory(prefix="roster-snapshot-") as tmp:
     con.commit()
     failed = run(db)
     assert failed.returncode != 0 and not failed.stdout
+    assert b'mailbox snapshot has missing mailbox identity' in failed.stderr
     con.execute("INSERT INTO mailbox_ids VALUES ('box1', 'id1')")
     con.commit()
     # A malformed schema may permit NULL even though the daemon schema does not.
