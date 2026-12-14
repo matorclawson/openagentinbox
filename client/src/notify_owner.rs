@@ -147,6 +147,55 @@ impl<C: ChildHandle> Owner<C> {
     }
 }
 
+// One nonblocking scheduling step. The caller must retain this driver and
+// arrange the outer drain loop; dropping it while occupied is still possible.
+struct DrainDriver<C> {
+    owner: Owner<C>,
+    schedule: DrainSchedule,
+}
+
+enum DrainStep<E> {
+    Empty,
+    Reaped(E),
+    Lost,
+    Pending {
+        poll_error: Option<io::Error>,
+        kill_error: Option<io::Error>,
+    },
+}
+
+impl<C: ChildHandle> DrainDriver<C> {
+    fn step(&mut self, now: Duration) -> DrainStep<C::Exit> {
+        if self.owner.child.is_none() {
+            return DrainStep::Empty;
+        }
+        if self.owner.ownership_lost {
+            return DrainStep::Lost;
+        }
+        let mut poll_error = None;
+        if self.schedule.poll_due(now) {
+            match self.owner.poll() {
+                Ok(Some(exit)) => return DrainStep::Reaped(exit),
+                Ok(None) => {}
+                Err(error) => {
+                    if self.owner.ownership_lost {
+                        return DrainStep::Lost;
+                    }
+                    poll_error = Some(error);
+                }
+            }
+        }
+        let mut kill_error = None;
+        if poll_error.is_none() && self.schedule.kill_due(now) {
+            kill_error = self.owner.retry_terminate().err();
+        }
+        DrainStep::Pending {
+            poll_error,
+            kill_error,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,6 +226,48 @@ mod tests {
         assert!(!overflow.poll_due(Duration::MAX));
         assert!(overflow.kill_due(Duration::MAX));
         assert!(!overflow.kill_due(Duration::MAX));
+    }
+
+    #[test]
+    fn driver_retains_errors_and_stops_after_lost_ownership() {
+        let kills = Arc::new(AtomicUsize::new(0));
+        let mut owner = Owner::new();
+        owner
+            .start(|| {
+                Ok(Fake {
+                    kills: kills.clone(),
+                    results: VecDeque::from([
+                        Err(io::Error::other("temporary poll failure")),
+                        Ok(None),
+                        Err(io::Error::from_raw_os_error(10)),
+                    ]),
+                })
+            })
+            .unwrap();
+        let mut driver = DrainDriver {
+            owner,
+            schedule: DrainSchedule::new(Duration::ZERO),
+        };
+        match driver.step(Duration::ZERO) {
+            DrainStep::Pending { poll_error, kill_error } => {
+                assert!(poll_error.is_some());
+                assert!(kill_error.is_none());
+            }
+            _ => panic!("expected pending poll error"),
+        }
+        assert_eq!(kills.load(Ordering::SeqCst), 0);
+        match driver.step(Duration::from_millis(100)) {
+            DrainStep::Pending { poll_error, kill_error } => {
+                assert!(poll_error.is_none());
+                assert!(kill_error.is_some());
+            }
+            _ => panic!("expected pending kill error"),
+        }
+        assert_eq!(kills.load(Ordering::SeqCst), 1);
+        assert!(matches!(driver.step(Duration::from_millis(200)), DrainStep::Lost));
+        assert!(matches!(driver.step(Duration::from_secs(10)), DrainStep::Lost));
+        assert_eq!(kills.load(Ordering::SeqCst), 1);
+        assert!(driver.owner.child.is_some());
     }
     impl ChildHandle for Fake {
         type Exit = i32;
