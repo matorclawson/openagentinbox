@@ -1,5 +1,7 @@
 //! Candidate notify service definitions. Deliberately not wired to the CLI.
-use crate::{text, worker, Result};
+use crate::{files, text, worker, Result};
+use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 #[allow(dead_code)]
@@ -39,6 +41,31 @@ fn definition(
         }
         _ => Err("run notify serve under this host's process supervisor".into()),
     }
+}
+
+// Recognition is compatible with the existing client; it is not a security boundary
+// against concurrent replacement of the file between the check and rename.
+#[allow(dead_code)]
+fn ours(body: &str) -> bool {
+    body.contains("<string>notify</string><string>serve</string>")
+        || body.contains("Description=OpenAgentInbox mail wake service\n")
+}
+
+#[allow(dead_code)]
+fn write_service(path: &Path, body: &str) -> Result<()> {
+    match fs::read_to_string(path) {
+        Ok(old) if !ours(&old) => {
+            return Err(format!("{} was not written by this command", path.display()).into())
+        }
+        Ok(_) => (),
+        Err(e) if e.kind() == ErrorKind::NotFound => (),
+        Err(e) => return Err(e.into()),
+    }
+    let dir = files::parent(path);
+    files::private_dir(&dir)?;
+    let temp = files::Temporary::write(&dir, ".serve-", body.as_bytes(), true)?;
+    fs::rename(&temp.path, path)?;
+    Ok(())
 }
 
 #[cfg(test)]
