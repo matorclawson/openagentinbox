@@ -43,29 +43,27 @@ fn definition(
     }
 }
 
-// Recognition is compatible with the existing client; it is not a security boundary
-// against concurrent replacement of the file between the check and rename.
-#[allow(dead_code)]
-fn ours(body: &str) -> bool {
-    body.contains("<string>notify</string><string>serve</string>")
-        || body.contains("Description=OpenAgentInbox mail wake service\n")
-}
-
+// Never replace a path, including one created after the temporary file.
+// Identical existing definitions permit retry; different definitions require
+// an explicit migration policy. A later supervisor read can still race.
 #[allow(dead_code)]
 fn write_service(path: &Path, body: &str) -> Result<()> {
-    match fs::read_to_string(path) {
-        Ok(old) if !ours(&old) => {
-            return Err(format!("{} was not written by this command", path.display()).into())
-        }
-        Ok(_) => (),
-        Err(e) if e.kind() == ErrorKind::NotFound => (),
-        Err(e) => return Err(e.into()),
-    }
     let dir = files::parent(path);
     files::private_dir(&dir)?;
     let temp = files::Temporary::write(&dir, ".serve-", body.as_bytes(), true)?;
-    fs::rename(&temp.path, path)?;
-    Ok(())
+    match fs::hard_link(&temp.path, path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+            let meta = fs::symlink_metadata(path)?;
+            if !meta.file_type().is_file() || fs::read(path)? != body.as_bytes() {
+                return Err(
+                    format!("existing service definition differs: {}", path.display()).into(),
+                );
+            }
+            Ok(())
+        }
+        Err(e) => Err(e.into()),
+    }
 }
 
 #[cfg(test)]
@@ -81,11 +79,9 @@ mod tests {
         let path = dir.join("example.service");
         let recognized = "Description=OpenAgentInbox mail wake service\n";
         write_service(&path, recognized).unwrap();
-        write_service(&path, &format!("{recognized}updated\n")).unwrap();
-        assert_eq!(
-            fs::read_to_string(&path).unwrap(),
-            format!("{recognized}updated\n")
-        );
+        write_service(&path, recognized).unwrap();
+        assert!(write_service(&path, &format!("{recognized}updated\n")).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), recognized);
         fs::write(&path, "foreign\n").unwrap();
         assert!(write_service(&path, recognized).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "foreign\n");
