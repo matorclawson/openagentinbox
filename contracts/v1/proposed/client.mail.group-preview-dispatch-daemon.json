@@ -1,0 +1,440 @@
+{
+ "about": "Proposed HTTP group preview dispatch: selectors and preview-only fields are validated before replay, and toggling an omitted selector to false replays the original send. Mailbox observations do not prove all store tables unchanged; cross-transport and store snapshots are separate work.",
+ "server": "daemon",
+ "steps": [
+  {
+   "api": "desk/agents",
+   "data": {
+    "name": "writer"
+   },
+   "json": {
+    "$has": {
+     "credential": {
+      "$any": true,
+      "$save": "writer_token"
+     }
+    }
+   }
+  },
+  {
+   "api": "desk/agents",
+   "data": {
+    "name": "a"
+   },
+   "json": {
+    "$has": {
+     "credential": {
+      "$any": true,
+      "$save": "a_token"
+     }
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "a",
+    "bind",
+    "${origin}",
+    "--token-stdin"
+   ],
+   "stdin": "${a_token}"
+  },
+  {
+   "api": "agent/send-group",
+   "token": "${writer_token}",
+   "data": {
+    "to": [
+     "a"
+    ],
+    "dryRun": true
+   },
+   "json": {
+    "recipients": [
+     "a"
+    ],
+    "count": 1
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "a",
+    "inbox"
+   ],
+   "stdout_json": {
+    "$has": {
+     "rows": []
+    }
+   }
+  },
+  {
+   "api": "agent/send-group",
+   "token": "${writer_token}",
+   "data": {
+    "to": [
+     "a"
+    ],
+    "count": 1,
+    "subject": "S",
+    "body": "B",
+    "intent": "fyi",
+    "key": "11111111-2222-4333-8444-555555555555"
+   },
+   "json": {
+    "ids": {
+     "a": {
+      "$any": true,
+      "$save": "id_a"
+     }
+    },
+    "count": 1
+   }
+  },
+  {
+   "api": "agent/send-group",
+   "token": "${writer_token}",
+   "data": {
+    "to": [
+     "a"
+    ],
+    "count": 1,
+    "subject": "S",
+    "body": "B",
+    "intent": "fyi",
+    "key": "11111111-2222-4333-8444-555555555555",
+    "dryRun": null
+   },
+   "status": 400,
+   "json": {
+    "$has": {
+     "code": "invalid_fields"
+    }
+   }
+  },
+  {
+   "api": "agent/send-group",
+   "token": "${writer_token}",
+   "data": {
+    "to": [
+     "a"
+    ],
+    "count": 1,
+    "subject": "S",
+    "body": "B",
+    "intent": "fyi",
+    "key": "11111111-2222-4333-8444-555555555555",
+    "dryRun": "true"
+   },
+   "status": 400,
+   "json": {
+    "$has": {
+     "code": "invalid_fields"
+    }
+   }
+  },
+  {
+   "api": "agent/send-group",
+   "token": "${writer_token}",
+   "data": {
+    "to": [
+     "a"
+    ],
+    "count": 1,
+    "subject": "S",
+    "body": "B",
+    "intent": "fyi",
+    "key": "11111111-2222-4333-8444-555555555555",
+    "dryRun": 1
+   },
+   "status": 400,
+   "json": {
+    "$has": {
+     "code": "invalid_fields"
+    }
+   }
+  },
+  {
+   "api": "agent/send-group",
+   "token": "${writer_token}",
+   "data": {
+    "to": [
+     "a"
+    ],
+    "count": 1,
+    "subject": "S",
+    "body": "B",
+    "intent": "fyi",
+    "key": "11111111-2222-4333-8444-555555555555",
+    "dryRun": []
+   },
+   "status": 400,
+   "json": {
+    "$has": {
+     "code": "invalid_fields"
+    }
+   }
+  },
+  {
+   "api": "agent/send-group",
+   "token": "${writer_token}",
+   "data": {
+    "to": [
+     "a"
+    ],
+    "count": 1,
+    "subject": "S",
+    "body": "B",
+    "intent": "fyi",
+    "key": "11111111-2222-4333-8444-555555555555",
+    "dryRun": {}
+   },
+   "status": 400,
+   "json": {
+    "$has": {
+     "code": "invalid_fields"
+    }
+   }
+  },
+  {
+   "api": "agent/send-group",
+   "token": "${writer_token}",
+   "data": {
+    "to": [
+     "a"
+    ],
+    "dryRun": true,
+    "key": "11111111-2222-4333-8444-555555555555"
+   },
+   "status": 400,
+   "json": {
+    "$has": {
+     "code": "invalid_fields"
+    }
+   }
+  },
+  {
+   "api": "agent/send-group",
+   "token": "${writer_token}",
+   "data": {
+    "to": [
+     "a"
+    ],
+    "dryRun": true,
+    "key": null
+   },
+   "status": 400,
+   "json": {
+    "$has": {
+     "code": "invalid_fields"
+    }
+   }
+  },
+  {
+   "api": "agent/send-group",
+   "token": "${writer_token}",
+   "data": {
+    "to": [
+     "a"
+    ],
+    "dryRun": true,
+    "count": 1
+   },
+   "status": 400,
+   "json": {
+    "$has": {
+     "code": "invalid_fields"
+    }
+   }
+  },
+  {
+   "api": "agent/send-group",
+   "token": "${writer_token}",
+   "data": {
+    "to": [
+     "a"
+    ],
+    "dryRun": true,
+    "count": null
+   },
+   "status": 400,
+   "json": {
+    "$has": {
+     "code": "invalid_fields"
+    }
+   }
+  },
+  {
+   "api": "agent/send-group",
+   "token": "${writer_token}",
+   "data": {
+    "to": [
+     "a"
+    ],
+    "dryRun": true,
+    "subject": "S"
+   },
+   "status": 400,
+   "json": {
+    "$has": {
+     "code": "invalid_fields"
+    }
+   }
+  },
+  {
+   "api": "agent/send-group",
+   "token": "${writer_token}",
+   "data": {
+    "to": [
+     "a"
+    ],
+    "dryRun": true,
+    "subject": null
+   },
+   "status": 400,
+   "json": {
+    "$has": {
+     "code": "invalid_fields"
+    }
+   }
+  },
+  {
+   "api": "agent/send-group",
+   "token": "${writer_token}",
+   "data": {
+    "to": [
+     "a"
+    ],
+    "dryRun": true,
+    "body": "B"
+   },
+   "status": 400,
+   "json": {
+    "$has": {
+     "code": "invalid_fields"
+    }
+   }
+  },
+  {
+   "api": "agent/send-group",
+   "token": "${writer_token}",
+   "data": {
+    "to": [
+     "a"
+    ],
+    "dryRun": true,
+    "body": null
+   },
+   "status": 400,
+   "json": {
+    "$has": {
+     "code": "invalid_fields"
+    }
+   }
+  },
+  {
+   "api": "agent/send-group",
+   "token": "${writer_token}",
+   "data": {
+    "to": [
+     "a"
+    ],
+    "dryRun": true,
+    "intent": "fyi"
+   },
+   "status": 400,
+   "json": {
+    "$has": {
+     "code": "invalid_fields"
+    }
+   }
+  },
+  {
+   "api": "agent/send-group",
+   "token": "${writer_token}",
+   "data": {
+    "to": [
+     "a"
+    ],
+    "dryRun": true,
+    "intent": null
+   },
+   "status": 400,
+   "json": {
+    "$has": {
+     "code": "invalid_fields"
+    }
+   }
+  },
+  {
+   "api": "agent/send-group",
+   "token": "${writer_token}",
+   "data": {
+    "to": null,
+    "dryRun": true
+   },
+   "status": 400,
+   "json": {
+    "$has": {
+     "code": "invalid_fields"
+    }
+   }
+  },
+  {
+   "api": "agent/send-group",
+   "token": "${writer_token}",
+   "data": {
+    "to": [
+     "a"
+    ],
+    "dryRun": true,
+    "except": null
+   },
+   "status": 400,
+   "json": {
+    "$has": {
+     "code": "invalid_fields"
+    }
+   }
+  },
+  {
+   "api": "agent/send-group",
+   "token": "${writer_token}",
+   "data": {
+    "to": [
+     "a"
+    ],
+    "count": 1,
+    "subject": "S",
+    "body": "B",
+    "intent": "fyi",
+    "key": "11111111-2222-4333-8444-555555555555",
+    "dryRun": false
+   },
+   "json": {
+    "ids": {
+     "a": "${id_a}"
+    },
+    "count": 1
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "a",
+    "inbox"
+   ],
+   "stdout_json": {
+    "$has": {
+     "rows": [
+      {
+       "$has": {
+        "id": "${id_a}"
+       }
+      }
+     ]
+    }
+   }
+  }
+ ]
+}
