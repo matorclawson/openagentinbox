@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql/driver"
 	"sync"
+	"sync/atomic"
 
 	"errors"
 	"modernc.org/sqlite"
@@ -87,6 +88,8 @@ var auditMarkerError error
 var auditMarkerRun sync.Mutex
 var auditMarkerState sync.Mutex
 var auditMarkerEntered chan struct{}
+var auditMarkerCurrent int64
+var auditMarkerSerial atomic.Int64
 
 // This observes cancellation during a read-only recursive statement, not
 // cancellation during a write, commit, rollback, or trigger execution.
@@ -96,6 +99,8 @@ func TestSQLiteStatementCancellationAudit(t *testing.T) {
 	entered := make(chan struct{}, 1)
 	auditMarkerState.Lock()
 	auditMarkerEntered = entered
+	runID := auditMarkerSerial.Add(1)
+	auditMarkerCurrent = runID
 	auditMarkerState.Unlock()
 	defer func() {
 		auditMarkerState.Lock()
@@ -103,7 +108,7 @@ func TestSQLiteStatementCancellationAudit(t *testing.T) {
 		auditMarkerState.Unlock()
 	}()
 	auditMarkerSetup.Do(func() {
-		auditMarkerError = sqlite.RegisterScalarFunction("audit_phase_marker", 1, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+		auditMarkerError = sqlite.RegisterScalarFunction("audit_phase_marker", 2, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
 			auditMarkerState.Lock()
 			defer auditMarkerState.Unlock()
 			select {
@@ -127,7 +132,7 @@ func TestSQLiteStatementCancellationAudit(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		var sum int64
-		done <- s.Writer().QueryRowContext(ctx, `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1000000000) SELECT sum(audit_phase_marker(x)) FROM n`).Scan(&sum)
+		done <- s.Writer().QueryRowContext(ctx, `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1000000000) SELECT sum(audit_phase_marker(x, ?)) FROM n`, runID).Scan(&sum)
 	}()
 	select {
 	case <-entered:
