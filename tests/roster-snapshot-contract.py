@@ -81,6 +81,14 @@ with tempfile.TemporaryDirectory(prefix="roster-snapshot-") as tmp:
     failed = run(db)
     assert failed.returncode != 0 and not failed.stdout
     assert b'mailbox snapshot exceeds entry limit' in failed.stderr
+    # The maximum is inclusive: one fewer mailbox must still be exported.
+    con.execute("DELETE FROM addresses WHERE box='bulk9997'")
+    con.execute("DELETE FROM mailbox_ids WHERE box='bulk9997'")
+    con.execute("DELETE FROM agents WHERE name='bulk9997'")
+    con.commit()
+    at_limit = run(db)
+    assert at_limit.returncode == 0, at_limit.stderr.decode(errors='replace')
+    assert len(json.loads(at_limit.stdout)['entries']) == 10000
     con.execute("DELETE FROM addresses WHERE box LIKE 'bulk%'")
     con.execute("DELETE FROM agents WHERE name LIKE 'bulk%'")
     con.execute("DELETE FROM mailbox_ids WHERE box LIKE 'bulk%'")
