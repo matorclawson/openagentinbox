@@ -249,7 +249,10 @@ mod tests {
             schedule: DrainSchedule::new(Duration::ZERO),
         };
         match driver.step(Duration::ZERO) {
-            DrainStep::Pending { poll_error, kill_error } => {
+            DrainStep::Pending {
+                poll_error,
+                kill_error,
+            } => {
                 assert!(poll_error.is_some());
                 assert!(kill_error.is_none());
             }
@@ -257,15 +260,24 @@ mod tests {
         }
         assert_eq!(kills.load(Ordering::SeqCst), 0);
         match driver.step(Duration::from_millis(100)) {
-            DrainStep::Pending { poll_error, kill_error } => {
+            DrainStep::Pending {
+                poll_error,
+                kill_error,
+            } => {
                 assert!(poll_error.is_none());
                 assert!(kill_error.is_some());
             }
             _ => panic!("expected pending kill error"),
         }
         assert_eq!(kills.load(Ordering::SeqCst), 1);
-        assert!(matches!(driver.step(Duration::from_millis(200)), DrainStep::Lost));
-        assert!(matches!(driver.step(Duration::from_secs(10)), DrainStep::Lost));
+        assert!(matches!(
+            driver.step(Duration::from_millis(200)),
+            DrainStep::Lost
+        ));
+        assert!(matches!(
+            driver.step(Duration::from_secs(10)),
+            DrainStep::Lost
+        ));
         assert_eq!(kills.load(Ordering::SeqCst), 1);
         assert!(driver.owner.child.is_some());
     }
