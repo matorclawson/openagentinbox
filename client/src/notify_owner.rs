@@ -1,0 +1,98 @@
+//! Experimental direct-child ownership; not connected to the CLI.
+use std::io;
+
+trait ChildHandle {
+    type Exit;
+    fn terminate(&mut self) -> io::Result<()>;
+    fn poll(&mut self) -> io::Result<Option<Self::Exit>>;
+}
+
+/// A single occupied slot provides backpressure until a poll proves reaping.
+struct Owner<C> {
+    child: Option<C>,
+    kill_requested: bool,
+}
+
+impl<C: ChildHandle> Owner<C> {
+    fn new() -> Self {
+        Self { child: None, kill_requested: false }
+    }
+
+    fn start(&mut self, spawn: impl FnOnce() -> io::Result<C>) -> io::Result<()> {
+        if self.child.is_some() {
+            return Err(io::Error::new(io::ErrorKind::WouldBlock, "child cleanup pending"));
+        }
+        self.child = Some(spawn()?);
+        self.kill_requested = false;
+        Ok(())
+    }
+
+    fn terminate(&mut self) -> io::Result<()> {
+        match self.child.as_mut() {
+            Some(child) if !self.kill_requested => {
+                self.kill_requested = true;
+                child.terminate()
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn poll(&mut self) -> io::Result<Option<C::Exit>> {
+        let result = match self.child.as_mut() {
+            Some(child) => child.poll()?,
+            None => return Ok(None),
+        };
+        if result.is_some() {
+            self.child = None;
+            self.kill_requested = false;
+        }
+        Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+
+    struct Fake {
+        kills: Arc<AtomicUsize>,
+        results: VecDeque<io::Result<Option<i32>>>,
+    }
+    impl ChildHandle for Fake {
+        type Exit = i32;
+        fn terminate(&mut self) -> io::Result<()> {
+            self.kills.fetch_add(1, Ordering::SeqCst);
+            Err(io::Error::other("kill failed"))
+        }
+        fn poll(&mut self) -> io::Result<Option<i32>> {
+            self.results.pop_front().expect("unexpected poll")
+        }
+    }
+
+    #[test]
+    fn failed_cleanup_keeps_slot_until_reaped() {
+        let kills = Arc::new(AtomicUsize::new(0));
+        let mut owner = Owner::new();
+        owner.start(|| Ok(Fake { kills: kills.clone(), results: VecDeque::from([
+            Err(io::Error::other("wait failed")), Ok(None), Ok(Some(7)),
+        ]) })).unwrap();
+        assert!(owner.terminate().is_err());
+        assert!(owner.terminate().is_ok());
+        assert_eq!(kills.load(Ordering::SeqCst), 1);
+        assert!(owner.poll().is_err());
+        let blocked = owner.start(|| panic!("must not spawn while occupied"));
+        assert_eq!(blocked.unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(owner.poll().unwrap(), None);
+        assert_eq!(owner.poll().unwrap(), Some(7));
+        owner.start(|| Ok(Fake { kills, results: VecDeque::new() })).unwrap();
+    }
+
+    #[test]
+    fn failed_spawn_releases_slot() {
+        let mut owner = Owner::<Fake>::new();
+        assert!(owner.start(|| Err(io::Error::other("spawn failed"))).is_err());
+        assert!(owner.child.is_none());
+    }
+}
