@@ -536,11 +536,17 @@ mod tests {
         struct PendingChild(Arc<AtomicUsize>);
         impl ChildHandle for PendingChild {
             type Exit = ();
-            fn terminate(&mut self) -> io::Result<()> { Ok(()) }
-            fn poll(&mut self) -> io::Result<Option<()>> { Ok(None) }
+            fn terminate(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+            fn poll(&mut self) -> io::Result<Option<()>> {
+                Ok(None)
+            }
         }
         impl Drop for PendingChild {
-            fn drop(&mut self) { self.0.fetch_add(1, Ordering::SeqCst); }
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
         }
 
         let drops = Arc::new(AtomicUsize::new(0));
@@ -556,7 +562,12 @@ mod tests {
                     first_error: None,
                     latest_error: None,
                 };
-                driver.drain(|| Duration::ZERO, || panic!("callback failed"), |_, _| {}, |_, _| {});
+                driver.drain(
+                    || Duration::ZERO,
+                    || panic!("callback failed"),
+                    |_, _| {},
+                    |_, _| {},
+                );
             }
         });
         assert!(result.is_err());
