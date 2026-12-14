@@ -70,15 +70,22 @@ pub struct Reservation {
 
 impl Reservation {
     pub fn reserve(&mut self, policy: &StartupPolicy) -> bool {
-        if self.occupied || !policy.may_admit() { return false; }
+        if self.occupied || !policy.may_admit() {
+            return false;
+        }
         self.occupied = true;
         true
     }
 
     // Call immediately before the spawn attempt; false frees the empty slot.
     pub fn pre_spawn(&mut self, policy: &StartupPolicy) -> bool {
-        if !self.occupied { return false; }
-        if !policy.may_admit() { self.occupied = false; return false; }
+        if !self.occupied {
+            return false;
+        }
+        if !policy.may_admit() {
+            self.occupied = false;
+            return false;
+        }
         true
     }
 
@@ -172,5 +179,4 @@ mod tests {
         slot.release_after_reap_or_failed_spawn();
         assert!(!slot.reserve(&policy));
     }
-
 }
