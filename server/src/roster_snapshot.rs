@@ -16,6 +16,10 @@ pub fn write(path: &str, out: &mut impl Write) -> Result<()> {
     if invalid_archive {
         return Err("mailbox snapshot has inconsistent archive identity".into());
     }
+    let missing_identity: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM agents g LEFT JOIN mailbox_ids i ON i.box=g.name WHERE i.id IS NULL)", [], |r| r.get(0))?;
+    if missing_identity {
+        return Err("mailbox snapshot has missing mailbox identity".into());
+    }
     let mut stmt = tx.prepare("SELECT a.address, EXISTS(SELECT 1 FROM archived_boxes z WHERE z.box=g.name), g.key IS NOT NULL, strftime('%Y-%m-%dT%H:%M:%fZ',(SELECT MAX(m.created_at) FROM messages m WHERE m.sender=g.name)/1000.0,'unixepoch'), strftime('%Y-%m-%dT%H:%M:%fZ',(SELECT MAX(d.accepted_at) FROM deliveries d WHERE d.seat=g.name)/1000.0,'unixepoch'), (SELECT MAX(m.created_at) FROM messages m WHERE m.sender=g.name), (SELECT MAX(d.accepted_at) FROM deliveries d WHERE d.seat=g.name) FROM agents g JOIN addresses a ON a.box=g.name AND a.current=1 ORDER BY a.address COLLATE BINARY")?;
     let rows = stmt.query_map([], |r| {
         let name = r.get_ref(0)?.as_str()?;

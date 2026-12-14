@@ -138,6 +138,13 @@ with tempfile.TemporaryDirectory(prefix="roster-snapshot-") as tmp:
     assert failed.returncode != 0 and not failed.stdout
     con.execute("INSERT INTO mailbox_ids VALUES ('box3', 'id3')")
     con.commit()
+    # An unarchived mailbox also needs the stable identity expected by the daemon.
+    con.execute("DELETE FROM mailbox_ids WHERE box='box1'")
+    con.commit()
+    failed = run(db)
+    assert failed.returncode != 0 and not failed.stdout
+    con.execute("INSERT INTO mailbox_ids VALUES ('box1', 'id1')")
+    con.commit()
     # A malformed schema may permit NULL even though the daemon schema does not.
     con.executescript("""
         ALTER TABLE archived_boxes RENAME TO archived_original;
