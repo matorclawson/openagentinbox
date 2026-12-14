@@ -2,7 +2,11 @@ package deliverystore
 
 import (
 	"context"
+	"database/sql/driver"
+	"sync"
+
 	"errors"
+	"modernc.org/sqlite"
 	"path/filepath"
 	"testing"
 	"time"
@@ -81,23 +85,48 @@ func TestWriterSQLiteLockWaitCancellationAudit(t *testing.T) {
 // This observes cancellation during a read-only recursive statement, not
 // cancellation during a write, commit, rollback, or trigger execution.
 func TestSQLiteStatementCancellationAudit(t *testing.T) {
+	entered := make(chan struct{})
+	var once sync.Once
+	if err := sqlite.RegisterScalarFunction("audit_phase_marker_623d41f", 1, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+		once.Do(func() { close(entered) })
+		return args[0], nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	s, err := Open(filepath.Join(t.TempDir(), "statement.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		var sum int64
+		done <- s.Writer().QueryRowContext(ctx, `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1000000000) SELECT sum(audit_phase_marker_623d41f(x)) FROM n`).Scan(&sum)
+	}()
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatalf("statement ended before marker: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("statement did not reach marker")
+	}
 	start := time.Now()
-	var sum int64
-	err = s.Writer().QueryRowContext(ctx, `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1000000000) SELECT sum(x) FROM n`).Scan(&sum)
-	t.Logf("recursive statement: elapsed=%s err=%v", time.Since(start), err)
-	if err == nil || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		t.Fatalf("statement did not reach deadline: value=%d err=%v context=%v", sum, err, ctx.Err())
+	cancel()
+	select {
+	case err := <-done:
+		t.Logf("statement returned after cancellation: elapsed=%s err=%v", time.Since(start), err)
+		if err == nil {
+			t.Fatal("statement succeeded after cancellation")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("statement did not return after cancellation")
 	}
 	ctx2, cancel2 := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel2()
-	if err := s.Writer().QueryRowContext(ctx2, "SELECT 1").Scan(&sum); err != nil || sum != 1 {
-		t.Fatalf("writer after cancellation: value=%d err=%v", sum, err)
+	var value int
+	if err := s.Writer().QueryRowContext(ctx2, "SELECT 1").Scan(&value); err != nil || value != 1 {
+		t.Fatalf("writer after cancellation: value=%d err=%v", value, err)
 	}
 }
