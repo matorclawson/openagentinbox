@@ -153,6 +153,8 @@ struct DrainDriver<C> {
     owner: Owner<C>,
     schedule: DrainSchedule,
     can_signal: bool,
+    first_error: Option<String>,
+    latest_error: Option<String>,
 }
 
 enum DrainStep<E> {
@@ -166,6 +168,14 @@ enum DrainStep<E> {
 }
 
 impl<C: ChildHandle> DrainDriver<C> {
+    fn record_error(&mut self, operation: &str, error: &io::Error) {
+        let detail = format!("{operation}: {error}");
+        if self.first_error.is_none() {
+            self.first_error = Some(detail.clone());
+        }
+        self.latest_error = Some(detail);
+    }
+
     fn step(&mut self, now: Duration) -> DrainStep<C::Exit> {
         if self.owner.child.is_none() {
             return DrainStep::Empty;
@@ -180,6 +190,7 @@ impl<C: ChildHandle> DrainDriver<C> {
                 Ok(None) => self.can_signal = true,
                 Err(error) => {
                     self.can_signal = false;
+                    self.record_error("poll", &error);
                     if self.owner.ownership_lost {
                         return DrainStep::Lost;
                     }
@@ -190,6 +201,9 @@ impl<C: ChildHandle> DrainDriver<C> {
         let mut kill_error = None;
         if self.can_signal && self.schedule.kill_due(now) {
             kill_error = self.owner.retry_terminate().err();
+            if let Some(error) = &kill_error {
+                self.record_error("terminate", error);
+            }
         }
         DrainStep::Pending {
             poll_error,
@@ -250,6 +264,8 @@ mod tests {
             owner,
             schedule: DrainSchedule::new(Duration::ZERO),
             can_signal: false,
+            first_error: None,
+            latest_error: None,
         };
         match driver.step(Duration::ZERO) {
             DrainStep::Pending {
@@ -286,6 +302,16 @@ mod tests {
             driver.step(Duration::from_secs(10)),
             DrainStep::Lost
         ));
+        assert!(driver
+            .first_error
+            .as_deref()
+            .unwrap()
+            .contains("temporary poll failure"));
+        assert!(driver
+            .latest_error
+            .as_deref()
+            .unwrap()
+            .starts_with("poll:"));
         assert_eq!(kills.load(Ordering::SeqCst), 1);
         assert!(driver.owner.child.is_some());
     }
@@ -323,6 +349,8 @@ mod tests {
             owner,
             schedule: DrainSchedule::new(Duration::ZERO),
             can_signal: false,
+            first_error: None,
+            latest_error: None,
         };
         assert!(matches!(
             driver.step(Duration::ZERO),
