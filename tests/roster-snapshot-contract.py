@@ -124,6 +124,15 @@ with tempfile.TemporaryDirectory(prefix="roster-snapshot-") as tmp:
     assert failed.returncode != 0 and not failed.stdout
     con.execute("UPDATE archived_boxes SET mailbox_id='id3' WHERE box='box3'")
     con.commit()
+    # A malformed schema may permit NULL even though the daemon schema does not.
+    con.executescript("""
+        ALTER TABLE archived_boxes RENAME TO archived_original;
+        CREATE TABLE archived_boxes(box TEXT PRIMARY KEY, mailbox_id TEXT);
+        INSERT INTO archived_boxes VALUES ('box3', NULL);
+    """)
+    failed = run(db)
+    assert failed.returncode != 0 and not failed.stdout
+    con.executescript("DROP TABLE archived_boxes; ALTER TABLE archived_original RENAME TO archived_boxes;")
     # A legacy or damaged store lacking archive status is not an empty archive.
     con.execute('DROP TABLE archived_boxes')
     con.commit()
