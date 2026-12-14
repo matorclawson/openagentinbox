@@ -63,6 +63,14 @@ with tempfile.TemporaryDirectory(prefix="roster-snapshot-") as tmp:
     assert failed.returncode != 0 and not failed.stdout
     con.execute("DELETE FROM messages WHERE seq=3")
     con.commit()
+    # An unrepresentable received timestamp must also fail without output.
+    con.execute("INSERT INTO deliveries (seat,seq,accepted_at) VALUES (?, ?, ?)", ("box1", 99, 9223372036854775807))
+    con.commit()
+    failed = run(db)
+    assert failed.returncode != 0 and not failed.stdout
+    assert b'mailbox snapshot contains an unrepresentable event timestamp' in failed.stderr
+    con.execute("DELETE FROM deliveries WHERE seq=99")
+    con.commit()
     # Encoded output includes the envelope and newline; the byte cap is inclusive.
     con.execute("INSERT INTO agents VALUES ('boundary', 'key')")
     con.execute("INSERT INTO mailbox_ids VALUES ('boundary', 'id-boundary')")
