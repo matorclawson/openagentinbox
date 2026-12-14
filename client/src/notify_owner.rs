@@ -546,6 +546,34 @@ mod tests {
     }
 
     #[test]
+    fn panicking_payload_can_escape_quarantine_and_drop_owner() {
+        struct Payload;
+        impl Drop for Payload {
+            fn drop(&mut self) { panic!("payload drop panic"); }
+        }
+        struct Child(Arc<AtomicUsize>);
+        impl Drop for Child {
+            fn drop(&mut self) { self.0.fetch_add(1, Ordering::SeqCst); }
+        }
+        impl ChildHandle for Child {
+            type Exit = ();
+            fn terminate(&mut self) -> io::Result<()> { Ok(()) }
+            fn poll(&mut self) -> io::Result<Option<()>> { std::panic::panic_any(Payload) }
+        }
+        let drops = Arc::new(AtomicUsize::new(0));
+        let result = std::panic::catch_unwind({
+            let drops = drops.clone();
+            move || {
+                let mut owner = Owner::new();
+                owner.start(|| Ok(Child(drops))).unwrap();
+                let _ = owner.poll();
+            }
+        });
+        assert!(result.is_err());
+        assert_eq!(drops.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
     fn handle_panic_quarantines_slot_and_refuses_further_calls() {
         struct PanickingChild {
             calls: Arc<AtomicUsize>,
