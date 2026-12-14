@@ -77,3 +77,27 @@ func TestWriterSQLiteLockWaitCancellationAudit(t *testing.T) {
 		t.Fatalf("write after lock release: %v", err)
 	}
 }
+
+// This observes cancellation during a read-only recursive statement, not
+// cancellation during a write, commit, rollback, or trigger execution.
+func TestSQLiteStatementCancellationAudit(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "statement.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	var sum int64
+	err = s.Writer().QueryRowContext(ctx, `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1000000000) SELECT sum(x) FROM n`).Scan(&sum)
+	t.Logf("recursive statement: elapsed=%s err=%v", time.Since(start), err)
+	if err == nil {
+		t.Fatalf("long statement unexpectedly completed: %d", sum)
+	}
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel2()
+	if err := s.Writer().QueryRowContext(ctx2, "SELECT 1").Scan(&sum); err != nil || sum != 1 {
+		t.Fatalf("writer after cancellation: value=%d err=%v", sum, err)
+	}
+}
