@@ -15,12 +15,18 @@ struct Owner<C> {
 
 impl<C: ChildHandle> Owner<C> {
     fn new() -> Self {
-        Self { child: None, kill_requested: false }
+        Self {
+            child: None,
+            kill_requested: false,
+        }
     }
 
     fn start(&mut self, spawn: impl FnOnce() -> io::Result<C>) -> io::Result<()> {
         if self.child.is_some() {
-            return Err(io::Error::new(io::ErrorKind::WouldBlock, "child cleanup pending"));
+            return Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "child cleanup pending",
+            ));
         }
         self.child = Some(spawn()?);
         self.kill_requested = false;
@@ -54,7 +60,10 @@ impl<C: ChildHandle> Owner<C> {
 mod tests {
     use super::*;
     use std::collections::VecDeque;
-    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
 
     struct Fake {
         kills: Arc<AtomicUsize>,
@@ -75,9 +84,18 @@ mod tests {
     fn failed_cleanup_keeps_slot_until_reaped() {
         let kills = Arc::new(AtomicUsize::new(0));
         let mut owner = Owner::new();
-        owner.start(|| Ok(Fake { kills: kills.clone(), results: VecDeque::from([
-            Err(io::Error::other("wait failed")), Ok(None), Ok(Some(7)),
-        ]) })).unwrap();
+        owner
+            .start(|| {
+                Ok(Fake {
+                    kills: kills.clone(),
+                    results: VecDeque::from([
+                        Err(io::Error::other("wait failed")),
+                        Ok(None),
+                        Ok(Some(7)),
+                    ]),
+                })
+            })
+            .unwrap();
         assert!(owner.terminate().is_err());
         assert!(owner.terminate().is_ok());
         assert_eq!(kills.load(Ordering::SeqCst), 1);
@@ -86,13 +104,22 @@ mod tests {
         assert_eq!(blocked.unwrap_err().kind(), io::ErrorKind::WouldBlock);
         assert_eq!(owner.poll().unwrap(), None);
         assert_eq!(owner.poll().unwrap(), Some(7));
-        owner.start(|| Ok(Fake { kills, results: VecDeque::new() })).unwrap();
+        owner
+            .start(|| {
+                Ok(Fake {
+                    kills,
+                    results: VecDeque::new(),
+                })
+            })
+            .unwrap();
     }
 
     #[test]
     fn failed_spawn_releases_slot() {
         let mut owner = Owner::<Fake>::new();
-        assert!(owner.start(|| Err(io::Error::other("spawn failed"))).is_err());
+        assert!(owner
+            .start(|| Err(io::Error::other("spawn failed")))
+            .is_err());
         assert!(owner.child.is_none());
     }
 }
