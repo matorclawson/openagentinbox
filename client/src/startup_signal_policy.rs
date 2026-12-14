@@ -31,7 +31,7 @@ impl StartupPolicy {
             Some(Policy::Lifecycle) => {
                 self.cancelled = true;
                 Action::Cancel
-            },
+            }
             Some(Policy::Ordinary) => Action::OrdinarySignal,
         }
     }
@@ -52,7 +52,7 @@ impl StartupPolicy {
                 Policy::Lifecycle => {
                     self.cancelled = true;
                     Action::Cancel
-                },
+                }
                 Policy::Ordinary => Action::OrdinarySignal,
             }
         } else {
@@ -118,5 +118,4 @@ mod tests {
         assert_eq!(state.signal(), Action::Cancel);
         assert!(!state.may_admit());
     }
-
 }
