@@ -111,9 +111,11 @@ func TestSQLiteStatementCancellationAudit(t *testing.T) {
 		auditMarkerError = sqlite.RegisterScalarFunction("audit_phase_marker", 2, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
 			auditMarkerState.Lock()
 			defer auditMarkerState.Unlock()
-			select {
-			case auditMarkerEntered <- struct{}{}:
-			default:
+			if id, ok := args[1].(int64); ok && id == auditMarkerCurrent {
+				select {
+				case auditMarkerEntered <- struct{}{}:
+				default:
+				}
 			}
 			return args[0], nil
 		})
