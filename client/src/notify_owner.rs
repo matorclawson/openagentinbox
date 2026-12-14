@@ -218,16 +218,27 @@ impl<C: ChildHandle> DrainDriver<C> {
         &mut self,
         mut now: impl FnMut() -> Duration,
         mut wait: impl FnMut(),
+        mut report_pending: impl FnMut(Option<&str>, Option<&str>),
         mut report_lost: impl FnMut(),
     ) -> Option<C::Exit> {
         let mut reported_lost = false;
+        let mut reported_pending = false;
+        let started = now();
         loop {
-            match self.step(now()) {
+            let current = now();
+            match self.step(current) {
                 DrainStep::Empty => return None,
                 DrainStep::Reaped(exit) => return Some(exit),
                 DrainStep::Lost if !reported_lost => {
                     report_lost();
                     reported_lost = true;
+                }
+                DrainStep::Pending { .. }
+                    if !reported_pending
+                        && current.saturating_sub(started) >= Duration::from_secs(1) =>
+                {
+                    report_pending(self.first_error.as_deref(), self.latest_error.as_deref());
+                    reported_pending = true;
                 }
                 DrainStep::Lost | DrainStep::Pending { .. } => {}
             }
@@ -425,6 +436,7 @@ mod tests {
             driver.drain(
                 || time.get(),
                 || time.set(time.get() + Duration::from_millis(100)),
+                |_, _| panic!("unexpected pending report"),
                 || panic!("unexpected ownership loss"),
             ),
             Some(7)
@@ -454,6 +466,7 @@ mod tests {
                         panic!("stop test");
                     }
                 },
+                |_, _| panic!("unexpected pending report"),
                 || reports.set(reports.get() + 1),
             );
         }));
@@ -461,6 +474,48 @@ mod tests {
         assert_eq!(reports.get(), 1);
         assert!(driver.owner.child.is_some());
         assert!(driver.owner.ownership_lost);
+    }
+
+    #[test]
+    fn drain_reports_pending_once_with_retained_errors() {
+        use std::cell::Cell;
+
+        let mut results: VecDeque<io::Result<Option<i32>>> =
+            (0..11).map(|_| Ok(None)).collect();
+        results.push_back(Ok(Some(0)));
+        let mut owner = Owner::new();
+        owner
+            .start(|| {
+                Ok(Fake {
+                    kills: Arc::new(AtomicUsize::new(0)),
+                    results,
+                })
+            })
+            .unwrap();
+        let mut driver = DrainDriver {
+            owner,
+            schedule: DrainSchedule::new(Duration::ZERO),
+            can_signal: false,
+            first_error: None,
+            latest_error: None,
+        };
+        let time = Cell::new(Duration::ZERO);
+        let reports = Cell::new(0);
+        assert_eq!(
+            driver.drain(
+                || time.get(),
+                || time.set(time.get() + Duration::from_millis(100)),
+                |first, latest| {
+                    assert_eq!(time.get(), Duration::from_secs(1));
+                    assert!(first.unwrap().contains("kill failed"));
+                    assert!(latest.unwrap().contains("kill failed"));
+                    reports.set(reports.get() + 1);
+                },
+                || panic!("unexpected ownership loss"),
+            ),
+            Some(0)
+        );
+        assert_eq!(reports.get(), 1);
     }
     impl ChildHandle for Fake {
         type Exit = i32;
