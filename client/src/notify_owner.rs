@@ -63,6 +63,7 @@ struct Owner<C> {
     child: Option<C>,
     kill_requested: bool,
     ownership_lost: bool,
+    admission_closed: bool,
 }
 
 impl<C: ChildHandle> Owner<C> {
@@ -71,10 +72,14 @@ impl<C: ChildHandle> Owner<C> {
             child: None,
             kill_requested: false,
             ownership_lost: false,
+            admission_closed: false,
         }
     }
 
     fn start(&mut self, spawn: impl FnOnce() -> io::Result<C>) -> io::Result<()> {
+        if self.admission_closed {
+            return Err(io::Error::other("child admission closed"));
+        }
         if self.child.is_some() {
             return Err(io::Error::new(
                 io::ErrorKind::WouldBlock,
@@ -272,6 +277,7 @@ impl<C: ChildHandle> DrainDriver<C> {
 #[derive(Debug, PartialEq)]
 enum RecoveryOutcome {
     Completed,
+    Pending,
     Recovered,
     Quarantined,
 }
@@ -283,9 +289,16 @@ fn try_recover<C: ChildHandle>(
 ) -> RecoveryOutcome {
     let failure = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| operation(driver)))
     {
-        Ok(()) => return RecoveryOutcome::Completed,
+        Ok(()) => {
+            return if driver.owner.child.is_some() {
+                RecoveryOutcome::Pending
+            } else {
+                RecoveryOutcome::Completed
+            }
+        }
         Err(payload) => payload,
     };
+    driver.owner.admission_closed = true;
     // The owner remains with the caller. Never run a panic payload destructor here.
     std::mem::forget(failure);
     if driver.owner.child.is_none() {
@@ -702,6 +715,46 @@ mod tests {
             );
             assert_eq!(calls.load(Ordering::SeqCst), 1);
         }
+    }
+
+    #[test]
+    fn boundary_never_reports_completion_for_an_occupied_slot_and_latches_admission() {
+        let kills = Arc::new(AtomicUsize::new(0));
+        let mut owner = Owner::new();
+        owner
+            .start(|| {
+                Ok(Fake {
+                    kills,
+                    results: VecDeque::from([Ok(Some(3))]),
+                })
+            })
+            .unwrap();
+        let mut driver = DrainDriver {
+            owner,
+            schedule: DrainSchedule::new(Duration::ZERO),
+            can_signal: false,
+            first_error: None,
+            latest_error: None,
+        };
+        assert_eq!(
+            try_recover(&mut driver, |_| {}, |_| panic!("unexpected recovery")),
+            RecoveryOutcome::Pending
+        );
+        assert_eq!(
+            try_recover(
+                &mut driver,
+                |_| panic!("operation"),
+                |d| {
+                    assert!(matches!(d.step(Duration::ZERO), DrainStep::Reaped(3)));
+                }
+            ),
+            RecoveryOutcome::Recovered
+        );
+        assert!(driver.owner.child.is_none());
+        assert!(driver
+            .owner
+            .start(|| panic!("admission stayed closed"))
+            .is_err());
     }
 
     #[test]
