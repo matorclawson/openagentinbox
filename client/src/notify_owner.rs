@@ -532,6 +532,38 @@ mod tests {
     }
 
     #[test]
+    fn panic_in_caller_scope_drops_an_occupied_owner() {
+        struct PendingChild(Arc<AtomicUsize>);
+        impl ChildHandle for PendingChild {
+            type Exit = ();
+            fn terminate(&mut self) -> io::Result<()> { Ok(()) }
+            fn poll(&mut self) -> io::Result<Option<()>> { Ok(None) }
+        }
+        impl Drop for PendingChild {
+            fn drop(&mut self) { self.0.fetch_add(1, Ordering::SeqCst); }
+        }
+
+        let drops = Arc::new(AtomicUsize::new(0));
+        let result = std::panic::catch_unwind({
+            let drops = drops.clone();
+            move || {
+                let mut owner = Owner::new();
+                owner.start(|| Ok(PendingChild(drops))).unwrap();
+                let mut driver = DrainDriver {
+                    owner,
+                    schedule: DrainSchedule::new(Duration::ZERO),
+                    can_signal: false,
+                    first_error: None,
+                    latest_error: None,
+                };
+                driver.drain(|| Duration::ZERO, || panic!("callback failed"), |_, _| {}, |_, _| {});
+            }
+        });
+        assert!(result.is_err());
+        assert_eq!(drops.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
     fn caller_retains_child_when_cancellation_arrives_inside_spawn() {
         use std::sync::atomic::AtomicBool;
 
