@@ -93,7 +93,13 @@ impl<C: ChildHandle> Owner<C> {
         match self.child.as_mut() {
             Some(child) if !self.kill_requested => {
                 self.kill_requested = true;
-                child.terminate()
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| child.terminate())) {
+                    Ok(result) => result,
+                    Err(_) => {
+                        self.ownership_lost = true;
+                        Err(io::Error::other("child termination panicked; ownership uncertain"))
+                    }
+                }
             }
             _ => Ok(()),
         }
@@ -126,9 +132,13 @@ impl<C: ChildHandle> Owner<C> {
             return Err(io::Error::other("child ownership lost; refusing to wait"));
         }
         let result = match self.child.as_mut() {
-            Some(child) => match child.poll() {
-                Ok(result) => result,
-                Err(error) => {
+            Some(child) => match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| child.poll())) {
+                Ok(Ok(result)) => result,
+                Err(_) => {
+                    self.ownership_lost = true;
+                    return Err(io::Error::other("child poll panicked; ownership uncertain"));
+                }
+                Ok(Err(error)) => {
                     // ECHILD is 10 on the supported Linux and Darwin targets.
                     // A different waiter may have reaped it; its PID may be reused.
                     if error.raw_os_error() == Some(10) {
@@ -528,6 +538,37 @@ mod tests {
         }
         fn poll(&mut self) -> io::Result<Option<i32>> {
             self.results.pop_front().expect("unexpected poll")
+        }
+    }
+
+    #[test]
+    fn handle_panic_quarantines_slot_and_refuses_further_calls() {
+        struct PanickingChild { calls: Arc<AtomicUsize>, panic_on_poll: bool }
+        impl ChildHandle for PanickingChild {
+            type Exit = ();
+            fn terminate(&mut self) -> io::Result<()> {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                assert!(self.panic_on_poll, "terminate panic");
+                Ok(())
+            }
+            fn poll(&mut self) -> io::Result<Option<()>> {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                assert!(!self.panic_on_poll, "poll panic");
+                Ok(None)
+            }
+        }
+        for panic_on_poll in [true, false] {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let mut owner = Owner::new();
+            owner.start(|| Ok(PanickingChild { calls: calls.clone(), panic_on_poll })).unwrap();
+            let error = if panic_on_poll { owner.poll().unwrap_err() } else { owner.terminate().unwrap_err() };
+            assert!(error.to_string().contains("panicked"));
+            assert!(owner.ownership_lost);
+            assert!(owner.child.is_some());
+            assert!(owner.poll().is_err());
+            assert!(owner.retry_terminate().is_err());
+            assert_eq!(owner.start(|| panic!("must not spawn")).unwrap_err().kind(), io::ErrorKind::WouldBlock);
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
         }
     }
 
