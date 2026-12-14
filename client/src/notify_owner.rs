@@ -152,6 +152,7 @@ impl<C: ChildHandle> Owner<C> {
 struct DrainDriver<C> {
     owner: Owner<C>,
     schedule: DrainSchedule,
+    can_signal: bool,
 }
 
 enum DrainStep<E> {
@@ -176,8 +177,9 @@ impl<C: ChildHandle> DrainDriver<C> {
         if self.schedule.poll_due(now) {
             match self.owner.poll() {
                 Ok(Some(exit)) => return DrainStep::Reaped(exit),
-                Ok(None) => {}
+                Ok(None) => self.can_signal = true,
                 Err(error) => {
+                    self.can_signal = false;
                     if self.owner.ownership_lost {
                         return DrainStep::Lost;
                     }
@@ -186,7 +188,7 @@ impl<C: ChildHandle> DrainDriver<C> {
             }
         }
         let mut kill_error = None;
-        if poll_error.is_none() && self.schedule.kill_due(now) {
+        if self.can_signal && self.schedule.kill_due(now) {
             kill_error = self.owner.retry_terminate().err();
         }
         DrainStep::Pending {
@@ -247,6 +249,7 @@ mod tests {
         let mut driver = DrainDriver {
             owner,
             schedule: DrainSchedule::new(Duration::ZERO),
+            can_signal: false,
         };
         match driver.step(Duration::ZERO) {
             DrainStep::Pending {
@@ -258,6 +261,11 @@ mod tests {
             }
             _ => panic!("expected pending poll error"),
         }
+        assert_eq!(kills.load(Ordering::SeqCst), 0);
+        assert!(matches!(
+            driver.step(Duration::from_millis(1)),
+            DrainStep::Pending { .. }
+        ));
         assert_eq!(kills.load(Ordering::SeqCst), 0);
         match driver.step(Duration::from_millis(100)) {
             DrainStep::Pending {
