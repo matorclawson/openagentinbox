@@ -1,113 +1,135 @@
 {
- "about": "Proposed macOS notify service install, refresh, uninstall and refusal of unrecognized definitions, using a disposable home and a stub launchctl.",
- "platform": "darwin",
- "steps": [
-  {
-   "write": "bin/launchctl",
-   "text": "#!/bin/sh\nprintf \"%s\\n\" \"launchctl $*\" >> \"$HOME/service-manager.log\"\nif [ \"$1\" = print ]; then exit 113; fi\n",
-   "mode": "0700"
-  },
-  {
-   "run": [
-    "notify",
-    "serve",
-    "install",
-    "example"
-   ],
-   "env": {
-    "PATH": "${home}/bin"
-   }
-  },
-  {
-   "file": "Library/LaunchAgents/example.plist",
-   "mode": "0600",
-   "text": {
-    "$match": "(?s).*<key>Label</key><string>example</string>.*<string>notify</string><string>serve</string>.*"
-   }
-  },
-  {
-   "file": "service-manager.log",
-   "text": {
-    "$match": "launchctl print gui/([0-9]+)/example\nlaunchctl bootstrap gui/\\1 ${home}/Library/LaunchAgents/example\\.plist\n"
-   }
-  },
-  {
-   "run": [
-    "notify",
-    "serve",
-    "refresh"
-   ],
-   "env": {
-    "PATH": "${home}/bin"
-   }
-  },
-  {
-   "file": "service-manager.log",
-   "text": {
-    "$match": "launchctl print gui/([0-9]+)/example\nlaunchctl bootstrap gui/\\1 ${home}/Library/LaunchAgents/example\\.plist\nlaunchctl print gui/\\1/example\nlaunchctl bootstrap gui/\\1 ${home}/Library/LaunchAgents/example\\.plist\n"
-   }
-  },
-  {
-   "run": [
-    "notify",
-    "serve",
-    "uninstall",
-    "example"
-   ],
-   "env": {
-    "PATH": "${home}/bin"
-   }
-  },
-  {
-   "file": "Library/LaunchAgents/example.plist",
-   "absent": true
-  },
-  {
-   "file": "service-manager.log",
-   "text": {
-    "$match": "(?s).*launchctl print gui/[0-9]+/example\n"
-   }
-  },
-  {
-   "write": "Library/LaunchAgents/example.plist",
-   "text": "another service\n",
-   "mode": "0600"
-  },
-  {
-   "keep": [
-    "Library/LaunchAgents/example.plist",
-    "service-manager.log"
-   ]
-  },
-  {
-   "run": [
-    "notify",
-    "serve",
-    "install",
-    "example"
-   ],
-   "env": {
-    "PATH": "${home}/bin"
-   },
-   "exit": 1
-  },
-  {
-   "run": [
-    "notify",
-    "serve",
-    "uninstall",
-    "example"
-   ],
-   "env": {
-    "PATH": "${home}/bin"
-   },
-   "exit": 1
-  },
-  {
-   "kept": [
-    "Library/LaunchAgents/example.plist",
-    "service-manager.log"
-   ]
-  }
- ]
+  "about": "Proposed macOS notify service lifecycle: refresh selects only recognized definitions for this executable, and install/uninstall preserve unrecognized definitions; disposable home and stub launchctl.",
+  "platform": "darwin",
+  "steps": [
+    {
+      "write": "bin/launchctl",
+      "text": "#!/bin/sh\nprintf \"%s\\n\" \"launchctl $*\" >> \"$HOME/service-manager.log\"\nif [ \"$1\" = print ]; then exit 113; fi\n",
+      "mode": "0700"
+    },
+    {
+      "run": [
+        "notify",
+        "serve",
+        "install",
+        "example"
+      ],
+      "env": {
+        "PATH": "${home}/bin"
+      }
+    },
+    {
+      "file": "Library/LaunchAgents/example.plist",
+      "mode": "0600",
+      "text": {
+        "$match": "(?s).*<key>Label</key><string>example</string>.*<string>notify</string><string>serve</string>.*"
+      }
+    },
+    {
+      "file": "service-manager.log",
+      "text": {
+        "$match": "launchctl print gui/([0-9]+)/example\nlaunchctl bootstrap gui/\\1 ${home}/Library/LaunchAgents/example\\.plist\n"
+      }
+    },
+    {
+      "write": "Library/LaunchAgents/other.plist",
+      "text": "<plist><array><string>/different/client</string><string>notify</string><string>serve</string></array></plist>",
+      "mode": "0600"
+    },
+    {
+      "write": "Library/LaunchAgents/foreign.plist",
+      "text": "<plist><string>Unrelated service</string></plist>",
+      "mode": "0600"
+    },
+    {
+      "keep": [
+        "Library/LaunchAgents/other.plist",
+        "Library/LaunchAgents/foreign.plist"
+      ]
+    },
+    {
+      "run": [
+        "notify",
+        "serve",
+        "refresh"
+      ],
+      "env": {
+        "PATH": "${home}/bin"
+      }
+    },
+    {
+      "kept": [
+        "Library/LaunchAgents/other.plist",
+        "Library/LaunchAgents/foreign.plist"
+      ]
+    },
+    {
+      "file": "service-manager.log",
+      "text": {
+        "$match": "launchctl print gui/([0-9]+)/example\nlaunchctl bootstrap gui/\\1 ${home}/Library/LaunchAgents/example\\.plist\nlaunchctl print gui/\\1/example\nlaunchctl bootstrap gui/\\1 ${home}/Library/LaunchAgents/example\\.plist\n"
+      }
+    },
+    {
+      "run": [
+        "notify",
+        "serve",
+        "uninstall",
+        "example"
+      ],
+      "env": {
+        "PATH": "${home}/bin"
+      }
+    },
+    {
+      "file": "Library/LaunchAgents/example.plist",
+      "absent": true
+    },
+    {
+      "file": "service-manager.log",
+      "text": {
+        "$match": "(?s).*launchctl print gui/[0-9]+/example\n"
+      }
+    },
+    {
+      "write": "Library/LaunchAgents/example.plist",
+      "text": "another service\n",
+      "mode": "0600"
+    },
+    {
+      "keep": [
+        "Library/LaunchAgents/example.plist",
+        "service-manager.log"
+      ]
+    },
+    {
+      "run": [
+        "notify",
+        "serve",
+        "install",
+        "example"
+      ],
+      "env": {
+        "PATH": "${home}/bin"
+      },
+      "exit": 1
+    },
+    {
+      "run": [
+        "notify",
+        "serve",
+        "uninstall",
+        "example"
+      ],
+      "env": {
+        "PATH": "${home}/bin"
+      },
+      "exit": 1
+    },
+    {
+      "kept": [
+        "Library/LaunchAgents/example.plist",
+        "service-manager.log"
+      ]
+    }
+  ]
 }
