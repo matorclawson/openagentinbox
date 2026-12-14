@@ -88,6 +88,41 @@ fn linux_uninstall_command(id: &str) -> Vec<String> {
         .collect()
 }
 
+// Retry a bootstrap operation until it succeeds, the deadline passes, or cancellation
+// is observed. The operation itself must separately support cancellation.
+#[allow(dead_code)]
+fn retry_bootstrap(
+    cancelled: &std::sync::atomic::AtomicBool,
+    window: std::time::Duration,
+    interval: std::time::Duration,
+    mut attempt: impl FnMut() -> Result<()>,
+) -> Result<()> {
+    use std::sync::atomic::Ordering;
+    use std::time::Instant;
+    let start = Instant::now();
+    loop {
+        if cancelled.load(Ordering::SeqCst) {
+            return Err("bootstrap cancelled".into());
+        }
+        match attempt() {
+            Ok(()) => return Ok(()),
+            Err(e) if start.elapsed() >= window => return Err(e),
+            Err(_) => {}
+        }
+        let remaining = window.saturating_sub(start.elapsed());
+        let sleep = interval.min(remaining);
+        let mut waited = std::time::Duration::ZERO;
+        while waited < sleep {
+            if cancelled.load(Ordering::SeqCst) {
+                return Err("bootstrap cancelled".into());
+            }
+            let part = (sleep - waited).min(std::time::Duration::from_millis(50));
+            std::thread::sleep(part);
+            waited += part;
+        }
+    }
+}
+
 // Stops at the first failed command; published definitions remain for retry.
 #[allow(dead_code)]
 fn run_commands(program: &Path, commands: &[Vec<String>]) -> Result<()> {
@@ -102,6 +137,28 @@ fn run_commands(program: &Path, commands: &[Vec<String>]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bootstrap_retry_succeeds_or_stops() {
+        use std::sync::atomic::AtomicBool;
+        use std::time::Duration;
+        let cancelled = AtomicBool::new(false);
+        let mut calls = 0;
+        retry_bootstrap(&cancelled, Duration::from_secs(1), Duration::ZERO, || {
+            calls += 1;
+            if calls == 1 { Err("transient".into()) } else { Ok(()) }
+        }).unwrap();
+        assert_eq!(calls, 2);
+        let mut calls = 0;
+        assert!(retry_bootstrap(&cancelled, Duration::ZERO, Duration::ZERO, || {
+            calls += 1;
+            Err("failed".into())
+        }).is_err());
+        assert_eq!(calls, 1);
+        cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(retry_bootstrap(&cancelled, Duration::from_secs(1), Duration::ZERO, || {
+            panic!("cancelled operation started")
+        }).is_err());
+    }
     #[test]
     fn supervisor_stops_after_failure() {
         use std::os::unix::fs::PermissionsExt;
