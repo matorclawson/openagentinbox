@@ -1,5 +1,5 @@
 {
- "about": "Proposed HTTP advisory preview: replacing an eligible mailbox after preview leaves the count unchanged but the fresh send targets the changed set. The exact IDs and accessible inboxes are checked; full delivery/store snapshots and MCP are separate work.",
+ "about": "Proposed HTTP advisory preview: replacing an eligible mailbox after preview leaves the count unchanged but the fresh send targets the changed set. Reissue b's credential after the send and check its inbox is empty; full delivery/store snapshots and MCP are separate work.",
  "server": "daemon",
  "steps": [
   {
@@ -133,6 +133,42 @@
      }
     },
     "count": 2
+   }
+  },
+  {
+   "api": "desk/rotate",
+   "data": {
+    "name": "b"
+   },
+   "json": {
+    "$has": {
+     "credential": {
+      "$any": true,
+      "$save": "b_new_token"
+     }
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "b",
+    "bind",
+    "${origin}",
+    "--token-stdin"
+   ],
+   "stdin": "${b_new_token}"
+  },
+  {
+   "run": [
+    "--seat",
+    "b",
+    "inbox"
+   ],
+   "stdout_json": {
+    "$has": {
+     "rows": []
+    }
    }
   },
   {
