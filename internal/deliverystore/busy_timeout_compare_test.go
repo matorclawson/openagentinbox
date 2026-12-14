@@ -1,0 +1,70 @@
+package deliverystore
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+// Characterizes lock waits; elapsed times are observations, not hard bounds.
+func TestSQLiteBusyTimeoutComparisonAudit(t *testing.T) {
+	for _, ms := range []int{50, 500} {
+		for repetition := 0; repetition < 2; repetition++ {
+			t.Run(fmt.Sprintf("timeout_%d_repeat_%d", ms, repetition), func(t *testing.T) {
+				path := filepath.Join(t.TempDir(), "compare.db")
+				s, err := Open(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer s.Close()
+				other, err := Open(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer other.Close()
+				conn, err := s.Writer().Conn(context.Background())
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer conn.Close()
+				if _, err := conn.ExecContext(context.Background(), "CREATE TABLE audit_busy (id INTEGER PRIMARY KEY, value INTEGER NOT NULL); INSERT INTO audit_busy VALUES (1, 0)"); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := conn.ExecContext(context.Background(), fmt.Sprintf("PRAGMA busy_timeout=%d", ms)); err != nil {
+					t.Fatal(err)
+				}
+				var effective int
+				if err := conn.QueryRowContext(context.Background(), "PRAGMA busy_timeout").Scan(&effective); err != nil || effective != ms {
+					t.Fatalf("timeout=%d err=%v", effective, err)
+				}
+				tx, err := other.Writer().Begin()
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer tx.Rollback()
+				ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+				start := time.Now()
+				_, err = conn.ExecContext(ctx, "UPDATE audit_busy SET value=1 WHERE id=1")
+				elapsed := time.Since(start)
+				ctxErr := ctx.Err()
+				cancel()
+				t.Logf("effective=%d elapsed=%s err=%v context=%v", effective, elapsed, err, ctxErr)
+				if err == nil {
+					t.Fatal("contended update unexpectedly succeeded")
+				}
+				if err := tx.Rollback(); err != nil {
+					t.Fatal(err)
+				}
+				var value int
+				if err := conn.QueryRowContext(context.Background(), "SELECT value FROM audit_busy WHERE id=1").Scan(&value); err != nil || value != 0 {
+					t.Fatalf("value=%d err=%v", value, err)
+				}
+				if _, err := conn.ExecContext(context.Background(), "UPDATE audit_busy SET value=2 WHERE id=1"); err != nil {
+					t.Fatalf("uncontended update: %v", err)
+				}
+			})
+		}
+	}
+}
