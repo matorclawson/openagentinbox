@@ -68,3 +68,62 @@ func TestSQLiteBusyTimeoutComparisonAudit(t *testing.T) {
 		}
 	}
 }
+
+func TestSQLiteBusyTimeoutControlsAudit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "controls.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	other, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	conn, err := s.Writer().Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(context.Background(), "CREATE TABLE audit_controls (id INTEGER PRIMARY KEY, value INTEGER NOT NULL); INSERT INTO audit_controls VALUES (1, 0)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(context.Background(), "PRAGMA busy_timeout=1000"); err != nil {
+		t.Fatal(err)
+	}
+	var effective int
+	if err := conn.QueryRowContext(context.Background(), "PRAGMA busy_timeout").Scan(&effective); err != nil || effective != 1000 {
+		t.Fatalf("timeout=%d err=%v", effective, err)
+	}
+	tx, err := other.Writer().Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := conn.ExecContext(cancelled, "UPDATE audit_controls SET value=1 WHERE id=1"); err == nil {
+		t.Fatal("pre-cancelled update succeeded")
+	}
+	var value int
+	if err := conn.QueryRowContext(context.Background(), "SELECT value FROM audit_controls WHERE id=1").Scan(&value); err != nil || value != 0 {
+		t.Fatalf("after cancellation: value=%d err=%v", value, err)
+	}
+	released := make(chan error, 1)
+	go func() { time.Sleep(100 * time.Millisecond); released <- tx.Rollback() }()
+	ctx, done := context.WithTimeout(context.Background(), 3*time.Second)
+	defer done()
+	start := time.Now()
+	_, err = conn.ExecContext(ctx, "UPDATE audit_controls SET value=2 WHERE id=1")
+	t.Logf("early release: elapsed=%s err=%v", time.Since(start), err)
+	if releaseErr := <-released; releaseErr != nil {
+		t.Fatalf("release: %v", releaseErr)
+	}
+	if err != nil {
+		t.Fatalf("update after release: %v", err)
+	}
+	if err := conn.QueryRowContext(context.Background(), "SELECT value FROM audit_controls WHERE id=1").Scan(&value); err != nil || value != 2 {
+		t.Fatalf("after release: value=%d err=%v", value, err)
+	}
+}
