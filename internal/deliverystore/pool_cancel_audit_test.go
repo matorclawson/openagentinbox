@@ -4,10 +4,8 @@ import (
 	"context"
 	"database/sql/driver"
 	"sync"
-	"sync/atomic"
 
 	"errors"
-	"fmt"
 	"modernc.org/sqlite"
 	"path/filepath"
 	"testing"
@@ -84,20 +82,41 @@ func TestWriterSQLiteLockWaitCancellationAudit(t *testing.T) {
 	}
 }
 
-var auditMarkerSerial atomic.Uint64
+var auditMarkerSetup sync.Once
+var auditMarkerError error
+var auditMarkerRun sync.Mutex
+var auditMarkerState sync.Mutex
+var auditMarkerEntered chan struct{}
 
 // This observes cancellation during a read-only recursive statement, not
 // cancellation during a write, commit, rollback, or trigger execution.
 func TestSQLiteStatementCancellationAudit(t *testing.T) {
-	entered := make(chan struct{})
-	var once sync.Once
-	marker := fmt.Sprintf("audit_phase_marker_%d", auditMarkerSerial.Add(1))
-	if err := sqlite.RegisterScalarFunction(marker, 1, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
-		once.Do(func() { close(entered) })
-		return args[0], nil
-	}); err != nil {
-		t.Fatal(err)
+	auditMarkerRun.Lock()
+	defer auditMarkerRun.Unlock()
+	entered := make(chan struct{}, 1)
+	auditMarkerState.Lock()
+	auditMarkerEntered = entered
+	auditMarkerState.Unlock()
+	defer func() {
+		auditMarkerState.Lock()
+		auditMarkerEntered = nil
+		auditMarkerState.Unlock()
+	}()
+	auditMarkerSetup.Do(func() {
+		auditMarkerError = sqlite.RegisterScalarFunction("audit_phase_marker", 1, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+			auditMarkerState.Lock()
+			defer auditMarkerState.Unlock()
+			select {
+			case auditMarkerEntered <- struct{}{}:
+			default:
+			}
+			return args[0], nil
+		})
+	})
+	if auditMarkerError != nil {
+		t.Fatal(auditMarkerError)
 	}
+
 	s, err := Open(filepath.Join(t.TempDir(), "statement.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -108,7 +127,7 @@ func TestSQLiteStatementCancellationAudit(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		var sum int64
-		done <- s.Writer().QueryRowContext(ctx, `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1000000000) SELECT sum(`+marker+`(x)) FROM n`).Scan(&sum)
+		done <- s.Writer().QueryRowContext(ctx, `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1000000000) SELECT sum(audit_phase_marker(x)) FROM n`).Scan(&sum)
 	}()
 	select {
 	case <-entered:
