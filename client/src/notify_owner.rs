@@ -95,7 +95,10 @@ impl<C: ChildHandle> Owner<C> {
                 self.kill_requested = true;
                 match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| child.terminate())) {
                     Ok(result) => result,
-                    Err(_) => {
+                    Err(payload) => {
+                        // A payload destructor can panic. Quarantine admits no further
+                        // child operations, so at most one payload leaks per owner.
+                        std::mem::forget(payload);
                         self.ownership_lost = true;
                         Err(io::Error::other(
                             "child termination panicked; ownership uncertain",
@@ -137,7 +140,10 @@ impl<C: ChildHandle> Owner<C> {
             Some(child) => {
                 match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| child.poll())) {
                     Ok(Ok(result)) => result,
-                    Err(_) => {
+                    Err(payload) => {
+                        // A payload destructor can panic. Quarantine admits no further
+                        // child operations, so at most one payload leaks per owner.
+                        std::mem::forget(payload);
                         self.ownership_lost = true;
                         return Err(io::Error::other("child poll panicked; ownership uncertain"));
                     }
@@ -546,39 +552,68 @@ mod tests {
     }
 
     #[test]
-    fn panicking_payload_can_escape_quarantine_and_drop_owner() {
-        struct Payload;
+    fn panicking_payload_is_forgotten_and_child_stays_quarantined() {
+        struct Payload(Arc<AtomicUsize>);
         impl Drop for Payload {
             fn drop(&mut self) {
+                self.0.fetch_add(1, Ordering::SeqCst);
                 panic!("payload drop panic");
             }
         }
-        struct Child(Arc<AtomicUsize>);
-        impl Drop for Child {
-            fn drop(&mut self) {
-                self.0.fetch_add(1, Ordering::SeqCst);
-            }
+        struct Child {
+            calls: Arc<AtomicUsize>,
+            payload_drops: Arc<AtomicUsize>,
+            panic_on_poll: bool,
         }
         impl ChildHandle for Child {
             type Exit = ();
             fn terminate(&mut self) -> io::Result<()> {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                if !self.panic_on_poll {
+                    std::panic::panic_any(Payload(self.payload_drops.clone()));
+                }
                 Ok(())
             }
             fn poll(&mut self) -> io::Result<Option<()>> {
-                std::panic::panic_any(Payload)
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                if self.panic_on_poll {
+                    std::panic::panic_any(Payload(self.payload_drops.clone()));
+                }
+                Ok(None)
             }
         }
-        let drops = Arc::new(AtomicUsize::new(0));
-        let result = std::panic::catch_unwind({
-            let drops = drops.clone();
-            move || {
-                let mut owner = Owner::new();
-                owner.start(|| Ok(Child(drops))).unwrap();
-                let _ = owner.poll();
-            }
-        });
-        assert!(result.is_err());
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        for panic_on_poll in [true, false] {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let payload_drops = Arc::new(AtomicUsize::new(0));
+            let mut owner = Owner::new();
+            owner
+                .start(|| {
+                    Ok(Child {
+                        calls: calls.clone(),
+                        payload_drops: payload_drops.clone(),
+                        panic_on_poll,
+                    })
+                })
+                .unwrap();
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if panic_on_poll {
+                    owner.poll().map(|_| ())
+                } else {
+                    owner.terminate()
+                }
+            }));
+            assert!(result.unwrap().is_err());
+            assert_eq!(payload_drops.load(Ordering::SeqCst), 0);
+            assert!(owner.ownership_lost);
+            assert!(owner.child.is_some());
+            assert!(owner.poll().is_err());
+            assert!(owner.retry_terminate().is_err());
+            assert_eq!(
+                owner.start(|| panic!("must not spawn")).unwrap_err().kind(),
+                io::ErrorKind::WouldBlock
+            );
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+        }
     }
 
     #[test]
