@@ -1,5 +1,5 @@
 {
- "about": "Proposed Linux notify service supervisor failure boundaries: failed enable leaves the published definition, and failed disable preserves it. Uses a disposable home and stub systemctl.",
+ "about": "Proposed Linux notify service supervisor failure boundaries: failed enable or restart leaves the published definition, and failed disable preserves it. Uses a disposable home and stub systemctl.",
  "platform": "linux",
  "steps": [
   {
@@ -61,6 +61,35 @@
   {
    "file": "service-manager.log",
    "text": "systemctl --user daemon-reload\nsystemctl --user enable failure.service\nsystemctl --user disable --now failure.service\n"
+  },
+  {
+   "write": "bin/systemctl",
+   "text": "#!/bin/sh\nprintf \"%s\\n\" \"systemctl $*\" >> \"$HOME/restart-manager.log\"\ncase \"$*\" in *restart*) exit 5;; esac\n",
+   "mode": "0700"
+  },
+  {
+   "run": [
+    "notify",
+    "serve",
+    "install",
+    "restartfailure"
+   ],
+   "env": {
+    "PATH": "${home}/bin"
+   },
+   "exit": 1,
+   "stdout": "User service: ${home}/.config/systemd/user/restartfailure.service\n"
+  },
+  {
+   "file": ".config/systemd/user/restartfailure.service",
+   "mode": "0600",
+   "text": {
+    "$match": "(?s).*Description=OpenAgentInbox mail wake service.*"
+   }
+  },
+  {
+   "file": "restart-manager.log",
+   "text": "systemctl --user daemon-reload\nsystemctl --user enable restartfailure.service\nsystemctl --user restart restartfailure.service\n"
   }
  ]
 }
