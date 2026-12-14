@@ -200,21 +200,36 @@ mod tests {
     }
     #[test]
     fn supervisor_cancels_running_child() {
-        use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        };
         use std::time::{Duration, Instant};
-        let dir = std::env::temp_dir().join(format!("oai-cancel-test-{}", u64::from_le_bytes(files::random().unwrap())));
+        let dir = std::env::temp_dir().join(format!(
+            "oai-cancel-test-{}",
+            u64::from_le_bytes(files::random().unwrap())
+        ));
         fs::create_dir(&dir).unwrap();
         let marker = dir.join("started");
         let later = dir.join("later");
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
         let commands = vec![
-            vec!["-c".into(), format!("printf started > '{}'; exec /bin/sleep 30", marker.display())],
+            vec![
+                "-c".into(),
+                format!(
+                    "printf started > '{}'; exec /bin/sleep 30",
+                    marker.display()
+                ),
+            ],
             vec!["-c".into(), format!("printf later > '{}'", later.display())],
         ];
-        let thread = std::thread::spawn(move || run_commands(Path::new("/bin/sh"), &commands, &flag));
+        let thread =
+            std::thread::spawn(move || run_commands(Path::new("/bin/sh"), &commands, &flag));
         let deadline = Instant::now() + Duration::from_secs(5);
-        while !marker.exists() && Instant::now() < deadline { std::thread::sleep(Duration::from_millis(10)); }
+        while !marker.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
         let started = marker.exists();
         stop.store(true, Ordering::SeqCst);
         let result = thread.join().unwrap();
@@ -247,7 +262,12 @@ mod tests {
             vec!["fail".into()],
             vec!["never".into()],
         ];
-        assert!(run_commands(&script, &commands, &std::sync::atomic::AtomicBool::new(false)).is_err());
+        assert!(run_commands(
+            &script,
+            &commands,
+            &std::sync::atomic::AtomicBool::new(false)
+        )
+        .is_err());
         assert_eq!(fs::read_to_string(log).unwrap(), "first\nfail\n");
         fs::remove_dir_all(dir).unwrap();
     }
