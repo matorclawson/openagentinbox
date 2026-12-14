@@ -123,6 +123,18 @@ fn retry_bootstrap(
     }
 }
 
+// If termination fails, return the failure rather than blocking this operation
+// on a live child. A background reaper owns the child until it exits.
+#[allow(dead_code)]
+fn stop_child(mut child: std::process::Child) -> Result<()> {
+    if let Err(e) = child.kill() {
+        std::thread::spawn(move || { let _ = child.wait(); });
+        return Err(format!("could not terminate supervisor child; cleanup pending: {e}").into());
+    }
+    child.wait()?;
+    Ok(())
+}
+
 // Stops on the first failed command or cancellation; published definitions remain.
 // Only the direct child is terminated, not any descendants it may create.
 #[allow(dead_code)]
@@ -144,16 +156,14 @@ fn run_commands(
                 Ok(Some(_)) => return Err(format!("{} failed", program.display()).into()),
                 Ok(None) => {}
                 Err(e) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    if let Err(cleanup) = stop_child(child) {
+                        return Err(format!("supervisor wait failed: {e}; {cleanup}").into());
+                    }
                     return Err(e.into());
                 }
             }
             if cancelled.load(Ordering::SeqCst) {
-                let killed = child.kill();
-                let waited = child.wait();
-                killed?;
-                waited?;
+                stop_child(child)?;
                 return Err("supervisor command cancelled".into());
             }
             std::thread::sleep(Duration::from_millis(50));
@@ -197,6 +207,12 @@ mod tests {
             })
             .is_err()
         );
+    }
+    #[test]
+    fn supervisor_pre_cancel_does_not_spawn() {
+        let cancelled = std::sync::atomic::AtomicBool::new(true);
+        let result = run_commands(Path::new("/not-a-real-supervisor"), &[vec![]], &cancelled);
+        assert_eq!(result.unwrap_err().to_string(), "supervisor command cancelled");
     }
     #[test]
     fn supervisor_cancels_running_child() {
