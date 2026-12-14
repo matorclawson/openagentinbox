@@ -102,6 +102,19 @@ with tempfile.TemporaryDirectory(prefix="roster-snapshot-") as tmp:
     failed = run(db)
     assert failed.returncode != 0 and not failed.stdout
     con.executescript("DROP TABLE addresses; ALTER TABLE addresses_original RENAME TO addresses;")
+    # Ordering and uniqueness use BINARY even if a source column has NOCASE.
+    con.executescript("""
+        ALTER TABLE addresses RENAME TO addresses_original;
+        CREATE TABLE addresses(address TEXT COLLATE NOCASE, box TEXT, current INTEGER);
+        INSERT INTO addresses SELECT * FROM addresses_original;
+        UPDATE addresses SET address='Beta' WHERE box='box1' AND current=1;
+        UPDATE addresses SET address='alpha' WHERE box='box2';
+        UPDATE addresses SET address='ALPHA' WHERE box='box3';
+    """)
+    ordered = run(db)
+    assert ordered.returncode == 0, ordered.stderr.decode(errors='replace')
+    assert [e['name'] for e in json.loads(ordered.stdout)['entries']] == ['ALPHA', 'Beta', 'alpha']
+    con.executescript("DROP TABLE addresses; ALTER TABLE addresses_original RENAME TO addresses;")
     # A legacy or damaged store lacking archive status is not an empty archive.
     con.execute('DROP TABLE archived_boxes')
     con.commit()
