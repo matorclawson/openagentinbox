@@ -127,6 +127,41 @@ mod tests {
     }
 
     #[test]
+    fn real_direct_child_is_terminated_and_reaped() {
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+        use std::time::{Duration, Instant};
+
+        let mut owner = Owner::new();
+        owner.start(|| {
+            let mut child = Command::new("/bin/sh")
+                .args(["-c", "echo ready; exec /bin/cat"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()?;
+            let mut line = String::new();
+            BufReader::new(child.stdout.take().expect("stdout pipe"))
+                .read_line(&mut line)?;
+            if line != "ready\n" {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(io::Error::other("child failed readiness"));
+            }
+            Ok(child)
+        }).unwrap();
+        owner.terminate().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if owner.poll().unwrap().is_some() {
+                break;
+            }
+            assert!(Instant::now() < deadline, "child did not reap");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(owner.child.is_none());
+    }
+
+    #[test]
     fn failed_spawn_releases_slot() {
         let mut owner = Owner::<Fake>::new();
         assert!(owner
