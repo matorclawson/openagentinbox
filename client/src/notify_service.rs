@@ -12,7 +12,7 @@ fn definition(platform: &str, home: &Path, exe: &str, label: &str) -> Result<(St
         "linux" => {
             let id = format!("{label}.service");
             // Environment is parsed by systemd as one assignment, with percent specifiers escaped.
-            let env = worker::unit_arg(&format!("HOME={home_text}"))?;
+            let env = worker::unit_arg(&format!("HOME={home_text}"))?.replace("$$", "$");
             let body = format!("[Unit]\nDescription=OpenAgentInbox mail wake service\n[Service]\nEnvironment={env}\nExecStart={} notify serve\nRestart=always\nRestartSec=10\nTimeoutStopSec=30\nKillMode=mixed\nUMask=0077\n[Install]\nWantedBy=default.target\n", worker::unit_arg(exe)?);
             Ok((id.clone(), home.join(".config/systemd/user").join(id), body))
         }
