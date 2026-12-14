@@ -32,6 +32,42 @@
       }
     },
     {
+      "keep": [
+        "Library/LaunchAgents/example.plist",
+        "service-manager.log"
+      ]
+    },
+    {
+      "run": [
+        "notify",
+        "serve",
+        "install",
+        "../escape"
+      ],
+      "env": {
+        "PATH": "${home}/bin"
+      },
+      "exit": 1
+    },
+    {
+      "run": [
+        "notify",
+        "serve",
+        "uninstall",
+        "../escape"
+      ],
+      "env": {
+        "PATH": "${home}/bin"
+      },
+      "exit": 1
+    },
+    {
+      "kept": [
+        "Library/LaunchAgents/example.plist",
+        "service-manager.log"
+      ]
+    },
+    {
       "write": "Library/LaunchAgents/other.plist",
       "text": "<plist><array><string>/different/client</string><string>notify</string><string>serve</string></array></plist>",
       "mode": "0600"
