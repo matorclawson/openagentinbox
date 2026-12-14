@@ -179,4 +179,47 @@ mod tests {
         slot.release_after_reap_or_failed_spawn();
         assert!(!slot.reserve(&policy));
     }
+    #[test]
+    fn cancellation_at_barriers_controls_reserved_spawn() {
+        use std::sync::{Arc, Barrier, Mutex};
+        use std::thread;
+
+        for after_final_check in [false, true] {
+            let shared = Arc::new(Mutex::new((StartupPolicy::default(), Reservation::default())));
+            {
+                let mut state = shared.lock().unwrap();
+                state.0.select(Policy::Lifecycle);
+                let (policy, slot) = &mut *state;
+                assert!(slot.reserve(policy));
+                if after_final_check { assert!(slot.pre_spawn(policy)); }
+            }
+            let before_signal = Arc::new(Barrier::new(2));
+            let after_signal = Arc::new(Barrier::new(2));
+            let worker = {
+                let state = Arc::clone(&shared);
+                let before = Arc::clone(&before_signal);
+                let after = Arc::clone(&after_signal);
+                thread::spawn(move || {
+                    before.wait();
+                    assert_eq!(state.lock().unwrap().0.signal(), Action::Cancel);
+                    after.wait();
+                })
+            };
+            before_signal.wait();
+            after_signal.wait();
+            let mut state = shared.lock().unwrap();
+            let (policy, slot) = &mut *state;
+            if after_final_check {
+                // A previously checked spawn may return a child; keep the slot.
+                assert!(slot.occupied);
+            } else {
+                assert!(!slot.pre_spawn(policy));
+                assert!(!slot.occupied);
+            }
+            assert!(!slot.reserve(policy));
+            drop(state);
+            worker.join().unwrap();
+        }
+    }
+
 }
