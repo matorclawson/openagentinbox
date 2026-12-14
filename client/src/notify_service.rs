@@ -128,7 +128,9 @@ fn retry_bootstrap(
 #[allow(dead_code)]
 fn stop_child(mut child: std::process::Child) -> Result<()> {
     if let Err(e) = child.kill() {
-        std::thread::spawn(move || { let _ = child.wait(); });
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
         return Err(format!("could not terminate supervisor child; cleanup pending: {e}").into());
     }
     child.wait()?;
@@ -212,7 +214,10 @@ mod tests {
     fn supervisor_pre_cancel_does_not_spawn() {
         let cancelled = std::sync::atomic::AtomicBool::new(true);
         let result = run_commands(Path::new("/not-a-real-supervisor"), &[vec![]], &cancelled);
-        assert_eq!(result.unwrap_err().to_string(), "supervisor command cancelled");
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "supervisor command cancelled"
+        );
     }
     #[test]
     fn supervisor_cancels_running_child() {
