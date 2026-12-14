@@ -3,7 +3,12 @@ use crate::{text, worker, Result};
 use std::path::{Path, PathBuf};
 
 #[allow(dead_code)]
-fn definition(platform: &str, home: &Path, exe: &str, label: &str) -> Result<(String, PathBuf, String)> {
+fn definition(
+    platform: &str,
+    home: &Path,
+    exe: &str,
+    label: &str,
+) -> Result<(String, PathBuf, String)> {
     if !text::safe_name(&label.to_ascii_lowercase()) {
         return Err("invalid service label".into());
     }
@@ -20,9 +25,17 @@ fn definition(platform: &str, home: &Path, exe: &str, label: &str) -> Result<(St
             let id = label.to_owned();
             let log = home.join("Library/Logs").join(format!("{label}.log"));
             let log = log.to_str().ok_or("log path is not UTF-8")?;
-            let args = [exe, "notify", "serve"].iter().map(|x| worker::xml(x)).collect::<String>();
+            let args = [exe, "notify", "serve"]
+                .iter()
+                .map(|x| worker::xml(x))
+                .collect::<String>();
             let body = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict><key>Label</key>{}<key>ProgramArguments</key><array>{args}</array><key>EnvironmentVariables</key><dict><key>HOME</key>{}</dict><key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>10</integer><key>ExitTimeOut</key><integer>30</integer><key>StandardOutPath</key>{}<key>StandardErrorPath</key>{}</dict></plist>", worker::xml(label), worker::xml(home_text), worker::xml(log), worker::xml(log));
-            Ok((id, home.join("Library/LaunchAgents").join(format!("{label}.plist")), body))
+            Ok((
+                id,
+                home.join("Library/LaunchAgents")
+                    .join(format!("{label}.plist")),
+                body,
+            ))
         }
         _ => Err("run notify serve under this host's process supervisor".into()),
     }
@@ -39,9 +52,14 @@ mod tests {
         assert_eq!(path, home.join(".config/systemd/user/Example.service"));
         assert!(body.contains("ExecStart=\"/opt/a $$%%/client\" notify serve\n"));
         assert!(body.contains("Environment=\"HOME=/home/a & b\"\n"));
+        let (_, _, escaped) =
+            definition("linux", Path::new("/home/$cash%path"), "client", "example").unwrap();
+        assert!(escaped.contains("Environment=\"HOME=/home/$cash%%path\"\n"));
         let (_, path, body) = definition("darwin", home, "/opt/a & b/client", "example").unwrap();
         assert_eq!(path, home.join("Library/LaunchAgents/example.plist"));
-        assert!(body.contains("<string>/opt/a &amp; b/client</string><string>notify</string><string>serve</string>"));
+        assert!(body.contains(
+            "<string>/opt/a &amp; b/client</string><string>notify</string><string>serve</string>"
+        ));
         assert!(definition("linux", home, "client", "../escape").is_err());
         assert!(definition("other", home, "client", "example").is_err());
     }
