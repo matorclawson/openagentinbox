@@ -63,6 +63,28 @@ with tempfile.TemporaryDirectory(prefix="roster-snapshot-") as tmp:
     assert failed.returncode != 0 and not failed.stdout
     con.execute("DELETE FROM messages WHERE seq=3")
     con.commit()
+    # Encoded output includes the envelope and newline; the byte cap is inclusive.
+    con.execute("INSERT INTO agents VALUES ('boundary', 'key')")
+    con.execute("INSERT INTO mailbox_ids VALUES ('boundary', 'id-boundary')")
+    con.execute("INSERT INTO addresses VALUES ('x', 'boundary', 1)")
+    con.commit()
+    baseline = run(db)
+    assert baseline.returncode == 0, baseline.stderr.decode(errors='replace')
+    boundary_name = 'x' * (1 + 4 * 1024 * 1024 - len(baseline.stdout))
+    con.execute("UPDATE addresses SET address=? WHERE box='boundary'", (boundary_name,))
+    con.commit()
+    at_byte_limit = run(db)
+    assert at_byte_limit.returncode == 0, at_byte_limit.stderr.decode(errors='replace')
+    assert len(at_byte_limit.stdout) == 4 * 1024 * 1024
+    con.execute("UPDATE addresses SET address=? WHERE box='boundary'", (boundary_name + 'x',))
+    con.commit()
+    over_byte_limit = run(db)
+    assert over_byte_limit.returncode != 0 and not over_byte_limit.stdout
+    assert b'mailbox snapshot exceeds byte limit' in over_byte_limit.stderr
+    con.execute("DELETE FROM addresses WHERE box='boundary'")
+    con.execute("DELETE FROM mailbox_ids WHERE box='boundary'")
+    con.execute("DELETE FROM agents WHERE name='boundary'")
+    con.commit()
     # A refresh that exceeds either bound must emit no partial JSON.
     con.execute("INSERT INTO agents VALUES (?, ?)", ("large", "key"))
     con.execute("INSERT INTO mailbox_ids VALUES (?, ?)", ("large", "id-large"))
