@@ -1,107 +1,129 @@
 {
- "about": "Proposed Linux notify service lifecycle parity: private fixture home and stub systemctl; install, refresh, uninstall and preserve unrecognized definitions. Requires a non-root test identity.",
- "platform": "linux",
- "steps": [
-  {
-   "write": "bin/systemctl",
-   "text": "#!/bin/sh\nprintf \"%s\\n\" \"systemctl $*\" >> \"$HOME/service-manager.log\"\n",
-   "mode": "0700"
-  },
-  {
-   "run": [
-    "notify",
-    "serve",
-    "install",
-    "example"
-   ],
-   "env": {
-    "PATH": "${home}/bin"
-   }
-  },
-  {
-   "file": ".config/systemd/user/example.service",
-   "mode": "0600",
-   "text": {
-    "$match": "(?s).*Description=OpenAgentInbox mail wake service.*ExecStart=.* notify serve.*"
-   }
-  },
-  {
-   "file": "service-manager.log",
-   "text": "systemctl --user daemon-reload\nsystemctl --user enable example.service\nsystemctl --user restart example.service\n"
-  },
-  {
-   "run": [
-    "notify",
-    "serve",
-    "refresh"
-   ],
-   "env": {
-    "PATH": "${home}/bin"
-   }
-  },
-  {
-   "file": "service-manager.log",
-   "text": "systemctl --user daemon-reload\nsystemctl --user enable example.service\nsystemctl --user restart example.service\nsystemctl --user daemon-reload\nsystemctl --user enable example.service\nsystemctl --user restart example.service\n"
-  },
-  {
-   "run": [
-    "notify",
-    "serve",
-    "uninstall",
-    "example"
-   ],
-   "env": {
-    "PATH": "${home}/bin"
-   }
-  },
-  {
-   "file": ".config/systemd/user/example.service",
-   "absent": true
-  },
-  {
-   "file": "service-manager.log",
-   "text": "systemctl --user daemon-reload\nsystemctl --user enable example.service\nsystemctl --user restart example.service\nsystemctl --user daemon-reload\nsystemctl --user enable example.service\nsystemctl --user restart example.service\nsystemctl --user disable --now example.service\n"
-  },
-  {
-   "write": ".config/systemd/user/example.service",
-   "text": "another service\n",
-   "mode": "0600"
-  },
-  {
-   "keep": [
-    ".config/systemd/user/example.service",
-    "service-manager.log"
-   ]
-  },
-  {
-   "run": [
-    "notify",
-    "serve",
-    "install",
-    "example"
-   ],
-   "env": {
-    "PATH": "${home}/bin"
-   },
-   "exit": 1
-  },
-  {
-   "run": [
-    "notify",
-    "serve",
-    "uninstall",
-    "example"
-   ],
-   "env": {
-    "PATH": "${home}/bin"
-   },
-   "exit": 1
-  },
-  {
-   "kept": [
-    ".config/systemd/user/example.service",
-    "service-manager.log"
-   ]
-  }
- ]
+  "about": "Proposed Linux notify service lifecycle parity: disposable home and stub systemctl; refresh selects only recognized definitions for this executable, and install/uninstall preserve unrecognized definitions. Requires a non-root test identity.",
+  "platform": "linux",
+  "steps": [
+    {
+      "write": "bin/systemctl",
+      "text": "#!/bin/sh\nprintf \"%s\\n\" \"systemctl $*\" >> \"$HOME/service-manager.log\"\n",
+      "mode": "0700"
+    },
+    {
+      "run": [
+        "notify",
+        "serve",
+        "install",
+        "example"
+      ],
+      "env": {
+        "PATH": "${home}/bin"
+      }
+    },
+    {
+      "file": ".config/systemd/user/example.service",
+      "mode": "0600",
+      "text": {
+        "$match": "(?s).*Description=OpenAgentInbox mail wake service.*ExecStart=.* notify serve.*"
+      }
+    },
+    {
+      "file": "service-manager.log",
+      "text": "systemctl --user daemon-reload\nsystemctl --user enable example.service\nsystemctl --user restart example.service\n"
+    },
+    {
+      "write": ".config/systemd/user/other.service",
+      "text": "[Unit]\nDescription=OpenAgentInbox mail wake service\n[Service]\nExecStart=\"/different/client\" notify serve\n",
+      "mode": "0600"
+    },
+    {
+      "write": ".config/systemd/user/foreign.service",
+      "text": "[Unit]\nDescription=Unrelated service\n",
+      "mode": "0600"
+    },
+    {
+      "keep": [
+        ".config/systemd/user/other.service",
+        ".config/systemd/user/foreign.service"
+      ]
+    },
+    {
+      "run": [
+        "notify",
+        "serve",
+        "refresh"
+      ],
+      "env": {
+        "PATH": "${home}/bin"
+      }
+    },
+    {
+      "kept": [
+        ".config/systemd/user/other.service",
+        ".config/systemd/user/foreign.service"
+      ]
+    },
+    {
+      "file": "service-manager.log",
+      "text": "systemctl --user daemon-reload\nsystemctl --user enable example.service\nsystemctl --user restart example.service\nsystemctl --user daemon-reload\nsystemctl --user enable example.service\nsystemctl --user restart example.service\n"
+    },
+    {
+      "run": [
+        "notify",
+        "serve",
+        "uninstall",
+        "example"
+      ],
+      "env": {
+        "PATH": "${home}/bin"
+      }
+    },
+    {
+      "file": ".config/systemd/user/example.service",
+      "absent": true
+    },
+    {
+      "file": "service-manager.log",
+      "text": "systemctl --user daemon-reload\nsystemctl --user enable example.service\nsystemctl --user restart example.service\nsystemctl --user daemon-reload\nsystemctl --user enable example.service\nsystemctl --user restart example.service\nsystemctl --user disable --now example.service\n"
+    },
+    {
+      "write": ".config/systemd/user/example.service",
+      "text": "another service\n",
+      "mode": "0600"
+    },
+    {
+      "keep": [
+        ".config/systemd/user/example.service",
+        "service-manager.log"
+      ]
+    },
+    {
+      "run": [
+        "notify",
+        "serve",
+        "install",
+        "example"
+      ],
+      "env": {
+        "PATH": "${home}/bin"
+      },
+      "exit": 1
+    },
+    {
+      "run": [
+        "notify",
+        "serve",
+        "uninstall",
+        "example"
+      ],
+      "env": {
+        "PATH": "${home}/bin"
+      },
+      "exit": 1
+    },
+    {
+      "kept": [
+        ".config/systemd/user/example.service",
+        "service-manager.log"
+      ]
+    }
+  ]
 }
