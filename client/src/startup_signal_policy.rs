@@ -23,7 +23,10 @@ impl StartupPolicy {
     // The caller must serialize this operation and select with the same lock.
     pub fn signal(&mut self) -> Action {
         match self.policy {
-            None => { self.pending = true; Action::None }
+            None => {
+                self.pending = true;
+                Action::None
+            }
             Some(Policy::Lifecycle) => Action::Cancel,
             Some(Policy::Ordinary) => Action::OrdinarySignal,
         }
@@ -31,11 +34,18 @@ impl StartupPolicy {
 
     // Policy selection is a one-time transition. A repeated selection is rejected.
     pub fn select(&mut self, policy: Policy) -> Option<Action> {
-        if self.policy.is_some() { return None; }
+        if self.policy.is_some() {
+            return None;
+        }
         self.policy = Some(policy);
         Some(if std::mem::take(&mut self.pending) {
-            match policy { Policy::Lifecycle => Action::Cancel, Policy::Ordinary => Action::OrdinarySignal }
-        } else { Action::None })
+            match policy {
+                Policy::Lifecycle => Action::Cancel,
+                Policy::Ordinary => Action::OrdinarySignal,
+            }
+        } else {
+            Action::None
+        })
     }
 }
 
@@ -45,7 +55,10 @@ mod tests {
 
     #[test]
     fn signals_straddling_selection_are_delivered_to_selected_policy() {
-        for (policy, expected) in [(Policy::Lifecycle, Action::Cancel), (Policy::Ordinary, Action::OrdinarySignal)] {
+        for (policy, expected) in [
+            (Policy::Lifecycle, Action::Cancel),
+            (Policy::Ordinary, Action::OrdinarySignal),
+        ] {
             let mut before = StartupPolicy::default();
             assert_eq!(before.signal(), Action::None);
             assert_eq!(before.select(policy), Some(expected));
