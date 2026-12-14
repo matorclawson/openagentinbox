@@ -123,18 +123,31 @@ fn retry_bootstrap(
     }
 }
 
-// If termination fails, return the failure rather than blocking this operation
-// on a live child. A background reaper owns the child until it exits.
+// A timed-out wait continues in the reaper thread, which retains ownership.
+#[allow(dead_code)]
+fn reap_bounded(
+    wait: impl FnOnce() -> std::io::Result<()> + Send + 'static,
+    timeout: std::time::Duration,
+) -> Result<()> {
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || { let _ = sender.send(wait()); });
+    match receiver.recv_timeout(timeout) {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(e)) => Err(format!("supervisor child wait failed: {e}").into()),
+        Err(e) => Err(format!("supervisor child cleanup pending or reaper failed: {e}").into()),
+    }
+}
+
+// Return promptly on kill failure while a reaper retains the direct child.
 #[allow(dead_code)]
 fn stop_child(mut child: std::process::Child) -> Result<()> {
-    if let Err(e) = child.kill() {
-        std::thread::spawn(move || {
-            let _ = child.wait();
-        });
-        return Err(format!("could not terminate supervisor child; cleanup pending: {e}").into());
+    let killed = child.kill();
+    let timeout = if killed.is_ok() { std::time::Duration::from_secs(1) } else { std::time::Duration::ZERO };
+    let reaped = reap_bounded(move || child.wait().map(|_| ()), timeout);
+    if let Err(e) = killed {
+        return Err(format!("could not terminate supervisor child; cleanup may be pending: {e}; {reaped:?}").into());
     }
-    child.wait()?;
-    Ok(())
+    reaped
 }
 
 // Stops on the first failed command or cancellation; published definitions remain.
@@ -209,6 +222,16 @@ mod tests {
             })
             .is_err()
         );
+    }
+    #[test]
+    fn reaper_reports_wait_failure_and_timeout() {
+        use std::time::Duration;
+        let error = reap_bounded(|| Err(std::io::Error::other("injected wait failure")), Duration::from_secs(1)).unwrap_err();
+        assert!(error.to_string().contains("injected wait failure"));
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        let error = reap_bounded(move || { let _ = wait.recv(); Ok(()) }, Duration::from_millis(20)).unwrap_err();
+        assert!(error.to_string().contains("cleanup pending"));
+        release.send(()).unwrap();
     }
     #[test]
     fn supervisor_pre_cancel_does_not_spawn() {
