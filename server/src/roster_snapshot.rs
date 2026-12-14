@@ -7,11 +7,17 @@ const MAX_ENTRIES: usize = 10_000;
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 
 pub fn write(path: &str, out: &mut impl Write) -> Result<()> {
-    let mut c = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+    let mut c = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
     c.busy_timeout(std::time::Duration::from_secs(5))?;
     c.pragma_update(None, "query_only", true)?;
     let tx = c.transaction()?;
-    let generated: String = tx.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')", [], |r| r.get(0))?;
+    let generated: String =
+        tx.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')", [], |r| {
+            r.get(0)
+        })?;
     let invalid_archive: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM archived_boxes z LEFT JOIN mailbox_ids i ON i.box=z.box LEFT JOIN agents g ON g.name=z.box WHERE i.id IS NULL OR i.id IS NOT z.mailbox_id OR g.name IS NULL)", [], |r| r.get(0))?;
     if invalid_archive {
         return Err("mailbox snapshot has inconsistent archive identity".into());
@@ -26,7 +32,15 @@ pub fn write(path: &str, out: &mut impl Write) -> Result<()> {
         if name.len() > MAX_BYTES {
             return Err(rusqlite::Error::InvalidQuery);
         }
-        Ok((name.to_owned(), r.get::<_, bool>(1)?, r.get::<_, bool>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, Option<String>>(4)?, r.get::<_, Option<i64>>(5)?, r.get::<_, Option<i64>>(6)?))
+        Ok((
+            name.to_owned(),
+            r.get::<_, bool>(1)?,
+            r.get::<_, bool>(2)?,
+            r.get::<_, Option<String>>(3)?,
+            r.get::<_, Option<String>>(4)?,
+            r.get::<_, Option<i64>>(5)?,
+            r.get::<_, Option<i64>>(6)?,
+        ))
     })?;
     let mut entries = Vec::new();
     let mut encoded_entries_bytes = 0usize;
@@ -40,12 +54,21 @@ pub fn write(path: &str, out: &mut impl Write) -> Result<()> {
             return Err("mailbox snapshot has duplicate current addresses".into());
         }
         previous_name = Some(name.clone());
-        if (sent_raw.is_some() && sent.is_none()) || (received_raw.is_some() && received.is_none()) {
+        if (sent_raw.is_some() && sent.is_none()) || (received_raw.is_some() && received.is_none())
+        {
             return Err("mailbox snapshot contains an unrepresentable event timestamp".into());
         }
         let opt = |v: Option<String>| v.map(|s| json::quote(&s)).unwrap_or_else(|| "null".into());
-        let entry = json::object(&[("name", json::quote(&name)), ("archived", archived.to_string()), ("credential_enabled", enabled.to_string()), ("last_sent_at", opt(sent)), ("last_received_at", opt(received))]);
-        encoded_entries_bytes = encoded_entries_bytes.checked_add(entry.len() + 1).ok_or("mailbox snapshot exceeds byte limit")?;
+        let entry = json::object(&[
+            ("name", json::quote(&name)),
+            ("archived", archived.to_string()),
+            ("credential_enabled", enabled.to_string()),
+            ("last_sent_at", opt(sent)),
+            ("last_received_at", opt(received)),
+        ]);
+        encoded_entries_bytes = encoded_entries_bytes
+            .checked_add(entry.len() + 1)
+            .ok_or("mailbox snapshot exceeds byte limit")?;
         if encoded_entries_bytes > MAX_BYTES {
             return Err("mailbox snapshot exceeds byte limit".into());
         }
@@ -57,7 +80,11 @@ pub fn write(path: &str, out: &mut impl Write) -> Result<()> {
         return Err("mailbox snapshot has missing or duplicate current addresses".into());
     }
     tx.commit()?;
-    let body = json::object(&[("schema", json::quote("openagentinbox.roster/v1")), ("generated_at", json::quote(&generated)), ("entries", format!("[{}]", entries.join(",")))]);
+    let body = json::object(&[
+        ("schema", json::quote("openagentinbox.roster/v1")),
+        ("generated_at", json::quote(&generated)),
+        ("entries", format!("[{}]", entries.join(","))),
+    ]);
     if body.len().checked_add(1).is_none_or(|n| n > MAX_BYTES) {
         return Err("mailbox snapshot exceeds byte limit".into());
     }

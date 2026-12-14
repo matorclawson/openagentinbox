@@ -21,7 +21,12 @@ fn run() -> config::Result<()> {
             return roster::write(&path, &mut std::io::stdout().lock())
         }
         (Some("serve"), None, None) => {}
-        _ => return Err("usage: openagentinbox-read serve | roster DATABASE | roster-snapshot DATABASE".into()),
+        _ => {
+            return Err(
+                "usage: openagentinbox-read serve | roster DATABASE | roster-snapshot DATABASE"
+                    .into(),
+            )
+        }
     }
     let config = config::Config::from_env()?;
     let store = store::Store::new(&config.store);
