@@ -665,6 +665,62 @@ mod tests {
     }
 
     #[test]
+    fn caller_can_retain_owner_after_wait_panic_and_rebuild_driver() {
+        let kills = Arc::new(AtomicUsize::new(0));
+        let mut owner = Owner::new();
+        owner
+            .start(|| {
+                Ok(Fake {
+                    kills: kills.clone(),
+                    results: VecDeque::from([Ok(None), Ok(None), Ok(Some(7))]),
+                })
+            })
+            .unwrap();
+        let mut interrupted = DrainDriver {
+            owner,
+            schedule: DrainSchedule::new(Duration::ZERO),
+            can_signal: false,
+            first_error: None,
+            latest_error: None,
+        };
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            interrupted.drain(
+                || Duration::ZERO,
+                || panic!("wait failure"),
+                |_, _| {},
+                |_, _| {},
+            );
+        }));
+        assert!(result.is_err());
+        assert!(interrupted.owner.child.is_some());
+        assert_eq!(
+            interrupted
+                .owner
+                .start(|| panic!("slot occupied"))
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::WouldBlock
+        );
+        let mut recovery = DrainDriver {
+            owner: interrupted.owner,
+            schedule: DrainSchedule::new(Duration::ZERO),
+            can_signal: false,
+            first_error: None,
+            latest_error: None,
+        };
+        assert!(matches!(
+            recovery.step(Duration::ZERO),
+            DrainStep::Pending { .. }
+        ));
+        assert!(recovery.owner.child.is_some());
+        assert!(matches!(
+            recovery.step(Duration::from_millis(100)),
+            DrainStep::Reaped(7)
+        ));
+        assert!(recovery.owner.child.is_none());
+    }
+
+    #[test]
     fn panic_in_caller_scope_drops_an_occupied_owner() {
         struct PendingChild(Arc<AtomicUsize>);
         impl ChildHandle for PendingChild {
