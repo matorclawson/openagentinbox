@@ -955,6 +955,63 @@ mod tests {
     }
 
     #[test]
+    fn readiness_panic_recovers_owned_real_child() {
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+        use std::time::Instant;
+
+        let mut owner = Owner::new();
+        owner
+            .start(|| {
+                Command::new("/bin/sh")
+                    .args(["-c", "echo unexpected; exec /bin/cat"])
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .spawn()
+            })
+            .unwrap();
+        let mut driver = DrainDriver {
+            owner,
+            schedule: DrainSchedule::new(Duration::ZERO),
+            can_signal: false,
+            first_error: None,
+            latest_error: None,
+        };
+        let result = try_recover(
+            &mut driver,
+            |d| {
+                let stdout = d.owner.child.as_mut().unwrap().stdout.take().unwrap();
+                let mut line = String::new();
+                BufReader::new(stdout).read_line(&mut line).unwrap();
+                assert_eq!(line, "ready\n", "injected readiness mismatch");
+            },
+            |d| {
+                d.schedule = DrainSchedule::new(Duration::ZERO);
+                d.can_signal = false;
+                let start = Instant::now();
+                loop {
+                    match d.step(start.elapsed()) {
+                        DrainStep::Reaped(_) => break,
+                        DrainStep::Pending { .. } => {}
+                        _ => panic!("lost child ownership"),
+                    }
+                    assert!(
+                        start.elapsed() < Duration::from_secs(5),
+                        "child did not reap"
+                    );
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            },
+        );
+        assert_eq!(result, RecoveryOutcome::Recovered);
+        assert!(driver.owner.child.is_none());
+        assert!(driver
+            .owner
+            .start(|| panic!("admission stayed closed"))
+            .is_err());
+    }
+
+    #[test]
     fn caught_clock_panic_retains_and_reaps_a_real_child() {
         use std::io::{BufRead, BufReader};
         use std::process::{Command, Stdio};
