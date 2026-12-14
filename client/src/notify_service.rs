@@ -145,19 +145,30 @@ mod tests {
         let mut calls = 0;
         retry_bootstrap(&cancelled, Duration::from_secs(1), Duration::ZERO, || {
             calls += 1;
-            if calls == 1 { Err("transient".into()) } else { Ok(()) }
-        }).unwrap();
+            if calls == 1 {
+                Err("transient".into())
+            } else {
+                Ok(())
+            }
+        })
+        .unwrap();
         assert_eq!(calls, 2);
         let mut calls = 0;
-        assert!(retry_bootstrap(&cancelled, Duration::ZERO, Duration::ZERO, || {
-            calls += 1;
-            Err("failed".into())
-        }).is_err());
+        assert!(
+            retry_bootstrap(&cancelled, Duration::ZERO, Duration::ZERO, || {
+                calls += 1;
+                Err("failed".into())
+            })
+            .is_err()
+        );
         assert_eq!(calls, 1);
         cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
-        assert!(retry_bootstrap(&cancelled, Duration::from_secs(1), Duration::ZERO, || {
-            panic!("cancelled operation started")
-        }).is_err());
+        assert!(
+            retry_bootstrap(&cancelled, Duration::from_secs(1), Duration::ZERO, || {
+                panic!("cancelled operation started")
+            })
+            .is_err()
+        );
     }
     #[test]
     fn supervisor_stops_after_failure() {
