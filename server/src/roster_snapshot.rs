@@ -12,7 +12,7 @@ pub fn write(path: &str, out: &mut impl Write) -> Result<()> {
     c.pragma_update(None, "query_only", true)?;
     let tx = c.transaction()?;
     let generated: String = tx.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')", [], |r| r.get(0))?;
-    let invalid_archive: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM archived_boxes z LEFT JOIN mailbox_ids i ON i.box=z.box LEFT JOIN agents g ON g.name=z.box WHERE i.id IS NULL OR i.id != z.mailbox_id OR g.name IS NULL)", [], |r| r.get(0))?;
+    let invalid_archive: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM archived_boxes z LEFT JOIN mailbox_ids i ON i.box=z.box LEFT JOIN agents g ON g.name=z.box WHERE i.id IS NULL OR i.id IS NOT z.mailbox_id OR g.name IS NULL)", [], |r| r.get(0))?;
     if invalid_archive {
         return Err("mailbox snapshot has inconsistent archive identity".into());
     }
