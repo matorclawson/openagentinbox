@@ -130,7 +130,9 @@ fn reap_bounded(
     timeout: std::time::Duration,
 ) -> Result<()> {
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-    std::thread::spawn(move || { let _ = sender.send(wait()); });
+    std::thread::spawn(move || {
+        let _ = sender.send(wait());
+    });
     match receiver.recv_timeout(timeout) {
         Ok(Ok(())) => Ok(()),
         Ok(Err(e)) => Err(format!("supervisor child wait failed: {e}").into()),
@@ -142,10 +144,17 @@ fn reap_bounded(
 #[allow(dead_code)]
 fn stop_child(mut child: std::process::Child) -> Result<()> {
     let killed = child.kill();
-    let timeout = if killed.is_ok() { std::time::Duration::from_secs(1) } else { std::time::Duration::ZERO };
+    let timeout = if killed.is_ok() {
+        std::time::Duration::from_secs(1)
+    } else {
+        std::time::Duration::ZERO
+    };
     let reaped = reap_bounded(move || child.wait().map(|_| ()), timeout);
     if let Err(e) = killed {
-        return Err(format!("could not terminate supervisor child; cleanup may be pending: {e}; {reaped:?}").into());
+        return Err(format!(
+            "could not terminate supervisor child; cleanup may be pending: {e}; {reaped:?}"
+        )
+        .into());
     }
     reaped
 }
@@ -226,10 +235,21 @@ mod tests {
     #[test]
     fn reaper_reports_wait_failure_and_timeout() {
         use std::time::Duration;
-        let error = reap_bounded(|| Err(std::io::Error::other("injected wait failure")), Duration::from_secs(1)).unwrap_err();
+        let error = reap_bounded(
+            || Err(std::io::Error::other("injected wait failure")),
+            Duration::from_secs(1),
+        )
+        .unwrap_err();
         assert!(error.to_string().contains("injected wait failure"));
         let (release, wait) = std::sync::mpsc::channel::<()>();
-        let error = reap_bounded(move || { let _ = wait.recv(); Ok(()) }, Duration::from_millis(20)).unwrap_err();
+        let error = reap_bounded(
+            move || {
+                let _ = wait.recv();
+                Ok(())
+            },
+            Duration::from_millis(20),
+        )
+        .unwrap_err();
         assert!(error.to_string().contains("cleanup pending"));
         release.send(()).unwrap();
     }
