@@ -64,7 +64,7 @@
   },
   {
    "write": "bin/systemctl",
-   "text": "#!/bin/sh\nprintf \"%s\\n\" \"systemctl $*\" >> \"$HOME/restart-manager.log\"\ncase \"$*\" in *restart*) exit 5;; esac\n",
+   "text": "#!/bin/sh\nprintf \"%s\\n\" \"systemctl $*\" >> \"$HOME/restart-manager.log\"\ncase \"$2\" in restart) exit 5;; esac\n",
    "mode": "0700"
   },
   {
