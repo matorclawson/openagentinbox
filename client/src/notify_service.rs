@@ -66,9 +66,45 @@ fn write_service(path: &Path, body: &str) -> Result<()> {
     }
 }
 
+// Plan only: execution, cancellation and partial failure handling are not wired.
+#[allow(dead_code)]
+fn linux_install_commands(id: &str) -> Vec<Vec<String>> {
+    [
+        vec!["--user", "daemon-reload"],
+        vec!["--user", "enable", id],
+        vec!["--user", "restart", id],
+    ]
+    .into_iter()
+    .map(|args| args.into_iter().map(str::to_owned).collect())
+    .collect()
+}
+
+#[allow(dead_code)]
+fn linux_uninstall_command(id: &str) -> Vec<String> {
+    ["--user", "disable", "--now", id]
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn linux_supervisor_order() {
+        assert_eq!(
+            linux_install_commands("example.service"),
+            vec![
+                vec!["--user", "daemon-reload"],
+                vec!["--user", "enable", "example.service"],
+                vec!["--user", "restart", "example.service"],
+            ]
+        );
+        assert_eq!(
+            linux_uninstall_command("example.service"),
+            vec!["--user", "disable", "--now", "example.service"]
+        );
+    }
     #[test]
     fn publication_preserves_unrecognized_definition() {
         let dir = std::env::temp_dir().join(format!(
