@@ -55,6 +55,13 @@ impl<C: ChildHandle> Owner<C> {
         }
     }
 
+    // A caller must keep this owner alive and call again until it reports an exit.
+    // An error never releases the slot. This function does not bound OS call latency.
+    fn shutdown_step(&mut self) -> io::Result<Option<C::Exit>> {
+        self.terminate()?;
+        self.poll()
+    }
+
     fn poll(&mut self) -> io::Result<Option<C::Exit>> {
         let result = match self.child.as_mut() {
             Some(child) => child.poll()?,
@@ -160,6 +167,27 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(owner.child.is_none());
+    }
+
+    #[test]
+    fn shutdown_retains_child_across_kill_and_poll_errors() {
+        let kills = Arc::new(AtomicUsize::new(0));
+        let mut owner = Owner::new();
+        owner.start(|| Ok(Fake {
+            kills: kills.clone(),
+            results: VecDeque::from([
+                Err(io::Error::other("wait failed")),
+                Ok(None),
+                Ok(Some(0)),
+            ]),
+        })).unwrap();
+        assert!(owner.shutdown_step().is_err());
+        assert!(owner.shutdown_step().is_err());
+        assert_eq!(owner.shutdown_step().unwrap(), None);
+        assert!(owner.start(|| panic!("occupied during shutdown")).is_err());
+        assert_eq!(owner.shutdown_step().unwrap(), Some(0));
+        assert!(owner.child.is_none());
+        assert_eq!(kills.load(Ordering::SeqCst), 1);
     }
 
     #[test]
