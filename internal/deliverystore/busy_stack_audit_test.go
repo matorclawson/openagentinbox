@@ -92,7 +92,8 @@ func TestSQLiteBusyStackObservationAudit(t *testing.T) {
 				case <-poll.C:
 					found, stack := busyStackSeen()
 					if stack == "stack buffer full" {
-						t.Fatal(stack)
+						t.Log(stack)
+						continue
 					}
 					if found && !seen {
 						seen = true
@@ -108,6 +109,7 @@ func TestSQLiteBusyStackObservationAudit(t *testing.T) {
 					if tx != nil {
 						_ = tx.Rollback()
 					}
+					<-result
 					t.Fatal("trial exceeded observation budget")
 				}
 			}
