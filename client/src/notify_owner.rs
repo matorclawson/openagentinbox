@@ -248,4 +248,29 @@ mod tests {
             .is_err());
         assert!(owner.child.is_none());
     }
+
+    // Run separately with SIGCHLD ignored before exec; signal state is process-wide.
+    #[test]
+    #[ignore]
+    fn inherited_ignored_sigchld_keeps_slot_on_wait_error() {
+        use std::process::Command;
+        use std::time::{Duration, Instant};
+
+        let mut owner = Owner::new();
+        owner.start(|| Command::new("/bin/true").spawn()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match owner.poll() {
+                Err(error) => {
+                    assert_eq!(error.raw_os_error(), Some(10)); // ECHILD on Linux and Darwin
+                    break;
+                }
+                Ok(None) => {}
+                Ok(Some(_)) => panic!("ignored SIGCHLD unexpectedly retained exit status"),
+            }
+            assert!(Instant::now() < deadline, "child did not auto-reap");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(owner.start(|| panic!("lost child must retain slot")).is_err());
+    }
 }
