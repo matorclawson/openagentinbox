@@ -3,7 +3,7 @@ use crate::{files, host, http::Http, text, Result};
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path, process::Command};
 
-fn xml(s: &str) -> String {
+pub(crate) fn xml(s: &str) -> String {
     let mut out = String::from("<string>");
     for c in s.chars() {
         match c {
@@ -21,7 +21,7 @@ fn xml(s: &str) -> String {
     out.push_str("</string>");
     out
 }
-fn unit_arg(s: &str) -> Result<String> {
+pub(crate) fn unit_arg(s: &str) -> Result<String> {
     // Fail closed for controls until their systemd and Go escaping is verified.
     if s.chars().any(char::is_control) {
         return Err("control character in service argument".into());

@@ -15,6 +15,7 @@ mod tmux;
 mod watch;
 #[allow(dead_code)]
 mod worker;
+mod notify_service;
 
 use files::Profile;
 use std::ffi::OsString;
