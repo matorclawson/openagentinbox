@@ -249,6 +249,24 @@ mod tests {
         assert!(owner.child.is_none());
     }
 
+    #[test]
+    fn competing_waiter_keeps_slot_after_echild() {
+        use std::process::Command;
+        unsafe extern "C" {
+            fn probe_reap_child(pid: i32) -> i32;
+        }
+        let mut owner = Owner::new();
+        owner
+            .start(|| Command::new("/bin/sh").args(["-c", "exit 0"]).spawn())
+            .unwrap();
+        let pid = owner.child.as_ref().unwrap().id() as i32;
+        assert_eq!(unsafe { probe_reap_child(pid) }, 1);
+        assert_eq!(owner.poll().unwrap_err().raw_os_error(), Some(10));
+        assert!(owner
+            .start(|| panic!("lost child must retain slot"))
+            .is_err());
+    }
+
     // Run separately with SIGCHLD ignored before exec; signal state is process-wide.
     #[test]
     #[ignore]
