@@ -1,5 +1,5 @@
 //! Candidate onboarding worker definitions and publication; not wired into CLI yet.
-use crate::{files, host, http::Http, json, text, Result};
+use crate::{files, host, http::Http, text, Result};
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path, process::Command};
 
@@ -15,7 +15,19 @@ fn xml(s: &str) -> String {
     }
     out.push_str("</string>"); out
 }
-fn unit_arg(s: &str) -> String { json::quote(&s.replace('%', "%%").replace('$', "$$")) }
+fn unit_arg(s: &str) -> Result<String> {
+    // Fail closed for controls until their systemd and Go escaping is verified.
+    if s.chars().any(char::is_control) { return Err("control character in service argument".into()); }
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '%' => out.push_str("%%"), '$' => out.push_str("$$"),
+            '\\' => out.push_str("\\\\"), '"' => out.push_str("\\\""),
+            _ => out.push(c),
+        }
+    }
+    out.push('"'); Ok(out)
+}
 
 fn definition(platform: &str, home: &Path, exe: &str, origin: &str) -> Result<(String, std::path::PathBuf, String)> {
     let hash: String = Sha256::digest(origin.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
@@ -23,7 +35,7 @@ fn definition(platform: &str, home: &Path, exe: &str, origin: &str) -> Result<(S
     match platform {
         "linux" => {
             let name = format!("{id}.service");
-            let body = format!("[Unit]\nDescription=OpenAgentInbox paired host onboarding\n[Service]\nExecStart={} onboard {} --watch\nRestart=on-failure\nRestartSec=60\nUMask=0077\n[Install]\nWantedBy=default.target\n", unit_arg(exe), unit_arg(origin));
+            let body = format!("[Unit]\nDescription=OpenAgentInbox paired host onboarding\n[Service]\nExecStart={} onboard {} --watch\nRestart=on-failure\nRestartSec=60\nUMask=0077\n[Install]\nWantedBy=default.target\n", unit_arg(exe)?, unit_arg(origin)?);
             Ok((name.clone(), home.join(".config/systemd/user").join(name), body))
         }
         "darwin" => {
@@ -77,6 +89,8 @@ mod tests {
         let home=Path::new("/home/test");
         let (name,path,body)=definition("linux",home,"/opt/a $%/client","https://example.test").unwrap();
         assert!(name.ends_with(".service")); assert!(path.starts_with(home));
+        assert_eq!(unit_arg("a & <b> $%\\\"").unwrap(), "\"a & <b> $$%%\\\\\\\"\"");
+        assert!(unit_arg("bad\npath").is_err());
         assert!(body.contains("ExecStart=\"/opt/a $$%%/client\" onboard \"https://example.test\" --watch"));
         let (_,_,body)=definition("darwin",home,"/opt/a & b/client","https://example.test").unwrap();
         assert!(body.contains("<string>/opt/a &amp; b/client</string><string>onboard</string>"));
