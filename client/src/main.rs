@@ -13,6 +13,8 @@ mod supervise;
 mod text;
 mod tmux;
 mod watch;
+#[allow(dead_code)]
+mod worker;
 
 use files::Profile;
 use std::ffi::OsString;
