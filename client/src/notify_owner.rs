@@ -192,6 +192,41 @@ mod tests {
     }
 
     #[test]
+    fn direct_child_kill_does_not_kill_descendant() {
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+        use std::time::{Duration, Instant};
+        unsafe extern "C" {
+            fn kill(pid: i32, signal: i32) -> i32;
+        }
+
+        // The outer watchdog owns this process group and kills it on every exit.
+        let mut descendant = String::new();
+        let mut owner = Owner::new();
+        owner
+            .start(|| {
+                let mut child = Command::new("/bin/sh")
+                    .args(["-c", "/bin/sleep 30 & echo $!; exec /bin/cat"])
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .spawn()?;
+                BufReader::new(child.stdout.take().unwrap()).read_line(&mut descendant)?;
+                Ok(child)
+            })
+            .unwrap();
+        let pid: i32 = descendant.trim().parse().unwrap();
+        assert!(pid > 1);
+        owner.terminate().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while owner.poll().unwrap().is_none() {
+            assert!(Instant::now() < deadline, "direct child did not reap");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(unsafe { kill(pid, 0) }, 0, "descendant did not survive");
+        assert_eq!(unsafe { kill(pid, 9) }, 0, "descendant cleanup failed");
+    }
+
+    #[test]
     fn shutdown_retains_child_across_kill_and_poll_errors() {
         let kills = Arc::new(AtomicUsize::new(0));
         let mut owner = Owner::new();
