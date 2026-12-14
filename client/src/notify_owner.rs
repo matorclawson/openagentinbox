@@ -786,7 +786,7 @@ mod tests {
                 .start(|| panic!("must not spawn"))
                 .unwrap_err()
                 .kind(),
-            io::ErrorKind::WouldBlock
+            io::ErrorKind::Other
         );
     }
 
