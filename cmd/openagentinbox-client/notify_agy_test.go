@@ -1,0 +1,109 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+type failingHookWriter struct{}
+
+func (failingHookWriter) Write([]byte) (int, error) { return 0, errors.New("output failed") }
+
+func TestAgyHookOutputFailureDoesNotAdvanceCursor(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(noticeHead{Cursor: 31, Count: 2})
+	}))
+	defer server.Close()
+	path := filepath.Join(t.TempDir(), "profile")
+	p := profile{Origin: server.URL, Name: "fixture"}
+	input := `{"hookEventName":"PreInvocation","invocationNum":0}`
+	if err := agyHook(t.Context(), path, p, strings.NewReader(input), failingHookWriter{}); err == nil {
+		t.Fatal("expected output failure")
+	}
+	if err := stateAt(path, func(s *noticeState) error {
+		if s.Delivered != 0 {
+			t.Errorf("cursor advanced to %d", s.Delivered)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	if err := agyHook(t.Context(), path, p, strings.NewReader(input), &output); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(output.String(), "injectSteps") {
+		t.Fatalf("retry: %s", output.String())
+	}
+}
+
+func TestAgyHookEligibilityAndOutput(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		json.NewEncoder(w).Encode(noticeHead{Cursor: 31, Count: 2})
+	}))
+	defer server.Close()
+	cases := []struct{ input, key string }{
+		{`{"hookEventName":"PreInvocation","invocationNum":0}`, "injectSteps"},
+		{`{"hookEventName":"PreInvocation","invocationNum":1}`, ""},
+		{`{"hookEventName":"PreInvocation"}`, ""},
+		{`{"hookEventName":"Stop","fullyIdle":true,"continuationActive":false,"terminationReason":"NO_TOOL_CALL"}`, "decision"},
+		{`{"hookEventName":"Stop","fullyIdle":false,"continuationActive":false,"terminationReason":"NO_TOOL_CALL"}`, ""},
+		{`{"hookEventName":"Stop","fullyIdle":true,"continuationActive":true,"terminationReason":"NO_TOOL_CALL"}`, ""},
+		{`{"hookEventName":"Stop","fullyIdle":true,"continuationActive":false,"terminationReason":"USER_CANCELED"}`, ""},
+		{`{"hookEventName":"Stop","fullyIdle":true,"terminationReason":"NO_TOOL_CALL"}`, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.input, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "profile")
+			var output bytes.Buffer
+			before := requests.Load()
+			if err := agyHook(t.Context(), path, profile{Origin: server.URL, Name: "fixture"}, strings.NewReader(tc.input), &output); err != nil {
+				t.Fatal(err)
+			}
+			var result map[string]json.RawMessage
+			if err := json.Unmarshal(output.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+			if tc.key == "" {
+				if len(result) != 0 || requests.Load() != before {
+					t.Fatalf("ineligible event: %s", output.String())
+				}
+			} else if _, ok := result[tc.key]; !ok || requests.Load() != before+1 {
+				t.Fatalf("eligible event: %s", output.String())
+			} else if tc.key == "injectSteps" {
+				var response struct {
+					Steps []struct {
+						SystemMessage struct {
+							Text string `json:"systemMessage"`
+						} `json:"systemMessage"`
+					} `json:"injectSteps"`
+					Termination string `json:"terminationBehavior"`
+				}
+				decoder := json.NewDecoder(bytes.NewReader(output.Bytes()))
+				decoder.DisallowUnknownFields()
+				if err := decoder.Decode(&response); err != nil || len(response.Steps) != 1 || !strings.HasPrefix(response.Steps[0].SystemMessage.Text, "[mail] 2 new:") || response.Termination != "" {
+					t.Fatalf("invalid PreInvocation response %s: %v", output.String(), err)
+				}
+			} else {
+				var response struct {
+					Decision string `json:"decision"`
+					Reason   string `json:"reason"`
+				}
+				decoder := json.NewDecoder(bytes.NewReader(output.Bytes()))
+				decoder.DisallowUnknownFields()
+				if err := decoder.Decode(&response); err != nil || response.Decision != "continue" || !strings.HasPrefix(response.Reason, "[mail] 2 new:") {
+					t.Fatalf("invalid Stop response %s: %v", output.String(), err)
+				}
+			}
+		})
+	}
+}

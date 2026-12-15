@@ -482,13 +482,22 @@ func notifications(ctx context.Context, path string, p profile, a []string) erro
 		if e != nil {
 			return e
 		}
-		if len(a) != 1 {
+		agy := len(a) == 3 && a[1] == "--harness" && a[2] == "agy"
+		if len(a) != 1 && !agy {
 			return errors.New(notifyHelp)
 		}
 		cmd := "OPENAGENTINBOX_PROFILE=" + shellQuote(path) + " " + shellQuote(exe) + " notify hook"
+		if agy {
+			cmd += " --harness agy"
+			handlers := []any{map[string]any{"type": "command", "command": cmd, "timeout": 5}}
+			return json.NewEncoder(os.Stdout).Encode(map[string]any{"openagentinbox": map[string]any{"PreInvocation": handlers, "Stop": handlers}})
+		}
 		group := []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": cmd, "timeout": 5}}}}
 		return json.NewEncoder(os.Stdout).Encode(map[string]any{"hooks": map[string]any{"SessionStart": group, "Stop": group}})
 	case "hook":
+		if len(a) == 3 && a[1] == "--harness" && a[2] == "agy" {
+			return agyHook(ctx, path, p, os.Stdin, os.Stdout)
+		}
 		if len(a) != 1 {
 			return errors.New(notifyHelp)
 		}

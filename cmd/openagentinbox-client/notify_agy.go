@@ -1,0 +1,57 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"time"
+)
+
+// agyHook emits only fields in the agy protojson hook result schema.
+func agyHook(ctx context.Context, path string, p profile, input io.Reader, output io.Writer) error {
+	var event struct {
+		Name               string `json:"hookEventName"`
+		Invocation         *int   `json:"invocationNum"`
+		FullyIdle          *bool  `json:"fullyIdle"`
+		ContinuationActive *bool  `json:"continuationActive"`
+		TerminationReason  string `json:"terminationReason"`
+	}
+	if err := json.NewDecoder(io.LimitReader(input, 4<<20)).Decode(&event); err != nil {
+		return err
+	}
+	eligible := event.Name == "PreInvocation" && event.Invocation != nil && *event.Invocation == 0 ||
+		event.Name == "Stop" && event.FullyIdle != nil && *event.FullyIdle && event.ContinuationActive != nil && !*event.ContinuationActive && event.TerminationReason == "NO_TOOL_CALL"
+	if !eligible {
+		return json.NewEncoder(output).Encode(map[string]any{})
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	emitted := false
+	var outputErr error
+	err := deliver(ctx, path, p, func(msg string) error {
+		var result any
+		if event.Name == "Stop" {
+			result = map[string]string{"decision": "continue", "reason": "[mail] " + msg}
+		} else {
+			result = map[string]any{"injectSteps": []any{map[string]any{"systemMessage": map[string]string{"systemMessage": "[mail] " + msg}}}, "terminationBehavior": ""}
+		}
+		if outputErr = json.NewEncoder(output).Encode(result); outputErr != nil {
+			return outputErr
+		}
+		emitted = true
+		return nil
+	})
+	if outputErr != nil {
+		return outputErr
+	}
+	if err != nil && !errors.Is(err, errOccupied) {
+		fmt.Fprintln(os.Stderr, "OpenAgentInbox deferred:", err)
+	}
+	if !emitted {
+		return json.NewEncoder(output).Encode(map[string]any{})
+	}
+	return nil
+}
