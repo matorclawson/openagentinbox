@@ -67,3 +67,34 @@ func TestReleaseDiscoveryRequiresOwnerSession(t *testing.T) {
 		t.Fatalf("got %d, want 401", w.Code)
 	}
 }
+
+func TestUpgradeActionRequiresOwnerAndOriginAndFailsClosed(t *testing.T) {
+	s := archiveServer(t)
+	s.origin = "https://inbox.example"
+	if _, err := s.db.Exec("INSERT INTO sessions VALUES(?,?,NULL)", hash("owner-session"), now()+60000); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	s.routes(mux)
+	for _, tc := range []struct {
+		name, origin string
+		owner        bool
+		want         int
+	}{
+		{"missing origin", "", true, 403}, {"wrong origin", "https://other.example", true, 403},
+		{"no owner", s.origin, false, 401}, {"owner", s.origin, true, 503},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest("POST", "/api/desk/upgrade", strings.NewReader(`{"version":"v1.2.3"}`))
+			r.Header.Set("Origin", tc.origin)
+			if tc.owner {
+				r.AddCookie(&http.Cookie{Name: "oai_session", Value: "owner-session"})
+			}
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, r)
+			if w.Code != tc.want {
+				t.Fatalf("got %d, want %d: %s", w.Code, tc.want, w.Body.String())
+			}
+		})
+	}
+}

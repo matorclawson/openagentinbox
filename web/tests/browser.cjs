@@ -124,6 +124,26 @@ async function waitForFixture(url, instance, processError) {
     await installation.getByRole("button",{name:"Check again"}).click();
     await releaseRow.getByText("v1.2.3",{exact:true}).waitFor();
     if(releaseChecks!==2)throw Error("Release retry did not make exactly one new check");
+    // Exercise the owner action with a fake helper response; no real upgrade is run.
+    let upgradeCalls=0;
+    await page.route("**/api/desk/upgrade", route => {
+      upgradeCalls++;
+      if(route.request().method()!=="POST" || route.request().postDataJSON().version!=="v1.2.3")throw Error("Incorrect upgrade request");
+      return route.fulfill({status:503,json:{error:"Upgrade service unavailable"}});
+    });
+    await installation.getByRole("button",{name:"Upgrade to v1.2.3"}).click();
+    await installation.getByRole("button",{name:"Confirm upgrade"}).click();
+    await installation.getByRole("alert").getByText("Upgrade was not confirmed. Check the installation before trying again.").waitFor();
+    if(upgradeCalls!==1)throw Error("Upgrade did not issue exactly one request");
+    await page.unroute("**/api/desk/upgrade");
+    await page.getByRole("button",{name:"Agents",exact:true}).click();
+    await page.getByRole("button",{name:"Settings",exact:true}).click();
+    await installation.getByRole("button",{name:"Upgrade to v1.2.3"}).waitFor();
+    await page.route("**/api/desk/upgrade", route => route.fulfill({json:{state:"accepted",attempt:"fixture-attempt"}}));
+    await installation.getByRole("button",{name:"Upgrade to v1.2.3"}).click();
+    await installation.getByRole("button",{name:"Confirm upgrade"}).click();
+    await installation.getByRole("status").getByText("Upgrade accepted. The service may briefly disconnect.").waitFor();
+    await page.unroute("**/api/desk/upgrade");
     await page.unroute("**/api/desk/release");
     await page.getByRole("button",{name:"Agents",exact:true}).click();
     // Agents is three pages: the list, adding, and settings.

@@ -58,3 +58,9 @@ func (s *server) releaseDiscovery(_ http.ResponseWriter, r *http.Request) (any, 
 	}
 	return object{"latest": tag}, nil
 }
+
+// startUpgrade remains fail-closed until the shared helper can authenticate the
+// owner grant and durably bind the attempt to verified release metadata.
+func (s *server) startUpgrade(_ http.ResponseWriter, _ *http.Request) (any, error) {
+	return nil, failure{503, "Upgrade service unavailable"}
+}
