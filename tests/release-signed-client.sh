@@ -40,6 +40,7 @@ echo built > "$work/clients/darwin-arm64"
 : > "$work/bad"
 refused 'a signature that does not verify' INBOX_SIGNED_CLIENT="$work/signed" INBOX_SIGNED_CLIENT_SHA256="$signed" INBOX_UNSIGNED_CLIENT_SHA256="$unsigned"
 grep -qF -- '--verify --strict -R=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6]' "$work/asked" || fail 'a Developer ID signature was not required'
+grep -qF 'certificate leaf[subject.OU] = "4CY8NU24K8"' "$work/asked" || fail 'the authorized team was not required'
 rm "$work/bad"
 # With no verifier on the host, nothing is accepted.
 echo built > "$work/clients/darwin-arm64"
