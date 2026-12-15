@@ -49,6 +49,9 @@ func TestMarkerRealPartialWrite(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestMarkerRealPartialWrite$")
+	// Bound pipe draining if a descendant inherits stdout or stderr. This does
+	// not terminate descendants or provide containment after the parent dies.
+	cmd.WaitDelay = 5 * time.Second
 	cmd.Env = append(os.Environ(), "OAI_PARTIAL_CHILD=1", "OAI_PARTIAL_DIR="+dir)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		if ctx.Err() != nil {
