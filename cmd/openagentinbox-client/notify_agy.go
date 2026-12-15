@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -43,6 +44,11 @@ func agyHook(ctx context.Context, path string, p profile, input io.Reader, outpu
 		name, ok := key.(string)
 		if !ok || seen[name] {
 			return errors.New("duplicate or invalid agy hook field")
+		}
+		for _, field := range []string{"hookEventName", "invocationNum", "fullyIdle", "continuationActive", "terminationReason"} {
+			if name != field && strings.EqualFold(name, field) {
+				return errors.New("invalid agy hook field casing")
+			}
 		}
 		seen[name] = true
 		var value json.RawMessage

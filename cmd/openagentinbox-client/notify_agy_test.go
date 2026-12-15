@@ -78,6 +78,8 @@ func TestAgyHookRejectsInvalidInputBeforeDelivery(t *testing.T) {
 		"null":             `null`,
 		"duplicate guard":  `{"hookEventName":"PreInvocation","invocationNum":1,"invocationNum":0}`,
 		"duplicate event":  `{"hookEventName":"Stop","hookEventName":"PreInvocation","invocationNum":0}`,
+		"guard case alias": `{"hookEventName":"PreInvocation","invocationNum":1,"InvocationNum":0}`,
+		"event case alias": `{"HookEventName":"PreInvocation","invocationNum":0}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "profile")
