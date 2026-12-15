@@ -19,7 +19,15 @@ func agyHook(ctx context.Context, path string, p profile, input io.Reader, outpu
 		ContinuationActive *bool  `json:"continuationActive"`
 		TerminationReason  string `json:"terminationReason"`
 	}
-	if err := json.NewDecoder(io.LimitReader(input, 4<<20)).Decode(&event); err != nil {
+	const maxInput = 4 << 20
+	data, err := io.ReadAll(io.LimitReader(input, maxInput+1))
+	if err != nil {
+		return err
+	}
+	if len(data) > maxInput {
+		return errors.New("agy hook input too large")
+	}
+	if err := json.Unmarshal(data, &event); err != nil {
 		return err
 	}
 	eligible := event.Name == "PreInvocation" && event.Invocation != nil && *event.Invocation == 0 ||
@@ -31,7 +39,7 @@ func agyHook(ctx context.Context, path string, p profile, input io.Reader, outpu
 	defer cancel()
 	emitted := false
 	var outputErr error
-	err := deliver(ctx, path, p, func(msg string) error {
+	err = deliver(ctx, path, p, func(msg string) error {
 		var result any
 		if event.Name == "Stop" {
 			result = map[string]string{"decision": "continue", "reason": "[mail] " + msg}

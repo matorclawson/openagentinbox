@@ -16,6 +16,32 @@ type failingHookWriter struct{}
 
 func (failingHookWriter) Write([]byte) (int, error) { return 0, errors.New("output failed") }
 
+func TestAgyHookRejectsInvalidInputBeforeDelivery(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+	}))
+	defer server.Close()
+	valid := `{"hookEventName":"PreInvocation","invocationNum":0}`
+	for name, input := range map[string]string{
+		"trailing object": valid + `{}`,
+		"trailing garbage": valid + `x`,
+		"oversized": valid + strings.Repeat(" ", 4<<20),
+		"truncated": `{"hookEventName":`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "profile")
+			var output bytes.Buffer
+			if err := agyHook(t.Context(), path, profile{Origin: server.URL, Name: "fixture"}, strings.NewReader(input), &output); err == nil {
+				t.Fatal("expected invalid input to fail")
+			}
+			if requests.Load() != 0 || output.Len() != 0 {
+				t.Fatalf("invalid input triggered delivery or output: requests=%d output=%q", requests.Load(), output.String())
+			}
+		})
+	}
+}
+
 func TestAgyHookOutputFailureDoesNotAdvanceCursor(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(noticeHead{Cursor: 31, Count: 2})
