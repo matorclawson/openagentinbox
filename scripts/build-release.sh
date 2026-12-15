@@ -54,6 +54,7 @@ git archive --format=tar "$commit" > "$work/source.tar"
 tar -x -C "$src" -f "$work/source.tar"
 version=$(tr -d '[:space:]' < "$src/VERSION")
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]] || { echo 'invalid release version' >&2; exit 2; }
+python3 -I "$src/scripts/check-release-versions.py" "$src"
 export INBOX_RELEASE_VERSION=$version INBOX_RELEASE_COMMIT=$commit
 ldflags="-s -w -buildid= -X github.com/rodriveracom/openagentinbox/internal/buildinfo.Version=$version -X github.com/rodriveracom/openagentinbox/internal/buildinfo.Commit=$commit"
 echo "building $version from commit $commit tree $tree"
