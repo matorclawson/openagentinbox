@@ -19,6 +19,39 @@ type failingHookWriter struct{}
 
 func (failingHookWriter) Write([]byte) (int, error) { return 0, errors.New("output failed") }
 
+type partialHookWriter struct{ bytes.Buffer }
+
+func (w *partialHookWriter) Write(p []byte) (int, error) {
+	n, _ := w.Buffer.Write(p[:len(p)/2])
+	return n, errors.New("partial output failed")
+}
+
+func TestAgyHookStopPartialOutputDoesNotAdvanceCursor(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(noticeHead{Cursor: 31, Count: 2})
+	}))
+	defer server.Close()
+	path := filepath.Join(t.TempDir(), "profile")
+	p := profile{Origin: server.URL, Name: "fixture"}
+	input := `{"hookEventName":"Stop","fullyIdle":true,"continuationActive":false,"terminationReason":"NO_TOOL_CALL"}`
+	var partial partialHookWriter
+	if err := agyHook(t.Context(), path, p, strings.NewReader(input), &partial); err == nil || partial.Len() == 0 {
+		t.Fatalf("expected partial output failure: output=%q err=%v", partial.String(), err)
+	}
+	if err := stateAt(path, func(s *noticeState) error {
+		if s.Delivered != 0 {
+			t.Errorf("cursor advanced to %d", s.Delivered)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	if err := agyHook(t.Context(), path, p, strings.NewReader(input), &output); err != nil || !strings.Contains(output.String(), `"continue"`) {
+		t.Fatalf("retry: output=%q err=%v", output.String(), err)
+	}
+}
+
 func TestAgyHookDefersWhileWakeHoldsDelivery(t *testing.T) {
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
