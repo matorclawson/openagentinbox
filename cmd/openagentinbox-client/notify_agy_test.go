@@ -12,11 +12,63 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 type failingHookWriter struct{}
 
 func (failingHookWriter) Write([]byte) (int, error) { return 0, errors.New("output failed") }
+
+func TestAgyHookDefersWhileWakeHoldsDelivery(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		json.NewEncoder(w).Encode(noticeHead{Cursor: 31, Count: 2})
+	}))
+	defer server.Close()
+	path := filepath.Join(t.TempDir(), "profile")
+	p := profile{Origin: server.URL, Name: "fixture"}
+	entered, release := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	wakeFailure := errors.New("wake deferred")
+	go func() {
+		done <- deliver(t.Context(), path, p, func(string) error {
+			close(entered)
+			<-release
+			return wakeFailure
+		})
+	}()
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatalf("wake did not enter callback: %v", err)
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("wake did not enter callback")
+	}
+	var output bytes.Buffer
+	input := `{"hookEventName":"PreInvocation","invocationNum":0}`
+	err := agyHook(t.Context(), path, p, strings.NewReader(input), &output)
+	close(release)
+	if wakeErr := <-done; !errors.Is(wakeErr, wakeFailure) {
+		t.Fatalf("wake error = %v", wakeErr)
+	}
+	if err != nil || strings.TrimSpace(output.String()) != "{}" || requests.Load() != 1 {
+		t.Fatalf("contending hook: output=%q requests=%d err=%v", output.String(), requests.Load(), err)
+	}
+	if err := stateAt(path, func(s *noticeState) error {
+		if s.Delivered != 0 {
+			t.Errorf("cursor advanced to %d", s.Delivered)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	output.Reset()
+	if err := agyHook(t.Context(), path, p, strings.NewReader(input), &output); err != nil || !strings.Contains(output.String(), "injectSteps") || requests.Load() != 2 {
+		t.Fatalf("retry: output=%q requests=%d err=%v", output.String(), requests.Load(), err)
+	}
+}
 
 func TestAgyHookCommandShellQuoting(t *testing.T) {
 	dir := t.TempDir()
