@@ -79,6 +79,30 @@ func TestAgyHookEligibilityAndOutput(t *testing.T) {
 				}
 			} else if _, ok := result[tc.key]; !ok || requests.Load() != before+1 {
 				t.Fatalf("eligible event: %s", output.String())
+			} else if tc.key == "injectSteps" {
+				var response struct {
+					Steps []struct {
+						SystemMessage struct {
+							Text string `json:"systemMessage"`
+						} `json:"systemMessage"`
+					} `json:"injectSteps"`
+					Termination string `json:"terminationBehavior"`
+				}
+				decoder := json.NewDecoder(bytes.NewReader(output.Bytes()))
+				decoder.DisallowUnknownFields()
+				if err := decoder.Decode(&response); err != nil || len(response.Steps) != 1 || !strings.HasPrefix(response.Steps[0].SystemMessage.Text, "[mail] 2 new:") || response.Termination != "" {
+					t.Fatalf("invalid PreInvocation response %s: %v", output.String(), err)
+				}
+			} else {
+				var response struct {
+					Decision string `json:"decision"`
+					Reason   string `json:"reason"`
+				}
+				decoder := json.NewDecoder(bytes.NewReader(output.Bytes()))
+				decoder.DisallowUnknownFields()
+				if err := decoder.Decode(&response); err != nil || response.Decision != "continue" || !strings.HasPrefix(response.Reason, "[mail] 2 new:") {
+					t.Fatalf("invalid Stop response %s: %v", output.String(), err)
+				}
 			}
 		})
 	}
