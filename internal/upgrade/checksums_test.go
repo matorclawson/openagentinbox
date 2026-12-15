@@ -14,6 +14,10 @@ type badReader struct{}
 
 func (badReader) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
 
+type shortWriter struct{}
+
+func (shortWriter) Write(p []byte) (int, error) { return len(p) / 2, nil }
+
 func TestVerifyAsset(t *testing.T) {
 	private := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
 	public := private.Public().(ed25519.PublicKey)
@@ -56,5 +60,35 @@ func TestVerifyAsset(t *testing.T) {
 	}
 	if err := VerifyAsset(public, []byte(line), sig, "release.tar", bytes.NewReader(asset), 0); err == nil {
 		t.Fatal("zero size limit accepted")
+	}
+}
+
+func TestVerifyAssetToStagesVerifiedBytes(t *testing.T) {
+	key := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+	public := key.Public().(ed25519.PublicKey)
+	asset := []byte("verified contents")
+	digest := sha256.Sum256(asset)
+	sums := []byte(fmt.Sprintf("%x  release.tar\n", digest))
+	sig := ed25519.Sign(key, sums)
+	var staged bytes.Buffer
+	if err := VerifyAssetTo(public, sums, sig, "release.tar", bytes.NewReader(asset), &staged, int64(len(asset))); err != nil || !bytes.Equal(staged.Bytes(), asset) {
+		t.Fatalf("staging: %v, %q", err, staged.Bytes())
+	}
+	if err := VerifyAssetTo(public, sums, sig, "release.tar", bytes.NewReader(asset), shortWriter{}, int64(len(asset))); err == nil {
+		t.Fatal("short staging write accepted")
+	}
+	staged.Reset()
+	if err := VerifyAssetTo(public, sums, sig, "release.tar", strings.NewReader("untrusted"), &staged, int64(len(asset))); err == nil {
+		t.Fatal("wrong bytes accepted")
+	}
+	// A failed check may have written untrusted bytes; callers must discard it.
+	if staged.Len() == 0 {
+		t.Fatal("expected failed staging to contain bytes")
+	}
+	staged.Reset()
+	badSig := bytes.Clone(sig)
+	badSig[0] ^= 1
+	if err := VerifyAssetTo(public, sums, badSig, "release.tar", bytes.NewReader(asset), &staged, int64(len(asset))); err == nil || staged.Len() != 0 {
+		t.Fatal("invalid signature must be refused before staging")
 	}
 }

@@ -13,6 +13,27 @@ import (
 
 var errInvalid = errors.New("invalid signed checksums or asset")
 
+type fullWriter struct{ io.Writer }
+
+func (w fullWriter) Write(p []byte) (int, error) {
+	n, err := w.Writer.Write(p)
+	if err == nil && n != len(p) {
+		return n, io.ErrShortWrite
+	}
+	return n, err
+}
+
+// VerifyAssetTo copies the same bytes it hashes to a caller-owned staging
+// writer. The caller must keep that writer private, discard all staged bytes on
+// error, bound read time, sync and preserve the staged identity through use.
+// Success alone does not publish, authorize, or install the staged artifact.
+func VerifyAssetTo(key ed25519.PublicKey, sums, signature []byte, name string, asset io.Reader, staged io.Writer, maxBytes int64) error {
+	if asset == nil || staged == nil {
+		return errInvalid
+	}
+	return VerifyAsset(key, sums, signature, name, io.TeeReader(asset, fullWriter{staged}), maxBytes)
+}
+
 // VerifyAsset verifies raw Ed25519 signature over exact SHA256SUMS bytes and
 // compares one size-bounded asset. The caller must separately pin a trusted
 // key, bound read time, bind release identity and preserve the verified bytes.
