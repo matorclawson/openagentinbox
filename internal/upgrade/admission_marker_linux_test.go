@@ -6,10 +6,46 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"syscall"
 	"testing"
 )
+
+// RLIMIT_FSIZE makes the kernel write a real prefix before refusing the rest.
+// Use a subprocess so the limit and signal disposition cannot affect other tests.
+func TestMarkerRealPartialWrite(t *testing.T) {
+	if os.Getenv("OAI_PARTIAL_CHILD") == "1" {
+		dir := os.Getenv("OAI_PARTIAL_DIR")
+		signal.Ignore(syscall.SIGXFSZ)
+		if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: 5, Max: 5}); err != nil {
+			t.Fatal(err)
+		}
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer root.Close()
+		if err := MarkAdmissionPossible(root); !errors.Is(err, syscall.EFBIG) {
+			t.Fatalf("expected EFBIG after partial write, got %v", err)
+		}
+		body, err := os.ReadFile(filepath.Join(dir, admissionMarkerName))
+		if err != nil || string(body) != "admis" {
+			t.Fatalf("partial marker = %q, %v", body, err)
+		}
+		if err := MarkAdmissionPossible(root); err == nil {
+			t.Fatal("partial marker was reused")
+		}
+		return
+	}
+	dir := t.TempDir()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestMarkerRealPartialWrite$")
+	cmd.Env = append(os.Environ(), "OAI_PARTIAL_CHILD=1", "OAI_PARTIAL_DIR="+dir)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("partial-write child: %v\n%s", err, out)
+	}
+}
 
 func TestMarkerRefusesUnwritableAttemptDirectory(t *testing.T) {
 	if os.Geteuid() == 0 {
