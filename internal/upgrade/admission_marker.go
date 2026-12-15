@@ -16,7 +16,7 @@ const admissionMarkerName = "admission-possible"
 // until the attempt is reconciled. This does not establish a live hold or make
 // marker absence evidence that restoring a snapshot is safe.
 func MarkAdmissionPossible(root *os.Root) error {
-	file, err := root.OpenFile(admissionMarkerName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	file, err := root.OpenFile(admissionMarkerName, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return fmt.Errorf("create admission marker: %w", err)
 	}
@@ -26,6 +26,16 @@ func MarkAdmissionPossible(root *os.Root) error {
 	}
 	if writeErr == nil {
 		writeErr = file.Sync()
+	}
+	if writeErr == nil {
+		_, writeErr = file.Seek(0, io.SeekStart)
+	}
+	if writeErr == nil {
+		var body []byte
+		body, writeErr = io.ReadAll(io.LimitReader(file, int64(len("admission-possible-v1\n")+1)))
+		if writeErr == nil && string(body) != "admission-possible-v1\n" {
+			writeErr = fmt.Errorf("marker readback mismatch")
+		}
 	}
 	closeErr := file.Close()
 	if writeErr != nil {

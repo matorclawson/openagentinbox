@@ -80,3 +80,27 @@ func TestMarkerInjectedWriteFailureRetainsMarker(t *testing.T) {
 		t.Fatal("uncertain marker was reused")
 	}
 }
+
+// The injector reports a short successful write without writing bytes.
+func TestMarkerInjectedShortWriteRetainsMarker(t *testing.T) {
+	dir := os.Getenv("OAI_MARKER_SHORT_DIR")
+	if dir == "" {
+		t.Skip("requires external short-write injection")
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	err = MarkAdmissionPossible(root)
+	if err == nil {
+		t.Fatal("malformed marker accepted")
+	}
+	info, err := os.Stat(filepath.Join(dir, admissionMarkerName))
+	if err != nil || info.Size() != 17 {
+		t.Fatalf("unexpected marker: %v %v", info, err)
+	}
+	if err := MarkAdmissionPossible(root); err == nil {
+		t.Fatal("uncertain marker was reused")
+	}
+}
