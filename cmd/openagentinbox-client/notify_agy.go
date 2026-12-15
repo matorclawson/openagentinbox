@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -26,6 +27,28 @@ func agyHook(ctx context.Context, path string, p profile, input io.Reader, outpu
 	}
 	if len(data) > maxInput {
 		return errors.New("agy hook input too large")
+	}
+	// Reject ambiguous duplicate top-level fields before interpreting the event.
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	token, err := decoder.Token()
+	if err != nil || token != json.Delim('{') {
+		return errors.New("agy hook input must be an object")
+	}
+	seen := make(map[string]bool)
+	for decoder.More() {
+		key, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		name, ok := key.(string)
+		if !ok || seen[name] {
+			return errors.New("duplicate or invalid agy hook field")
+		}
+		seen[name] = true
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return err
+		}
 	}
 	if err := json.Unmarshal(data, &event); err != nil {
 		return err
