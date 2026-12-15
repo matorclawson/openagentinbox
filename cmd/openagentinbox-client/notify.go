@@ -183,6 +183,9 @@ func deliver(ctx context.Context, path string, p profile, emit func(string) erro
 		if e != nil || h.Cursor <= after || h.Count == 0 {
 			return e
 		}
+		if e = fixtureBarrier("pre-admission", after, h.Cursor, h.Count); e != nil {
+			return e
+		}
 		var ready bool
 		e = stateAt(path, func(s *noticeState) error {
 			now := time.Now().Unix()
@@ -195,7 +198,13 @@ func deliver(ctx context.Context, path string, p profile, emit func(string) erro
 		if e != nil || !ready {
 			return e
 		}
+		if e = fixtureBarrier("admitted", after, h.Cursor, h.Count); e != nil {
+			return e
+		}
 		if e = emit(noticeText(p, path, h)); e != nil {
+			return e
+		}
+		if e = fixtureBarrier("post-callback", after, h.Cursor, h.Count); e != nil {
 			return e
 		}
 		return stateAt(path, func(s *noticeState) error {
