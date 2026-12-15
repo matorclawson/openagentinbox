@@ -56,3 +56,27 @@ func TestMarkerInjectedSyncFailureRetainsMarker(t *testing.T) {
 		t.Fatal("uncertain marker was reused")
 	}
 }
+
+// Run only under a syscall injector targeting writes to the supplied directory.
+func TestMarkerInjectedWriteFailureRetainsMarker(t *testing.T) {
+	dir := os.Getenv("OAI_MARKER_WRITE_DIR")
+	if dir == "" {
+		t.Skip("requires external write fault injection")
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	err = MarkAdmissionPossible(root)
+	if !errors.Is(err, syscall.ENOSPC) {
+		t.Fatalf("expected injected ENOSPC, got %v", err)
+	}
+	body, err := os.ReadFile(filepath.Join(dir, admissionMarkerName))
+	if err != nil || len(body) != 0 {
+		t.Fatalf("uncertain marker = %q, %v", body, err)
+	}
+	if err := MarkAdmissionPossible(root); err == nil {
+		t.Fatal("uncertain marker was reused")
+	}
+}
