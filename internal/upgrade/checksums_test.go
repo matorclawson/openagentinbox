@@ -61,6 +61,14 @@ func TestVerifyAsset(t *testing.T) {
 	if err := VerifyAsset(public, []byte(line), sig, "release.tar", bytes.NewReader(asset), 0); err == nil {
 		t.Fatal("zero size limit accepted")
 	}
+	// A checksum list cannot be altered after signing, even if the replacement
+	// digest is correct for the attacker-supplied asset.
+	changed := []byte("substituted contents")
+	changedDigest := sha256.Sum256(changed)
+	changedSums := []byte(fmt.Sprintf("%x  release.tar\n", changedDigest))
+	if err := VerifyAsset(public, changedSums, sig, "release.tar", bytes.NewReader(changed), int64(len(changed))); err == nil {
+		t.Fatal("modified checksum list accepted under old signature")
+	}
 }
 
 func TestVerifyAssetToStagesVerifiedBytes(t *testing.T) {
