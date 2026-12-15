@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -29,5 +30,29 @@ func TestMarkerRefusesUnwritableAttemptDirectory(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(dir, admissionMarkerName)); !os.IsNotExist(err) {
 		t.Fatalf("unexpected marker: %v", err)
+	}
+}
+
+// Run only under a syscall fault injector targeting a marker fsync.
+func TestMarkerInjectedSyncFailureRetainsMarker(t *testing.T) {
+	if os.Getenv("OAI_MARKER_SYNC_FAULT") != "1" {
+		t.Skip("requires external fsync fault injection")
+	}
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	err = MarkAdmissionPossible(root)
+	if !errors.Is(err, syscall.EIO) {
+		t.Fatalf("expected injected EIO, got %v", err)
+	}
+	body, err := os.ReadFile(filepath.Join(dir, admissionMarkerName))
+	if err != nil || string(body) != "admission-possible-v1\n" {
+		t.Fatalf("uncertain marker = %q, %v", body, err)
+	}
+	if err := MarkAdmissionPossible(root); err == nil {
+		t.Fatal("uncertain marker was reused")
 	}
 }
