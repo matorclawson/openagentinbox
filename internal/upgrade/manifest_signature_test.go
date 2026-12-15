@@ -60,7 +60,7 @@ func TestManifestSignatureOpenSSLVector(t *testing.T) {
 func TestManifestSignatureSizeBoundary(t *testing.T) {
 	key := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
 	public := key.Public().(ed25519.PublicKey)
-	for _, size := range []int{1 << 20, 1<<20 + 1} {
+	for _, size := range []int{0, 1 << 20, 1<<20 + 1} {
 		raw := bytes.Repeat([]byte{'a'}, size)
 		message := append([]byte("zeo.release-manifest/v1\x00"), raw...)
 		sig := ed25519.Sign(key, message)

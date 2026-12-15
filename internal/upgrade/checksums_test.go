@@ -91,4 +91,9 @@ func TestVerifyAssetToStagesVerifiedBytes(t *testing.T) {
 	if err := VerifyAssetTo(public, sums, badSig, "release.tar", bytes.NewReader(asset), &staged, int64(len(asset))); err == nil || staged.Len() != 0 {
 		t.Fatal("invalid signature must be refused before staging")
 	}
+	staged.Reset()
+	limit := int64(len(asset) - 1)
+	if err := VerifyAssetTo(public, sums, sig, "release.tar", bytes.NewReader(asset), &staged, limit); err == nil || int64(staged.Len()) != limit+1 {
+		t.Fatalf("overflow probe: err=%v staged=%d", err, staged.Len())
+	}
 }

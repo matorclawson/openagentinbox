@@ -26,6 +26,7 @@ func (w fullWriter) Write(p []byte) (int, error) {
 // VerifyAssetTo copies the same bytes it hashes to a caller-owned staging
 // writer. The caller must keep that writer private, discard all staged bytes on
 // error, bound read time, sync and preserve the staged identity through use.
+// The overflow check may write maxBytes+1 bytes before reporting failure.
 // Success alone does not publish, authorize, or install the staged artifact.
 func VerifyAssetTo(key ed25519.PublicKey, sums, signature []byte, name string, asset io.Reader, staged io.Writer, maxBytes int64) error {
 	if asset == nil || staged == nil {
