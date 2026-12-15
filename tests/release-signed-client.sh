@@ -12,7 +12,7 @@ digest(){ shasum -a 256 < "$1" | cut -d' ' -f1; }
 mkdir "$work/clients"
 echo built > "$work/clients/darwin-arm64"; echo other > "$work/clients/linux-arm64"
 (cd "$work/clients"; for name in linux-* darwin-*; do shasum -a 256 "$name"; done > SHA256SUMS)
-header(){ printf '\317\372\355\376\014\000\000\001'; }
+header(){ printf '\317\372\355\376\014\000\000\001\000\000\000\000\002\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000'; }
 { header; echo signed; } > "$work/signed"
 echo 'not an executable' > "$work/text"
 mkdir "$work/bin" "$work/none"
@@ -36,6 +36,12 @@ refused 'another file than named' INBOX_SIGNED_CLIENT="$work/signed" INBOX_SIGNE
 echo built > "$work/clients/darwin-arm64"
 [[ ! -e $work/asked ]] || fail 'verified something that was refused earlier'
 refused 'bytes that are no executable' INBOX_SIGNED_CLIENT="$work/text" INBOX_SIGNED_CLIENT_SHA256="$(digest "$work/text")" INBOX_UNSIGNED_CLIENT_SHA256="$unsigned"
+echo built > "$work/clients/darwin-arm64"
+printf '\317\372\355\376\014\000\000\001' > "$work/truncated"
+refused 'truncated Mach-O header' INBOX_SIGNED_CLIENT="$work/truncated" INBOX_SIGNED_CLIENT_SHA256="$(digest "$work/truncated")" INBOX_UNSIGNED_CLIENT_SHA256="$unsigned"
+echo built > "$work/clients/darwin-arm64"
+{ printf '\317\372\355\376\014\000\000\001\000\000\000\000\006\000\000\000'; printf '\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000'; } > "$work/dylib"
+refused 'Mach-O dylib' INBOX_SIGNED_CLIENT="$work/dylib" INBOX_SIGNED_CLIENT_SHA256="$(digest "$work/dylib")" INBOX_UNSIGNED_CLIENT_SHA256="$unsigned"
 echo built > "$work/clients/darwin-arm64"
 : > "$work/bad"
 refused 'a signature that does not verify' INBOX_SIGNED_CLIENT="$work/signed" INBOX_SIGNED_CLIENT_SHA256="$signed" INBOX_UNSIGNED_CLIENT_SHA256="$unsigned"

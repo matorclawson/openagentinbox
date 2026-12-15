@@ -24,7 +24,9 @@ install -m 755 "$file" "$target"
 [[ $(digest "$target") == "$signed" ]] || die "$file does not have the digest $signed"
 # A thin 64-bit Mach-O for arm64, signed by a certificate Apple issued for distribution
 # outside its store. An ad-hoc or development signature does not satisfy this.
-[[ $(head -c 8 "$target" | od -An -tx1 | tr -d ' \n') == cffaedfe0c000001 ]] || die 'it is not an arm64 macOS executable'
+header=$(head -c 32 "$target" | od -An -tx1 | tr -d ' \n')
+# mach_header_64: magic, cputype, cpusubtype, filetype, then four more words.
+[[ ${#header} == 64 && ${header:0:16} == cffaedfe0c000001 && ${header:24:8} == 02000000 ]] || die 'it is not a complete arm64 Mach-O executable header'
 command -v codesign >/dev/null || die 'its signature cannot be verified on this host; build the signed release on macOS'
 developer_id='anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "4CY8NU24K8"'
 codesign --verify --strict -R="$developer_id" "$target" || die 'its Developer ID signature does not verify'
