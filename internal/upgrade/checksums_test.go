@@ -1,0 +1,53 @@
+package upgrade
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"fmt"
+	"io"
+	"strings"
+	"testing"
+)
+
+type badReader struct{}
+
+func (badReader) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
+
+func TestVerifyAsset(t *testing.T) {
+	private := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+	public := private.Public().(ed25519.PublicKey)
+	asset := []byte("release contents")
+	digest := sha256.Sum256(asset)
+	line := fmt.Sprintf("%x  release.tar\n", digest)
+	otherKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{1}, ed25519.SeedSize)).Public().(ed25519.PublicKey)
+	for _, tc := range []struct {
+		name, sums, assetName string
+		key                   ed25519.PublicKey
+		data                  io.Reader
+		tamper, wantOK        bool
+	}{
+		{"valid", line, "release.tar", public, bytes.NewReader(asset), false, true},
+		{"asset changed", line, "release.tar", public, strings.NewReader("different"), false, false},
+		{"wrong key", line, "release.tar", otherKey, bytes.NewReader(asset), false, false},
+		{"tampered signature", line, "release.tar", public, bytes.NewReader(asset), true, false},
+		{"duplicate", line + line, "release.tar", public, bytes.NewReader(asset), false, false},
+		{"missing", line, "other.tar", public, bytes.NewReader(asset), false, false},
+		{"unsafe entry", line + fmt.Sprintf("%x  ../escape\n", digest), "release.tar", public, bytes.NewReader(asset), false, false},
+		{"unsafe request", line, "../release.tar", public, bytes.NewReader(asset), false, false},
+		{"missing newline", strings.TrimSuffix(line, "\n"), "release.tar", public, bytes.NewReader(asset), false, false},
+		{"read failure", line, "release.tar", public, badReader{}, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sums := []byte(tc.sums)
+			sig := ed25519.Sign(private, sums)
+			if tc.tamper {
+				sig[0] ^= 1
+			}
+			err := VerifyAsset(tc.key, sums, sig, tc.assetName, tc.data)
+			if (err == nil) != tc.wantOK {
+				t.Fatalf("VerifyAsset returned %v", err)
+			}
+		})
+	}
+}
