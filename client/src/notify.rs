@@ -8,6 +8,17 @@ use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(not(feature = "notification_fixture"))]
+fn fixture_barrier(_: &str, _: i64, _: i64, _: i64) -> Result<()> {
+    Ok(())
+}
+
+// Fixture builds refuse delivery until a reviewed controller is available.
+#[cfg(feature = "notification_fixture")]
+fn fixture_barrier(_: &str, _: i64, _: i64, _: i64) -> Result<()> {
+    Err("notification fixture controller is not implemented".into())
+}
+
 pub const HELP: &str = "notify status | start-now | available | focus DURATION | mute | digest DURATION | hook | hooks-config | run -- HARNESS ARGS... | listen codex|claude SESSION_UUID | listen -- WAKE_COMMAND ARGS... | serve [status | install [LABEL] | refresh | uninstall [LABEL]] | supervise [status] CONFIG";
 
 fn now() -> i128 {
@@ -469,6 +480,7 @@ pub fn deliver(
         if cursor <= after || count == 0 {
             return Ok(());
         }
+        fixture_barrier("pre-admission", after, cursor, count)?;
         let ready = state_at(path, |s| {
             let now = seconds();
             if s.first == 0 {
@@ -479,7 +491,9 @@ pub fn deliver(
         if !ready {
             return Ok(());
         }
+        fixture_barrier("admitted", after, cursor, count)?;
         emit(&notice_text(path, p, count))?;
+        fixture_barrier("post-callback", after, cursor, count)?;
         state_at(path, |s| {
             s.delivered = cursor;
             s.last = seconds();

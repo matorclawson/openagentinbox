@@ -5,6 +5,9 @@ edition = "2021"
 license = "MIT"
 publish = false
 
+[features]
+notification_fixture = []
+
 [dependencies]
 base64 = "0.22"
 flate2 = "1"
