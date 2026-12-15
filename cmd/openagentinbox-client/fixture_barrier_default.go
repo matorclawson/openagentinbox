@@ -3,4 +3,4 @@
 package main
 
 // Normal builds have no fixture control channel.
-func fixtureBarrier(_ string, _, _, _ int64) error { return nil }
+func fixtureBarrier(_ string, _, _ int64, _ int) error { return nil }
