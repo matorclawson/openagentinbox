@@ -15,13 +15,22 @@ echo built > "$work/clients/darwin-arm64"; echo other > "$work/clients/linux-arm
 header(){ printf '\317\372\355\376\014\000\000\001\000\000\000\000\002\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000'; }
 { header; echo signed; } > "$work/signed"
 echo 'not an executable' > "$work/text"
-mkdir "$work/bin" "$work/none"
+mkdir "$work/bin"
+# The production script uses the system verifier; only this private copy is redirected.
+grep -qF '/usr/bin/codesign --verify' scripts/use-signed-client.sh || fail 'system verifier not pinned'
+sed "s|/usr/bin/codesign|$work/bin/codesign|g" scripts/use-signed-client.sh > "$work/use-signed-client.sh"
 printf '#!/bin/sh\necho "$*" >> "%s/asked"\n[ ! -e "%s/bad" ]\n' "$work" "$work" > "$work/bin/codesign"
 chmod 755 "$work/bin/codesign"
 unsigned=$(digest "$work/clients/darwin-arm64"); signed=$(digest "$work/signed")
-run(){ env -u INBOX_SIGNED_CLIENT -u INBOX_SIGNED_CLIENT_SHA256 -u INBOX_UNSIGNED_CLIENT_SHA256 PATH="$work/bin:$PATH" "$@" bash scripts/use-signed-client.sh "$work/clients"; }
+run(){ env -u INBOX_SIGNED_CLIENT -u INBOX_SIGNED_CLIENT_SHA256 -u INBOX_UNSIGNED_CLIENT_SHA256 PATH="$work/bin:$PATH" "$@" bash "$work/use-signed-client.sh" "$work/clients"; }
 state(){ (cd "$work/clients"; cat darwin-arm64 SHA256SUMS); }
 before=$(state)
+# A hostile PATH must not redirect the unmodified production script to the fake verifier.
+if env PATH="$work/bin:$PATH" INBOX_SIGNED_CLIENT="$work/signed" INBOX_SIGNED_CLIENT_SHA256="$signed" INBOX_UNSIGNED_CLIENT_SHA256="$unsigned" bash scripts/use-signed-client.sh "$work/clients" >/dev/null 2>&1; then
+  fail 'unmodified script accepted synthetic file'
+fi
+[[ ! -e $work/asked ]] || fail 'unmodified script invoked PATH verifier'
+echo built > "$work/clients/darwin-arm64"
 run >/dev/null || fail 'nothing asked for'
 refused(){ local why=$1; shift; ! run "$@" >/dev/null 2>&1 || fail "accepted: $why"; }
 refused 'a file alone' INBOX_SIGNED_CLIENT="$work/signed"
@@ -57,8 +66,9 @@ grep -qF 'certificate leaf[subject.OU] = "4CY8NU24K8"' "$work/asked" || fail 'th
 rm "$work/bad"
 # With no verifier on the host, nothing is accepted.
 echo built > "$work/clients/darwin-arm64"
-for tool in bash env shasum cut install head od tr dirname; do ln -s "$(command -v "$tool")" "$work/none/$tool"; done
-refused 'a file nothing can verify' PATH="$work/none" INBOX_SIGNED_CLIENT="$work/signed" INBOX_SIGNED_CLIENT_SHA256="$signed" INBOX_UNSIGNED_CLIENT_SHA256="$unsigned"
+mv "$work/bin/codesign" "$work/bin/codesign.saved"
+refused 'a file nothing can verify' INBOX_SIGNED_CLIENT="$work/signed" INBOX_SIGNED_CLIENT_SHA256="$signed" INBOX_UNSIGNED_CLIENT_SHA256="$unsigned"
+mv "$work/bin/codesign.saved" "$work/bin/codesign"
 echo built > "$work/clients/darwin-arm64"
 run INBOX_SIGNED_CLIENT="$work/signed" INBOX_SIGNED_CLIENT_SHA256="$signed" INBOX_UNSIGNED_CLIENT_SHA256="$unsigned" >/dev/null || fail 'the signed file'
 cmp -s "$work/signed" "$work/clients/darwin-arm64" || fail 'the signed file is not in place'

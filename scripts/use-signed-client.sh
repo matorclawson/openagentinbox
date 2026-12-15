@@ -27,8 +27,8 @@ install -m 755 "$file" "$target"
 header=$(head -c 32 "$target" | od -An -tx1 | tr -d ' \n')
 # mach_header_64: magic, cputype, cpusubtype, filetype, then four more words.
 [[ ${#header} == 64 && ${header:0:16} == cffaedfe0c000001 && ${header:24:8} == 02000000 ]] || die 'it is not a complete arm64 Mach-O executable header'
-command -v codesign >/dev/null || die 'its signature cannot be verified on this host; build the signed release on macOS'
+[[ -x /usr/bin/codesign ]] || die 'its signature cannot be verified on this host; build the signed release on macOS'
 developer_id='anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "4CY8NU24K8"'
-codesign --verify --strict -R="$developer_id" "$target" || die 'its Developer ID signature does not verify'
+/usr/bin/codesign --verify --strict -R="$developer_id" "$target" || die 'its Developer ID signature does not verify'
 (cd "$clients"; for name in linux-* darwin-*; do shasum -a 256 "$name"; done > SHA256SUMS)
 echo "darwin-arm64 client replaced by the signed file $signed (built $unsigned)"
