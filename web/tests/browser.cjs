@@ -117,9 +117,12 @@ async function waitForFixture(url, instance, processError) {
     });
     await page.getByRole("button",{name:"Settings",exact:true}).click();
     const installation=page.locator(".installation");
-    await installation.getByText("Unavailable",{exact:true}).waitFor();
+    const installedRow=installation.locator("div").filter({has:page.getByText("Installed server version",{exact:true})});
+    const releaseRow=installation.locator("div").filter({has:page.getByText("Latest published release",{exact:true})});
+    await releaseRow.getByText("Unavailable",{exact:true}).waitFor();
+    await installedRow.getByText("0.14.0",{exact:true}).waitFor();
     await installation.getByRole("button",{name:"Check again"}).click();
-    await installation.getByText("v1.2.3",{exact:true}).waitFor();
+    await releaseRow.getByText("v1.2.3",{exact:true}).waitFor();
     if(releaseChecks!==2)throw Error("Release retry did not make exactly one new check");
     await page.unroute("**/api/desk/release");
     await page.getByRole("button",{name:"Agents",exact:true}).click();
