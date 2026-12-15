@@ -14,10 +14,10 @@ import (
 var errInvalid = errors.New("invalid signed checksums or asset")
 
 // VerifyAsset verifies raw Ed25519 signature over exact SHA256SUMS bytes and
-// compares one asset's contents. The caller must separately pin a trusted key,
-// bind release identity and preserve the verified bytes through installation.
-func VerifyAsset(key ed25519.PublicKey, sums, signature []byte, name string, asset io.Reader) error {
-	if len(key) != ed25519.PublicKeySize || len(signature) != ed25519.SignatureSize || len(sums) == 0 || len(sums) > 1<<20 || !safeName(name) || asset == nil {
+// compares one size-bounded asset. The caller must separately pin a trusted
+// key, bound read time, bind release identity and preserve the verified bytes.
+func VerifyAsset(key ed25519.PublicKey, sums, signature []byte, name string, asset io.Reader, maxBytes int64) error {
+	if len(key) != ed25519.PublicKeySize || len(signature) != ed25519.SignatureSize || len(sums) == 0 || len(sums) > 1<<20 || !safeName(name) || asset == nil || maxBytes < 1 || maxBytes > 4<<30 {
 		return errInvalid
 	}
 	if !ed25519.Verify(key, sums, signature) || sums[len(sums)-1] != '\n' {
@@ -46,7 +46,7 @@ func VerifyAsset(key ed25519.PublicKey, sums, signature []byte, name string, ass
 		return errInvalid
 	}
 	h := sha256.New()
-	if _, err := io.Copy(h, asset); err != nil || subtle.ConstantTimeCompare(expected, h.Sum(nil)) != 1 {
+	if n, err := io.Copy(h, io.LimitReader(asset, maxBytes+1)); err != nil || n > maxBytes || subtle.ConstantTimeCompare(expected, h.Sum(nil)) != 1 {
 		return errInvalid
 	}
 	return nil

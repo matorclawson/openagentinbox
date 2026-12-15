@@ -44,10 +44,17 @@ func TestVerifyAsset(t *testing.T) {
 			if tc.tamper {
 				sig[0] ^= 1
 			}
-			err := VerifyAsset(tc.key, sums, sig, tc.assetName, tc.data)
+			err := VerifyAsset(tc.key, sums, sig, tc.assetName, tc.data, int64(len(asset)))
 			if (err == nil) != tc.wantOK {
 				t.Fatalf("VerifyAsset returned %v", err)
 			}
 		})
+	}
+	sig := ed25519.Sign(private, []byte(line))
+	if err := VerifyAsset(public, []byte(line), sig, "release.tar", bytes.NewReader(asset), int64(len(asset)-1)); err == nil {
+		t.Fatal("oversized asset accepted")
+	}
+	if err := VerifyAsset(public, []byte(line), sig, "release.tar", bytes.NewReader(asset), 0); err == nil {
+		t.Fatal("zero size limit accepted")
 	}
 }
