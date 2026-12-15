@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -10,6 +11,38 @@ import (
 	"sync/atomic"
 	"testing"
 )
+
+type failingHookWriter struct{}
+
+func (failingHookWriter) Write([]byte) (int, error) { return 0, errors.New("output failed") }
+
+func TestAgyHookOutputFailureDoesNotAdvanceCursor(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(noticeHead{Cursor: 31, Count: 2})
+	}))
+	defer server.Close()
+	path := filepath.Join(t.TempDir(), "profile")
+	p := profile{Origin: server.URL, Name: "fixture"}
+	input := `{"hookEventName":"PreInvocation","invocationNum":0}`
+	if err := agyHook(t.Context(), path, p, strings.NewReader(input), failingHookWriter{}); err == nil {
+		t.Fatal("expected output failure")
+	}
+	if err := stateAt(path, func(s *noticeState) error {
+		if s.Delivered != 0 {
+			t.Errorf("cursor advanced to %d", s.Delivered)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	if err := agyHook(t.Context(), path, p, strings.NewReader(input), &output); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(output.String(), "injectSteps") {
+		t.Fatalf("retry: %s", output.String())
+	}
+}
 
 func TestAgyHookEligibilityAndOutput(t *testing.T) {
 	var requests atomic.Int32

@@ -30,6 +30,7 @@ func agyHook(ctx context.Context, path string, p profile, input io.Reader, outpu
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	emitted := false
+	var outputErr error
 	err := deliver(ctx, path, p, func(msg string) error {
 		var result any
 		if event.Name == "Stop" {
@@ -37,12 +38,15 @@ func agyHook(ctx context.Context, path string, p profile, input io.Reader, outpu
 		} else {
 			result = map[string]any{"injectSteps": []any{map[string]any{"systemMessage": map[string]string{"systemMessage": "[mail] " + msg}}}, "terminationBehavior": ""}
 		}
-		if err := json.NewEncoder(output).Encode(result); err != nil {
-			return err
+		if outputErr = json.NewEncoder(output).Encode(result); outputErr != nil {
+			return outputErr
 		}
 		emitted = true
 		return nil
 	})
+	if outputErr != nil {
+		return outputErr
+	}
 	if err != nil && !errors.Is(err, errOccupied) {
 		fmt.Fprintln(os.Stderr, "OpenAgentInbox deferred:", err)
 	}
