@@ -77,5 +77,5 @@ echo built > "$work/clients/darwin-arm64"
 run INBOX_SIGNED_CLIENT="$work/signed" INBOX_SIGNED_CLIENT_SHA256="$signed" INBOX_UNSIGNED_CLIENT_SHA256="$unsigned" >/dev/null || fail 'the signed file'
 cmp -s "$work/signed" "$work/clients/darwin-arm64" || fail 'the signed file is not in place'
 (cd "$work/clients" && shasum -a 256 -c SHA256SUMS >/dev/null) || fail 'the client checksums were not rewritten'
-grep -qF 'scripts/use-signed-client.sh" "$stage/dist/ui/clients"' scripts/build-release.sh || fail 'the release build does not use it'
+grep -qFx 'bash "$src/scripts/use-signed-client.sh" "$stage/dist/ui/clients"' scripts/build-release.sh || fail 'the release build does not use the captured export'
 echo 'release-signed-client: ok'
