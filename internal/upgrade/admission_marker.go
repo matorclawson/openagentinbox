@@ -1,12 +1,15 @@
 package upgrade
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
 )
 
 const admissionMarkerName = "admission-possible"
+
+var errMarkerReadback = errors.New("marker readback mismatch")
 
 // MarkAdmissionPossible durably creates a one-way marker before any public
 // route or worker may open. The root must be the exclusive, already-authorized
@@ -34,7 +37,7 @@ func MarkAdmissionPossible(root *os.Root) error {
 		var body []byte
 		body, writeErr = io.ReadAll(io.LimitReader(file, int64(len("admission-possible-v1\n")+1)))
 		if writeErr == nil && string(body) != "admission-possible-v1\n" {
-			writeErr = fmt.Errorf("marker readback mismatch")
+			writeErr = errMarkerReadback
 		}
 	}
 	closeErr := file.Close()

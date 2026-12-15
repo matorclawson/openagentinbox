@@ -93,8 +93,8 @@ func TestMarkerInjectedShortWriteRetainsMarker(t *testing.T) {
 	}
 	defer root.Close()
 	err = MarkAdmissionPossible(root)
-	if err == nil {
-		t.Fatal("malformed marker accepted")
+	if !errors.Is(err, errMarkerReadback) {
+		t.Fatalf("expected marker readback mismatch, got %v", err)
 	}
 	info, err := os.Stat(filepath.Join(dir, admissionMarkerName))
 	if err != nil || info.Size() != 17 {
