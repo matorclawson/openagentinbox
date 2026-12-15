@@ -3,6 +3,7 @@
 package upgrade
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // RLIMIT_FSIZE makes the kernel write a real prefix before refusing the rest.
@@ -44,9 +46,14 @@ func TestMarkerRealPartialWrite(t *testing.T) {
 		return
 	}
 	dir := t.TempDir()
-	cmd := exec.Command(os.Args[0], "-test.run=^TestMarkerRealPartialWrite$")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestMarkerRealPartialWrite$")
 	cmd.Env = append(os.Environ(), "OAI_PARTIAL_CHILD=1", "OAI_PARTIAL_DIR="+dir)
 	if out, err := cmd.CombinedOutput(); err != nil {
+		if ctx.Err() != nil {
+			t.Fatalf("partial-write child timed out: %v\n%s", ctx.Err(), out)
+		}
 		t.Fatalf("partial-write child: %v\n%s", err, out)
 	}
 }
