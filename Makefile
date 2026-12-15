@@ -38,6 +38,7 @@ verify-go: check-go-venue
 	bash tests/release-outdir.sh
 	bash tests/release-package.sh
 	$(PYTHON) -I tests/release-versions.py
+	bash tests/release-tag.sh
 	bash tests/build-clients-identity.sh
 	bash tests/release-signed-client.sh
 	bash tests/release-source-time.sh
