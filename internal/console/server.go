@@ -214,16 +214,7 @@ func Run() error {
 		instance = hex.EncodeToString(b[:])
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
-		var n int
-		if err := s.store.Reader().QueryRowContext(r.Context(), "SELECT count(*) FROM owner").Scan(&n); err != nil {
-			http.Error(w, "store unavailable", 503)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store")
-		json.NewEncoder(w).Encode(object{"product": "openagentinbox", "version": buildinfo.Version, "commit": buildinfo.Commit, "instance": instance, "setup": n == 0})
-	})
+	mux.HandleFunc("GET /api/health", s.health(instance))
 	s.live.draining = make(chan struct{})
 	s.routes(mux)
 	for _, route := range []string{"GET /inboxes/{seat}", "GET /inboxes/{seat}/sent", "GET /messages/{id}", "GET /agents", "GET /activity", "GET /compose", "GET /mail-setup", "GET /settings", "GET /inboxes/{seat}/threads/{root}", "GET /inboxes/{seat}/threads/{root}/timeline"} {
@@ -270,6 +261,18 @@ func Run() error {
 		return nil
 	}
 	return e
+}
+func (s *server) health(instance string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var n int
+		if err := s.store.Reader().QueryRowContext(r.Context(), "SELECT count(*) FROM owner").Scan(&n); err != nil {
+			http.Error(w, "store unavailable", 503)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		json.NewEncoder(w).Encode(object{"product": "openagentinbox", "version": buildinfo.Version, "commit": buildinfo.Commit, "instance": instance, "setup": n == 0})
+	}
 }
 func (s *server) routes(m *http.ServeMux) {
 	add := func(route string, h handler) {
