@@ -37,6 +37,26 @@ func VerifyAssetTo(key ed25519.PublicKey, sums, signature []byte, name string, a
 	return VerifyAsset(key, sums, signature, name, io.TeeReader(asset, fullWriter{staged}), maxBytes)
 }
 
+// VerifyStagedAsset rereads the actual staged bytes from the beginning and
+// rewinds on success. The caller must sync first, bound read time, ensure an
+// exclusive trusted descriptor and preserve that identity until use. This
+// function cannot prevent another writer from changing the object later.
+func VerifyStagedAsset(key ed25519.PublicKey, sums, signature []byte, name string, staged io.ReadSeeker, maxBytes int64) error {
+	if staged == nil {
+		return errInvalid
+	}
+	if _, err := staged.Seek(0, io.SeekStart); err != nil {
+		return errInvalid
+	}
+	if err := VerifyAsset(key, sums, signature, name, staged, maxBytes); err != nil {
+		return err
+	}
+	if _, err := staged.Seek(0, io.SeekStart); err != nil {
+		return errInvalid
+	}
+	return nil
+}
+
 // VerifyAsset verifies raw Ed25519 signature over exact SHA256SUMS bytes and
 // compares one size-bounded asset. The caller must separately pin a trusted
 // key, bound read time, bind release identity and preserve the verified bytes.

@@ -18,6 +18,10 @@ type shortWriter struct{}
 
 func (shortWriter) Write(p []byte) (int, error) { return len(p) / 2, nil }
 
+type badSeeker struct{ io.Reader }
+
+func (badSeeker) Seek(int64, int) (int64, error) { return 0, io.ErrUnexpectedEOF }
+
 func TestVerifyAsset(t *testing.T) {
 	private := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
 	public := private.Public().(ed25519.PublicKey)
@@ -103,5 +107,28 @@ func TestVerifyAssetToStagesVerifiedBytes(t *testing.T) {
 	limit := int64(len(asset) - 1)
 	if err := VerifyAssetTo(public, sums, sig, "release.tar", bytes.NewReader(asset), &staged, limit); err == nil || int64(staged.Len()) != limit+1 {
 		t.Fatalf("overflow probe: err=%v staged=%d", err, staged.Len())
+	}
+}
+
+func TestVerifyStagedAssetReadback(t *testing.T) {
+	key := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+	public := key.Public().(ed25519.PublicKey)
+	asset := []byte("verified contents")
+	digest := sha256.Sum256(asset)
+	sums := []byte(fmt.Sprintf("%x  release.tar\n", digest))
+	sig := ed25519.Sign(key, sums)
+	staged := bytes.NewReader(asset)
+	_, _ = staged.Seek(4, io.SeekStart)
+	if err := VerifyStagedAsset(public, sums, sig, "release.tar", staged, int64(len(asset))); err != nil {
+		t.Fatal(err)
+	}
+	if pos, _ := staged.Seek(0, io.SeekCurrent); pos != 0 {
+		t.Fatalf("success did not rewind: %d", pos)
+	}
+	if err := VerifyStagedAsset(public, sums, sig, "release.tar", bytes.NewReader([]byte("corrupted")), int64(len(asset))); err == nil {
+		t.Fatal("corrupted readback accepted")
+	}
+	if err := VerifyStagedAsset(public, sums, sig, "release.tar", badSeeker{bytes.NewReader(asset)}, int64(len(asset))); err == nil {
+		t.Fatal("seek failure accepted")
 	}
 }
