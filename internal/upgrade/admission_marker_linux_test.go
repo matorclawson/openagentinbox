@@ -3,6 +3,8 @@
 package upgrade
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -22,8 +24,8 @@ func TestMarkerRefusesUnwritableAttemptDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.Chmod(dir, 0700)
-	if err := MarkAdmissionPossible(root); err == nil {
-		t.Fatal("unwritable directory accepted")
+	if err := MarkAdmissionPossible(root); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("expected permission error, got %v", err)
 	}
 	if _, err := os.Lstat(filepath.Join(dir, admissionMarkerName)); !os.IsNotExist(err) {
 		t.Fatalf("unexpected marker: %v", err)
