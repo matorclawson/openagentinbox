@@ -43,6 +43,13 @@ echo built > "$work/clients/darwin-arm64"
 { printf '\317\372\355\376\014\000\000\001\000\000\000\000\006\000\000\000'; printf '\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000'; } > "$work/dylib"
 refused 'Mach-O dylib' INBOX_SIGNED_CLIENT="$work/dylib" INBOX_SIGNED_CLIENT_SHA256="$(digest "$work/dylib")" INBOX_UNSIGNED_CLIENT_SHA256="$unsigned"
 echo built > "$work/clients/darwin-arm64"
+{ printf '\317\372\355\376\007\000\000\001\000\000\000\000\002\000\000\000'; printf '\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000'; } > "$work/x86"
+refused 'Mach-O x86_64 executable' INBOX_SIGNED_CLIENT="$work/x86" INBOX_SIGNED_CLIENT_SHA256="$(digest "$work/x86")" INBOX_UNSIGNED_CLIENT_SHA256="$unsigned"
+echo built > "$work/clients/darwin-arm64"
+header | head -c 31 > "$work/short-header"
+refused '31-byte Mach-O header' INBOX_SIGNED_CLIENT="$work/short-header" INBOX_SIGNED_CLIENT_SHA256="$(digest "$work/short-header")" INBOX_UNSIGNED_CLIENT_SHA256="$unsigned"
+[[ ! -e $work/asked ]] || fail 'verified a rejected Mach-O header'
+echo built > "$work/clients/darwin-arm64"
 : > "$work/bad"
 refused 'a signature that does not verify' INBOX_SIGNED_CLIENT="$work/signed" INBOX_SIGNED_CLIENT_SHA256="$signed" INBOX_UNSIGNED_CLIENT_SHA256="$unsigned"
 grep -qF -- '--verify --strict -R=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6]' "$work/asked" || fail 'a Developer ID signature was not required'
