@@ -107,6 +107,21 @@ async function waitForFixture(url, instance, processError) {
       .fill("disposable-test-only");
     await page.getByRole("button", { name: "Create account" }).click();
     await page.getByRole("button", { name: "Add your first agent" }).waitFor();
+    // Discovery can fail independently of the running server; a retry shows
+    // the newly fetched tag without requiring the real GitHub service.
+    let releaseChecks=0;
+    await page.route("**/api/desk/release", route => {
+      releaseChecks++;
+      return releaseChecks===1 ? route.fulfill({status:503,json:{error:"Release check unavailable"}})
+        : route.fulfill({json:{latest:"v1.2.3"}});
+    });
+    await page.getByRole("button",{name:"Settings",exact:true}).click();
+    const installation=page.locator(".installation");
+    await installation.getByText("Unavailable",{exact:true}).waitFor();
+    await installation.getByRole("button",{name:"Check again"}).click();
+    await installation.getByText("v1.2.3",{exact:true}).waitFor();
+    if(releaseChecks!==2)throw Error("Release retry did not make exactly one new check");
+    await page.unroute("**/api/desk/release");
     await page.getByRole("button",{name:"Agents",exact:true}).click();
     // Agents is three pages: the list, adding, and settings.
     const agentsTab=name=>page.getByRole("navigation",{name:"Agent pages"}).getByRole("link",{name}).click();
