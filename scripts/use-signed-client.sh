@@ -13,6 +13,9 @@ clients=${1:?usage: use-signed-client.sh CLIENTSDIR}
 file=${INBOX_SIGNED_CLIENT:-}; signed=${INBOX_SIGNED_CLIENT_SHA256:-}; unsigned=${INBOX_UNSIGNED_CLIENT_SHA256:-}
 [[ -n $file$signed$unsigned ]] || exit 0
 [[ -n $file && -n $signed && -n $unsigned ]] || die 'set INBOX_SIGNED_CLIENT, INBOX_SIGNED_CLIENT_SHA256 and INBOX_UNSIGNED_CLIENT_SHA256 together'
+# Do not resolve packaging tools through the invoking environment.
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
 digest(){ shasum -a 256 < "$1" | cut -d' ' -f1; }
 target=$clients/darwin-arm64
 [[ -f $target ]] || die "$target was not built"

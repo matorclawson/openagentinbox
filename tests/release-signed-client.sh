@@ -26,10 +26,14 @@ run(){ env -u INBOX_SIGNED_CLIENT -u INBOX_SIGNED_CLIENT_SHA256 -u INBOX_UNSIGNE
 state(){ (cd "$work/clients"; cat darwin-arm64 SHA256SUMS); }
 before=$(state)
 # A hostile PATH must not redirect the unmodified production script to the fake verifier.
+printf '#!/bin/sh\necho called > "%s/tool-called"\nexit 1\n' "$work" > "$work/bin/shasum"
+chmod 755 "$work/bin/shasum"
 if env PATH="$work/bin:$PATH" INBOX_SIGNED_CLIENT="$work/signed" INBOX_SIGNED_CLIENT_SHA256="$signed" INBOX_UNSIGNED_CLIENT_SHA256="$unsigned" bash scripts/use-signed-client.sh "$work/clients" >/dev/null 2>&1; then
   fail 'unmodified script accepted synthetic file'
 fi
 [[ ! -e $work/asked ]] || fail 'unmodified script invoked PATH verifier'
+[[ ! -e $work/tool-called ]] || fail 'unmodified script invoked PATH digest tool'
+rm "$work/bin/shasum"
 echo built > "$work/clients/darwin-arm64"
 run >/dev/null || fail 'nothing asked for'
 refused(){ local why=$1; shift; ! run "$@" >/dev/null 2>&1 || fail "accepted: $why"; }
