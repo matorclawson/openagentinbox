@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -16,6 +17,22 @@ import (
 type failingHookWriter struct{}
 
 func (failingHookWriter) Write([]byte) (int, error) { return 0, errors.New("output failed") }
+
+func TestAgyHookCommandShellQuoting(t *testing.T) {
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "fixture ' executable")
+	path := filepath.Join(dir, "profile ' $(false)")
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\nprintf '%s\\n' \"$OPENAGENTINBOX_PROFILE\" \"$@\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	output, err := exec.Command("sh", "-c", agyHookCommand(exe, path)).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := path + "\nnotify\nhook\n--harness\nagy\n"; string(output) != want {
+		t.Fatalf("command output = %q, want %q", output, want)
+	}
+}
 
 func TestAgyHooksConfig(t *testing.T) {
 	path := "/fixture path/seat's profile"

@@ -122,6 +122,10 @@ func head(ctx context.Context, p profile, after int64) (noticeHead, error) {
 }
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
 
+func agyHookCommand(exe, path string) string {
+	return "OPENAGENTINBOX_PROFILE=" + shellQuote(path) + " " + shellQuote(exe) + " notify hook --harness agy"
+}
+
 var plainPath = regexp.MustCompile("^[A-Za-z0-9._/-]+$")
 
 // clientCommand is how a notice names the running client. A harness may run the
@@ -488,7 +492,7 @@ func notifications(ctx context.Context, path string, p profile, a []string) erro
 		}
 		cmd := "OPENAGENTINBOX_PROFILE=" + shellQuote(path) + " " + shellQuote(exe) + " notify hook"
 		if agy {
-			cmd += " --harness agy"
+			cmd = agyHookCommand(exe, path)
 			handlers := []any{map[string]any{"type": "command", "command": cmd, "timeout": 5}}
 			return json.NewEncoder(os.Stdout).Encode(map[string]any{"openagentinbox": map[string]any{"PreInvocation": handlers, "Stop": handlers}})
 		}
