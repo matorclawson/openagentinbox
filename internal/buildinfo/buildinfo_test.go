@@ -1,9 +1,20 @@
 package buildinfo
 
 import (
+	"os"
 	"runtime"
 	"testing"
 )
+
+func TestLinkerIdentity(t *testing.T) {
+	wantVersion, wantCommit := os.Getenv("TEST_BUILD_VERSION"), os.Getenv("TEST_BUILD_COMMIT")
+	if wantVersion == "" || wantCommit == "" {
+		t.Skip("linker identity expectations not supplied")
+	}
+	if Version != wantVersion || Commit != wantCommit {
+		t.Fatalf("embedded identity = %q %q, want %q %q", Version, Commit, wantVersion, wantCommit)
+	}
+}
 
 func TestStringUsesEmbeddedIdentity(t *testing.T) {
 	oldVersion, oldCommit := Version, Commit
