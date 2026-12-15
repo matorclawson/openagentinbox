@@ -17,6 +17,8 @@ if bash "$verify" "$work/binary" openagentinboxd 1.2.4 "$commit" linux/arm64 >/d
 if bash "$verify" "$work/binary" openagentinboxd 1.2.3 1123456789abcdef0123456789abcdef01234567 linux/arm64 >/dev/null 2>&1; then exit 1; fi
 if bash "$verify" "$work/binary" openagentinboxd 1.2.3 "$commit" linux/amd64 >/dev/null 2>&1; then exit 1; fi
 if bash "$verify" "$work/binary" openagentinbox-client 1.2.3 "$commit" linux/arm64 >/dev/null 2>&1; then exit 1; fi
+# A bare name would be checked relative to cwd but invoked through PATH.
+if (cd "$work" && PATH="$work:$PATH" bash "$verify" binary openagentinboxd 1.2.3 "$commit" linux/arm64 >/dev/null 2>&1); then exit 1; fi
 ln -s "$work/binary" "$work/link"
 if bash "$verify" "$work/link" openagentinboxd 1.2.3 "$commit" linux/arm64 >/dev/null 2>&1; then exit 1; fi
 echo 'verify-binary-identity: ok'
