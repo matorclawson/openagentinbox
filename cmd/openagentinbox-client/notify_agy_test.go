@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -16,6 +17,52 @@ type failingHookWriter struct{}
 
 func (failingHookWriter) Write([]byte) (int, error) { return 0, errors.New("output failed") }
 
+func TestAgyHooksConfig(t *testing.T) {
+	path := "/fixture path/seat's profile"
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stdout
+	os.Stdout = writer
+	err = notifications(t.Context(), path, profile{}, []string{"hooks-config", "--harness", "agy"})
+	os.Stdout = old
+	writer.Close()
+	defer reader.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config map[string]struct {
+		PreInvocation []struct {
+			Type    string `json:"type"`
+			Command string `json:"command"`
+			Timeout int    `json:"timeout"`
+		} `json:"PreInvocation"`
+		Stop []struct {
+			Type    string `json:"type"`
+			Command string `json:"command"`
+			Timeout int    `json:"timeout"`
+		} `json:"Stop"`
+	}
+	decoder := json.NewDecoder(reader)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&config); err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "OPENAGENTINBOX_PROFILE=" + shellQuote(path) + " " + shellQuote(exe) + " notify hook --harness agy"
+	hook, ok := config["openagentinbox"]
+	if !ok || len(config) != 1 || len(hook.PreInvocation) != 1 || len(hook.Stop) != 1 {
+		t.Fatalf("unexpected config: %+v", config)
+	}
+	if hook.PreInvocation[0].Type != "command" || hook.PreInvocation[0].Command != want || hook.PreInvocation[0].Timeout != 5 || hook.Stop[0] != hook.PreInvocation[0] {
+		t.Fatalf("unexpected handlers: %+v", hook)
+	}
+}
+
 func TestAgyHookRejectsInvalidInputBeforeDelivery(t *testing.T) {
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -24,10 +71,10 @@ func TestAgyHookRejectsInvalidInputBeforeDelivery(t *testing.T) {
 	defer server.Close()
 	valid := `{"hookEventName":"PreInvocation","invocationNum":0}`
 	for name, input := range map[string]string{
-		"trailing object": valid + `{}`,
+		"trailing object":  valid + `{}`,
 		"trailing garbage": valid + `x`,
-		"oversized": valid + strings.Repeat(" ", 4<<20),
-		"truncated": `{"hookEventName":`,
+		"oversized":        valid + strings.Repeat(" ", 4<<20),
+		"truncated":        `{"hookEventName":`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "profile")
