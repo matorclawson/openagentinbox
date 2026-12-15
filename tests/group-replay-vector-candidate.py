@@ -37,7 +37,18 @@ def main():
     )
     if candidate(string_list([])) != expected_bytes:
         raise AssertionError("empty-list bytes differ")
-    print("three candidate replay vectors match")
+    # Literal expected bytes check UTF-8 byte lengths and preserve array order.
+    components = (
+        (string("\u00e9"), "0300000002c3a9"),
+        (string("e\u0301"), "030000000365cc81"),
+        (string("\U0001f600"), "0300000004f09f9880"),
+        (string_list(["a", "b"]), "0400000002030000000161030000000162"),
+        (string_list(["b", "a"]), "0400000002030000000162030000000161"),
+    )
+    for actual, expected_hex in components:
+        if actual != bytes.fromhex(expected_hex):
+            raise AssertionError((actual.hex(), expected_hex))
+    print("three candidate replay vectors and five components match")
 
 
 if __name__ == "__main__":
