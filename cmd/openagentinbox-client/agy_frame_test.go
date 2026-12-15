@@ -7,7 +7,9 @@ func TestAgyIdleInput(t *testing.T) {
 		name, screen, want string
 		fail               bool
 	}{
-		{"empty", "old\n> old history\n───\n\x1b[94m>\x1b[39m \n───\n? for shortcuts", "", false},
+		{"empty", "old\n> old history\n───\n\x1b[94m>\x1b[39m\n───\n? for shortcuts", "", false},
+		{"space after prompt", "───\n> \n───\n? for shortcuts", "", true},
+		{"nonbreaking space after prompt", "───\n> \n───\n? for shortcuts", "", true},
 		{"typed", "───\n> human draft\n───\n? for shortcuts", "human draft", false},
 		{"task tray deferred", "───\n>\n───\n● [12:00:00] task running\n? for shortcuts", "", true},
 		{"permission overlay", "───\n>\n───\nPermission required: Allow?\n? for shortcuts", "", true},

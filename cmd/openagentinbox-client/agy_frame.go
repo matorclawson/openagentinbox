@@ -4,6 +4,7 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 // agyIdleInput recognizes a single visible idle input frame. It does not send
@@ -64,14 +65,18 @@ func agyIdleInput(screen string) (string, error) {
 	var prompt string
 	found := false
 	for _, line := range lines[start+1 : end] {
-		line = strings.TrimSpace(line)
+		line = strings.TrimLeftFunc(line, unicode.IsSpace)
 		if strings.HasPrefix(line, ">") {
 			if found {
 				return "", errors.New("multiple prompts")
 			}
 			found = true
-			prompt = strings.TrimSpace(strings.TrimPrefix(line, ">"))
-		} else if line != "" {
+			raw := strings.TrimPrefix(line, ">")
+			prompt = strings.TrimSpace(raw)
+			if raw != "" && prompt == "" {
+				return "", errors.New("ambiguous whitespace after prompt")
+			}
+		} else if strings.TrimSpace(line) != "" {
 			return "", errors.New("ambiguous frame")
 		}
 	}
