@@ -34,8 +34,12 @@ func TestMarkerRealPartialWrite(t *testing.T) {
 		if err != nil || string(body) != "admis" {
 			t.Fatalf("partial marker = %q, %v", body, err)
 		}
-		if err := MarkAdmissionPossible(root); err == nil {
-			t.Fatal("partial marker was reused")
+		if err := MarkAdmissionPossible(root); !errors.Is(err, fs.ErrExist) {
+			t.Fatalf("expected existing marker refusal, got %v", err)
+		}
+		body, err = os.ReadFile(filepath.Join(dir, admissionMarkerName))
+		if err != nil || string(body) != "admis" {
+			t.Fatalf("marker after retry = %q, %v", body, err)
 		}
 		return
 	}
