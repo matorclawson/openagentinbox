@@ -32,12 +32,12 @@ async function waitForFixture(url, instance, processError) {
     if (response) {
       if (!response.ok) throw Error("Browser fixture health returned HTTP " + response.status);
       const health = await response.json();
-      if (health.product !== "openagentinbox" || health.instance !== instance || health.setup !== true) {
+      if (health.product !== "openagentinbox" || health.instance !== instance || health.setup !== true || typeof health.version !== "string" || !health.version) {
         throw Error("Browser fixture listener identity or fresh setup state did not match");
       }
       const exitError = processError();
       if (exitError) throw exitError;
-      return;
+      return health.version;
     }
     await delay(100);
   }
@@ -74,7 +74,7 @@ async function waitForFixture(url, instance, processError) {
     });
     closed = new Promise(resolve => proc.once("close", resolve));
     proc.once("error", error => { spawnError = error; });
-    await waitForFixture(url, instance, () => {
+    const fixtureVersion=await waitForFixture(url, instance, () => {
       if (spawnError) return spawnError;
       if (proc.exitCode !== null || proc.signalCode !== null) {
         return Error("Browser fixture daemon exited: " + (proc.exitCode ?? proc.signalCode));
@@ -120,7 +120,7 @@ async function waitForFixture(url, instance, processError) {
     const installedRow=installation.locator("div").filter({has:page.getByText("Installed server version",{exact:true})});
     const releaseRow=installation.locator("div").filter({has:page.getByText("Latest published release",{exact:true})});
     await releaseRow.getByText("Unavailable",{exact:true}).waitFor();
-    await installedRow.getByText("0.14.0",{exact:true}).waitFor();
+    await installedRow.getByText(fixtureVersion,{exact:true}).waitFor();
     await installation.getByRole("button",{name:"Check again"}).click();
     await releaseRow.getByText("v1.2.3",{exact:true}).waitFor();
     if(releaseChecks!==2)throw Error("Release retry did not make exactly one new check");
