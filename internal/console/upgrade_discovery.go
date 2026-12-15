@@ -37,17 +37,21 @@ func latestRelease(ctx context.Context, client *http.Client) (string, error) {
 	}
 	var release struct {
 		Tag        string `json:"tag_name"`
-		Draft      bool   `json:"draft"`
-		Prerelease bool   `json:"prerelease"`
+		Draft      *bool  `json:"draft"`
+		Prerelease *bool  `json:"prerelease"`
 	}
-	if json.Unmarshal(b, &release) != nil || release.Draft || release.Prerelease || len(release.Tag) > 64 || !releaseTag.MatchString(release.Tag) {
+	if json.Unmarshal(b, &release) != nil || release.Draft == nil || *release.Draft || release.Prerelease == nil || *release.Prerelease || len(release.Tag) > 64 || !releaseTag.MatchString(release.Tag) {
 		return "", errors.New("invalid release response")
 	}
 	return release.Tag, nil
 }
 
+func discoveryClient() *http.Client {
+	return &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
 func (s *server) releaseDiscovery(_ http.ResponseWriter, r *http.Request) (any, error) {
-	client := &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := discoveryClient()
 	tag, err := latestRelease(r.Context(), client)
 	if err != nil {
 		return nil, failure{503, "Release check unavailable"}

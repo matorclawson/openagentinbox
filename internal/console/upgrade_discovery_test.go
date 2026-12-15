@@ -19,10 +19,12 @@ func TestLatestRelease(t *testing.T) {
 		status           int
 	}{
 		{"stable", `{"tag_name":"v1.2.3","draft":false,"prerelease":false}`, "v1.2.3", 200},
-		{"prerelease", `{"tag_name":"v1.2.3","prerelease":true}`, "", 200},
-		{"draft", `{"tag_name":"v1.2.3","draft":true}`, "", 200},
-		{"invalid tag", `{"tag_name":"v1.2.3/../../x"}`, "", 200},
-		{"leading zero", `{"tag_name":"v01.2.3"}`, "", 200},
+		{"prerelease", `{"tag_name":"v1.2.3","draft":false,"prerelease":true}`, "", 200},
+		{"draft", `{"tag_name":"v1.2.3","draft":true,"prerelease":false}`, "", 200},
+		{"missing flags", `{"tag_name":"v1.2.3"}`, "", 200},
+		{"null flags", `{"tag_name":"v1.2.3","draft":null,"prerelease":false}`, "", 200},
+		{"invalid tag", `{"tag_name":"v1.2.3/../../x","draft":false,"prerelease":false}`, "", 200},
+		{"leading zero", `{"tag_name":"v01.2.3","draft":false,"prerelease":false}`, "", 200},
 		{"oversize", strings.Repeat(" ", 65537), "", 200},
 		{"redirect", ``, "", 302},
 	} {
@@ -38,6 +40,20 @@ func TestLatestRelease(t *testing.T) {
 				t.Fatalf("got %q, %v", got, err)
 			}
 		})
+	}
+}
+
+func TestReleaseDiscoveryDoesNotFollowRedirect(t *testing.T) {
+	client := discoveryClient()
+	calls := 0
+	client.Transport = releaseRoundTrip(func(r *http.Request) (*http.Response, error) {
+		calls++
+		h := make(http.Header)
+		h.Set("Location", "https://example.invalid/redirected")
+		return &http.Response{StatusCode: http.StatusFound, Header: h, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+	})
+	if _, err := latestRelease(context.Background(), client); err == nil || calls != 1 {
+		t.Fatalf("redirect: calls=%d err=%v", calls, err)
 	}
 }
 
