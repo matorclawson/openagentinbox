@@ -3,6 +3,8 @@ package upgrade
 import "testing"
 
 func TestMayRestoreSnapshotRequiresVerifiedPreAdmissionHold(t *testing.T) {
+	binding := RecoveryBinding{Epoch: 1}
+	binding.Attempt[0], binding.Store[0] = 1, 2
 	for _, tc := range []struct {
 		name  string
 		state AdmissionState
@@ -18,8 +20,8 @@ func TestMayRestoreSnapshotRequiresVerifiedPreAdmissionHold(t *testing.T) {
 		{"unrecognized state", AdmissionState(255), true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := MayRestoreSnapshot(tc.state, tc.hold); got != tc.want {
-				t.Fatalf("MayRestoreSnapshot(%d, %t) = %t, want %t", tc.state, tc.hold, got, tc.want)
+			if got := MayRestoreBoundSnapshot(tc.state, binding, binding, tc.hold); got != tc.want {
+				t.Fatalf("MayRestoreBoundSnapshot(%d, %t) = %t, want %t", tc.state, tc.hold, got, tc.want)
 			}
 		})
 	}

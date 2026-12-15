@@ -10,14 +10,6 @@ const (
 	AdmissionPossible
 )
 
-// MayRestoreSnapshot permits restoration only before admission, when a live,
-// independently verified hold excludes every ingress, egress and stale opener.
-// Callers must bind both observations to the same attempt and store, and hold
-// that exclusion through restoration. This function does not establish a hold.
-func MayRestoreSnapshot(state AdmissionState, holdVerified bool) bool {
-	return state == AdmissionHeld && holdVerified
-}
-
 // RecoveryBinding is an opaque identity supplied by an independently trusted
 // authority. Equality does not authenticate the source or establish a hold.
 type RecoveryBinding struct {
@@ -34,5 +26,5 @@ func MayRestoreBoundSnapshot(state AdmissionState, durable, live RecoveryBinding
 	if durable.Attempt == zero || durable.Store == zero || durable.Epoch == 0 || durable != live {
 		return false
 	}
-	return MayRestoreSnapshot(state, holdVerified)
+	return state == AdmissionHeld && holdVerified
 }
