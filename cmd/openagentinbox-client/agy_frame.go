@@ -14,6 +14,11 @@ func agyIdleInput(screen string) (string, error) {
 	}
 	ansi := regexp.MustCompile(`\x1b\[[0-9;]*m`)
 	screen = strings.ReplaceAll(ansi.ReplaceAllString(screen, ""), "\u00a0", " ")
+	for _, r := range screen {
+		if (r < 0x20 && r != '\n') || (r >= 0x7f && r <= 0x9f) {
+			return "", errors.New("unsupported control character")
+		}
+	}
 	lines := strings.Split(screen, "\n")
 	footer := -1
 	for i, line := range lines {
@@ -22,16 +27,28 @@ func agyIdleInput(screen string) (string, error) {
 			return "", errors.New("busy or blocked")
 		}
 		if strings.Contains(line, "? for shortcuts") {
+			if line != "? for shortcuts" || footer >= 0 {
+				return "", errors.New("ambiguous footer")
+			}
 			footer = i
 		}
 	}
 	if footer < 0 {
 		return "", errors.New("missing idle footer")
 	}
+	for _, line := range lines[footer+1:] {
+		if strings.TrimSpace(line) != "" {
+			return "", errors.New("content after footer")
+		}
+	}
 	// Only the two nearest frame dividers before the footer may delimit input.
 	var dividers []int
 	for i := 0; i < footer; i++ {
-		if strings.HasPrefix(strings.TrimSpace(lines[i]), "───") {
+		line := strings.TrimSpace(lines[i])
+		if strings.HasPrefix(line, "───") {
+			if strings.Trim(line, "─") != "" {
+				return "", errors.New("malformed divider")
+			}
 			dividers = append(dividers, i)
 		}
 	}
@@ -39,6 +56,11 @@ func agyIdleInput(screen string) (string, error) {
 		return "", errors.New("missing frame")
 	}
 	start, end := dividers[len(dividers)-2], dividers[len(dividers)-1]
+	for _, line := range lines[end+1 : footer] {
+		if strings.TrimSpace(line) != "" {
+			return "", errors.New("unsupported content before footer")
+		}
+	}
 	var prompt string
 	found := false
 	for _, line := range lines[start+1 : end] {
