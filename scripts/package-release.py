@@ -66,11 +66,13 @@ def installer(stage, out, version, epoch):
     return path
 
 
-def wheel(repo, out, epoch):
+def wheel(repo, out, epoch, expected_version):
     src = os.path.join(repo, "integrations", "python")
     meta = open(os.path.join(src, "pyproject.toml")).read()
     field = lambda k: re.search(r'^%s\s*=\s*"([^"]*)"' % k, meta, re.M).group(1)
     name, ver, summary, req = field("name"), field("version"), field("description"), field("requires-python")
+    if ver != expected_version:
+        sys.exit("Python package version %s does not match release version %s" % (ver, expected_version))
     dist = "%s-%s.dist-info" % (name, ver)
     files = {}
     pkg = os.path.join(src, name)
@@ -105,5 +107,5 @@ if __name__ == "__main__":
         sys.exit(__doc__)
     stage, out, version, epoch = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
     repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    print(wheel(repo, out, epoch, version))
     print(installer(stage, out, version, epoch))
-    print(wheel(repo, out, epoch))

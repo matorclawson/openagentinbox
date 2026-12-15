@@ -10,6 +10,7 @@ work=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf -- "$work"' EXIT
 fail(){ echo "FAIL: $*" >&2; exit 1; }
 epoch=1700000000
+version=$(tr -d '[:space:]' < VERSION)
 stage(){ # stage DIR REVERSE UMASK TOUCHTIME
   local d=$1 order=$2 mask=$3 when=$4 f
   local files=(install-openagentinbox.sh scripts/build-console-release.sh web/deploy/install-native.sh dist/linux-arm64/openagentinboxd dist/ui/index.html dist/ui/_next/static/a.js dist/ui/clients/linux-arm64)
@@ -27,18 +28,21 @@ stage(){ # stage DIR REVERSE UMASK TOUCHTIME
 stage "$work/s1" forward 022 202001010000
 stage "$work/s2" reverse 077 202506151230
 mkdir "$work/o1" "$work/o2"
-python3 -I scripts/package-release.py "$work/s1" "$work/o1" 9.9.9 "$epoch" >/dev/null
-python3 -I scripts/package-release.py "$work/s2" "$work/o2" 9.9.9 "$epoch" >/dev/null
-for f in openagentinbox-install-9.9.9.sh openagentinbox-0.1.0-py3-none-any.whl; do
+python3 -I scripts/package-release.py "$work/s1" "$work/o1" "$version" "$epoch" >/dev/null
+python3 -I scripts/package-release.py "$work/s2" "$work/o2" "$version" "$epoch" >/dev/null
+for f in "openagentinbox-install-$version.sh" "openagentinbox-$version-py3-none-any.whl"; do
   [[ -f $work/o1/$f && -f $work/o2/$f ]] || fail "$f was not written"
   cmp -s "$work/o1/$f" "$work/o2/$f" || fail "$f differs between two packagings of the same files"
 done
 # A change in the epoch must change the output, so the comparison above is not vacuous.
 mkdir "$work/o3"
-python3 -I scripts/package-release.py "$work/s1" "$work/o3" 9.9.9 $((epoch + 2)) >/dev/null
-! cmp -s "$work/o1/openagentinbox-install-9.9.9.sh" "$work/o3/openagentinbox-install-9.9.9.sh" || fail 'the epoch does not reach the installer'
+python3 -I scripts/package-release.py "$work/s1" "$work/o3" "$version" $((epoch + 2)) >/dev/null
+! cmp -s "$work/o1/openagentinbox-install-$version.sh" "$work/o3/openagentinbox-install-$version.sh" || fail 'the epoch does not reach the installer'
+mkdir "$work/mismatch"
+if python3 -I scripts/package-release.py "$work/s1" "$work/mismatch" 999.999.999 "$epoch" >/dev/null 2>&1; then fail 'mismatched package version accepted'; fi
+[[ -z $(ls -A "$work/mismatch") ]] || fail 'mismatch left release artifacts'
 # The payload lists sorted names with root ownership and fixed times.
-sed -n '/^base64 -d <<.INBOX_PAYLOAD./,/^INBOX_PAYLOAD$/p' "$work/o1/openagentinbox-install-9.9.9.sh" | sed '1d;$d' | base64 -d > "$work/payload.tgz"
+sed -n '/^base64 -d <<.INBOX_PAYLOAD./,/^INBOX_PAYLOAD$/p' "$work/o1/openagentinbox-install-$version.sh" | sed '1d;$d' | base64 -d > "$work/payload.tgz"
 python3 -I - "$work/payload.tgz" "$epoch" <<'PYEOF'
 import sys, tarfile
 t = tarfile.open(sys.argv[1])
