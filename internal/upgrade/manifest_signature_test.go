@@ -56,3 +56,16 @@ func TestManifestSignatureOpenSSLVector(t *testing.T) {
 		t.Fatal("changed vector accepted")
 	}
 }
+
+func TestManifestSignatureSizeBoundary(t *testing.T) {
+	key := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+	public := key.Public().(ed25519.PublicKey)
+	for _, size := range []int{1 << 20, 1<<20 + 1} {
+		raw := bytes.Repeat([]byte{'a'}, size)
+		message := append([]byte("zeo.release-manifest/v1\x00"), raw...)
+		sig := ed25519.Sign(key, message)
+		if got, want := VerifyManifestSignature(public, raw, sig), size == 1<<20; got != want {
+			t.Fatalf("size %d: got %v, want %v", size, got, want)
+		}
+	}
+}
