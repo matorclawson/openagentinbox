@@ -53,6 +53,9 @@ mkdir -p "$src" "$stage/dist" "$stage/scripts" "$stage/web"
 git archive --format=tar "$commit" > "$work/source.tar"
 tar -x -C "$src" -f "$work/source.tar"
 version=$(tr -d '[:space:]' < "$src/VERSION")
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]] || { echo 'invalid release version' >&2; exit 2; }
+export INBOX_RELEASE_VERSION=$version INBOX_RELEASE_COMMIT=$commit
+ldflags="-s -w -buildid= -X github.com/rodriveracom/openagentinbox/internal/buildinfo.Version=$version -X github.com/rodriveracom/openagentinbox/internal/buildinfo.Commit=$commit"
 echo "building $version from commit $commit tree $tree"
 echo "go: $(go version)"
 echo "node: $(node --version) npm: $(npm --version) python: $(python3 --version 2>&1)"
@@ -63,7 +66,7 @@ bash scripts/build-clients.sh "$stage/dist/ui"
 bash "$repo/scripts/use-signed-client.sh" "$stage/dist/ui/clients"
 for target in linux-arm64 linux-amd64 darwin-arm64; do
   mkdir -p "$stage/dist/$target"
-  GOOS=${target%-*} GOARCH=${target#*-} go build -trimpath -ldflags='-s -w -buildid=' -o "$stage/dist/$target/openagentinboxd" ./cmd/openagentinboxd
+  GOOS=${target%-*} GOARCH=${target#*-} go build -trimpath -ldflags="$ldflags" -o "$stage/dist/$target/openagentinboxd" ./cmd/openagentinboxd
 done
 install -m 755 install-openagentinbox.sh "$stage/install-openagentinbox.sh"
 install -m 755 scripts/build-console-release.sh "$stage/scripts/build-console-release.sh"

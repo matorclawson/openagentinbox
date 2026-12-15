@@ -25,6 +25,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/rodriveracom/openagentinbox/internal/buildinfo"
 	"github.com/rodriveracom/openagentinbox/internal/deliverystore"
 	"golang.org/x/crypto/scrypt"
 )
@@ -221,7 +222,7 @@ func Run() error {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
-		json.NewEncoder(w).Encode(object{"product": "openagentinbox", "version": "0.14.0", "instance": instance, "setup": n == 0})
+		json.NewEncoder(w).Encode(object{"product": "openagentinbox", "version": buildinfo.Version, "commit": buildinfo.Commit, "instance": instance, "setup": n == 0})
 	})
 	s.live.draining = make(chan struct{})
 	s.routes(mux)

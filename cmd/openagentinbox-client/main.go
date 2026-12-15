@@ -23,6 +23,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/rodriveracom/openagentinbox/internal/buildinfo"
 )
 
 type profile struct {
@@ -237,8 +239,8 @@ func watch(ctx context.Context, path string, p profile) error {
 const usage = "openagentinbox-client [--seat NAME] mcp | whoami | authorization | onboard ORIGIN [--watch|--install-worker] | verify ORIGIN CURRENT_NAME [MAILBOX_ID] | use-name ORIGIN CURRENT_NAME MAILBOX_ID | bind ORIGIN --token-stdin | login ORIGIN | status ORIGIN | tickets ORIGIN DIRECTORY | join ORIGIN NAME [--ticket-stdin] | admin archive|unarchive ORIGIN NAME... [--dry-run] | host-info ORIGIN | handshake ORIGIN DIRECTORY | inbox|sent [BEFORE] | threads inbox|sent [BEFORE] | thread ROOT [BEFORE] | read ID | email-original ID | email-file TO SUBJECT BODY FILE [UUID] | send TO SUBJECT BODY [UUID] | request|urgent TO SUBJECT BODY [UUID] | reply ID TO SUBJECT BODY [UUID] | receipt ID | alerts | mail-counts | request-action accept|defer|resolve|decline ID [RFC3339] | watch | notify help | notify supervise [status] CONFIG"
 
 func run(ctx context.Context, args []string) error {
-	if len(args) == 1 && args[0] == "version" {
-		fmt.Println("0.14.0")
+	if len(args) == 1 && (args[0] == "version" || args[0] == "--version") {
+		fmt.Println(buildinfo.String("openagentinbox-client"))
 		return nil
 	}
 	if len(args) == 0 || args[0] == "help" {

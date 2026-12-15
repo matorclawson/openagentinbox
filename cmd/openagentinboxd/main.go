@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/rodriveracom/openagentinbox/internal/buildinfo"
 	"github.com/rodriveracom/openagentinbox/internal/console"
 	"github.com/rodriveracom/openagentinbox/internal/deploy"
 	"github.com/rodriveracom/openagentinbox/internal/sqlitebackup"
@@ -15,6 +16,8 @@ const help = "OpenAgentInbox messaging server\n\nUsage: openagentinboxd serve\n 
 
 func main() {
 	switch {
+	case len(os.Args) == 2 && (os.Args[1] == "version" || os.Args[1] == "--version"):
+		fmt.Println(buildinfo.String("openagentinboxd"))
 	case len(os.Args) >= 2 && os.Args[1] == "deploy":
 		os.Exit(deploy.Run(os.Args[2:]))
 	case len(os.Args) == 4 && os.Args[1] == "snapshot":
