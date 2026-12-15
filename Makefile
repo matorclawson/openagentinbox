@@ -37,6 +37,7 @@ verify-go: check-go-venue
 	bash tests/switch-back-names.sh
 	bash tests/release-outdir.sh
 	bash tests/release-package.sh
+	bash tests/build-clients-identity.sh
 	bash tests/release-signed-client.sh
 	bash tests/release-source-time.sh
 	bash scripts/build-clients.sh dist/ui
