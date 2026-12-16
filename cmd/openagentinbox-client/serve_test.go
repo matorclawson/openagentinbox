@@ -26,7 +26,10 @@ list-sessions) cat "$dir/sessions" 2>/dev/null || exit 1 ;;
 display-message) echo %0 ;;
 capture-pane) cat "$dir/screen" ;;
 send-keys)
-	if [ "$4" = -l ]; then
+	if [ "$4" = -N ]; then
+		echo "$5 $6" >> "$dir/erased"
+		if [ ! -e "$dir/stuck" ]; then printf '──────────────\n❯ \n──────────────\n  footer\n' > "$dir/screen"; fi
+	elif [ "$4" = -l ]; then
 		printf '%s\n' "$6" >> "$dir/typed"
 		printf '──────────────\n❯ %s\n──────────────\n  footer\n' "$6" > "$dir/screen"
 		if [ -e "$dir/then" ]; then sed "s|NOTICE|$6|" "$dir/then" > "$dir/screen"; fi
@@ -184,6 +187,60 @@ func TestTmuxWakeTypesOnceAndThenOnlyPressesEnter(t *testing.T) {
 	}
 	if len(lines(dir+"/pressed")) != pressed+1 {
 		t.Fatalf("pressed %q", lines(dir+"/pressed"))
+	}
+}
+
+// A notice that was typed and not taken is erased, and only when the box holds
+// exactly that notice.
+func TestTmuxWakeLeavesNoNoticeOfItsOwnUnsent(t *testing.T) {
+	for name, tc := range map[string]struct {
+		then, detail string
+		stuck        bool
+		erased       int
+	}{
+		"never taken":        {"", "typed and not taken", false, 1},
+		"a turn began":       {"esc to interrupt\n" + boxed("NOTICE"), "the screen changed before Enter", false, 1},
+		"wrapped":            {boxed("[mail] 1 new: cli\n  ent inbox"), "typed and not taken", false, 1},
+		"erasing fails":      {"", "typed and not taken, notice left at the prompt", true, 1},
+		"words after it":     {boxed("NOTICE and mine"), "the screen changed before Enter", false, 0},
+		"a space inside it":  {boxed("[mail] 1 new:  client inbox"), "typed and not taken, notice left at the prompt", false, 0},
+		"a space taken out":  {boxed("[mail] 1 new: clientinbox"), "typed and not taken, notice left at the prompt", false, 0},
+		"another count":      {boxed("[mail] 7 new: client inbox"), "typed and not taken", false, 1},
+		"a login screen":     {"Please run /login\n" + boxed("NOTICE"), "the screen changed before Enter, notice left at the prompt", false, 0},
+		"a question instead": {"Do you want to proceed?\n❯ 1. Yes\n", "the screen changed before Enter", false, 0},
+	} {
+		pane, dir := fakePane(t, boxed(""))
+		if tc.then != "" {
+			if err := os.WriteFile(dir+"/then", []byte(tc.then), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if tc.stuck {
+			if err := os.WriteFile(dir+"/stuck", nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		detail, e := pane.wake(t.Context(), "one", "1 new: client inbox")
+		if r, ok := refusal(e); !ok || r.reason != "not-submitted" || detail != tc.detail {
+			t.Errorf("%s: %q %v, want %q", name, detail, e, tc.detail)
+		}
+		if got := lines(dir + "/erased"); len(got) != tc.erased {
+			t.Errorf("%s: erased %q", name, got)
+		}
+	}
+}
+
+// A wake that is cancelled after typing still takes its notice back.
+func TestTmuxWakeErasesItsNoticeWhenCancelled(t *testing.T) {
+	pane, dir := fakePane(t, boxed(""))
+	typePause = time.Second
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	if _, e := pane.wake(ctx, "one", "1 new: client inbox"); e == nil {
+		t.Fatal("a cancelled wake succeeded")
+	}
+	if got := lines(dir + "/erased"); len(got) != 1 {
+		t.Fatalf("erased %q, typed %q", got, lines(dir+"/typed"))
 	}
 }
 
