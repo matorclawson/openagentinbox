@@ -205,7 +205,7 @@ func TestTmuxWakeLeavesNoNoticeOfItsOwnUnsent(t *testing.T) {
 		"words after it":     {boxed("NOTICE and mine"), "the screen changed before Enter", false, 0},
 		"a space inside it":  {boxed("[mail] 1 new:  client inbox"), "typed and not taken, notice left at the prompt", false, 0},
 		"a space taken out":  {boxed("[mail] 1 new: clientinbox"), "typed and not taken, notice left at the prompt", false, 0},
-		"another count":      {boxed("[mail] 7 new: client inbox"), "typed and not taken", false, 1},
+		"another count":      {boxed("[mail] 7 new: client inbox"), "typed and not taken, notice left at the prompt", false, 0},
 		"a login screen":     {"Please run /login\n" + boxed("NOTICE"), "the screen changed before Enter, notice left at the prompt", false, 0},
 		"a question instead": {"Do you want to proceed?\n❯ 1. Yes\n", "the screen changed before Enter", false, 0},
 	} {
@@ -226,6 +226,25 @@ func TestTmuxWakeLeavesNoNoticeOfItsOwnUnsent(t *testing.T) {
 		}
 		if got := lines(dir + "/erased"); len(got) != tc.erased {
 			t.Errorf("%s: erased %q", name, got)
+		}
+	}
+}
+
+// A notice that was in the box before the wake is not erased: the wake did not
+// type it, so it cannot tell whose it is.
+func TestTmuxWakeErasesNothingItDidNotType(t *testing.T) {
+	const notice = "[mail] 1 new: client inbox"
+	for name, screen := range map[string]string{
+		"not taken": boxed(notice),
+		"busy":      "esc to interrupt\n" + boxed(notice),
+		"blocked":   "Please run /login\n" + boxed(notice),
+	} {
+		pane, dir := fakePane(t, screen)
+		if _, e := pane.wake(t.Context(), "one", "1 new: client inbox"); e == nil {
+			t.Errorf("%s: the wake succeeded", name)
+		}
+		if got := append(lines(dir+"/typed"), lines(dir+"/erased")...); len(got) != 0 {
+			t.Errorf("%s: sent %q", name, got)
 		}
 	}
 }

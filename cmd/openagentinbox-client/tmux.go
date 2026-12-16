@@ -33,7 +33,6 @@ var (
 	paneStyle = regexp.MustCompile("\x1b\\[([0-9;:]*)m")
 	// The count differs between a notice left waiting and the next one.
 	noticeCount = regexp.MustCompile(`^\[mail\][0-9]+\+?new:`)
-	typedCount  = regexp.MustCompile(`^\[mail\] [0-9]+\+? new:`)
 )
 
 const noticePrefix = "[mail] "
@@ -253,13 +252,12 @@ func refused(lines []paneLine) (string, string) {
 }
 
 // onlyNotice says whether the box holds this notice and not one character more
-// or less, apart from the count and the spaces a row break swallows.
+// or less, apart from the spaces a row break swallows.
 func onlyNotice(lines []paneLine, notice string) bool {
 	rows, ok := editor(lines)
 	if !ok {
 		return false
 	}
-	same := func(s string) string { return typedCount.ReplaceAllString(s, "[mail] new:") }
 	var parts []string
 	for i, row := range rows {
 		text := row.solid
@@ -272,9 +270,7 @@ func onlyNotice(lines []paneLine, notice string) bool {
 		}
 		parts = append(parts, strings.TrimFunc(text, unicode.IsSpace))
 	}
-	// The count is at the start, so it is made equal before the rows are matched.
-	parts[0] = same(parts[0])
-	rest := same(notice)
+	rest := notice
 	for _, part := range parts {
 		if part == "" || !strings.HasPrefix(rest, part) {
 			return false
@@ -284,8 +280,7 @@ func onlyNotice(lines []paneLine, notice string) bool {
 	return rest == ""
 }
 
-// erase takes back a notice that was not submitted, so that none is left in the
-// input. It presses no key unless the box holds exactly that notice. It reports
+// erase takes back a notice that this wake typed and could not submit. It presses no key unless the box holds exactly that notice. It reports
 // whether the notice may still be there. A person typing between the look and
 // the keys can lose as many characters as are erased: tmux cannot do both at once.
 func (t tmuxServer) erase(ctx context.Context, pane, notice string) (left bool) {
@@ -297,9 +292,7 @@ func (t tmuxServer) erase(ctx context.Context, pane, notice string) (left bool) 
 	if reason, _ := refused(lines); reason == "blocked" || !onlyNotice(lines, notice) {
 		return input(lines, notice) == ourNotice
 	}
-	// A few more than the notice, for a count that has more digits. Erasing in
-	// an empty box does nothing.
-	count := strconv.Itoa(utf8.RuneCountInString(notice) + 8)
+	count := strconv.Itoa(utf8.RuneCountInString(notice))
 	// Backspaces rather than C-u, which leaves all but one row of a wrapped line.
 	if _, e = t.run(ctx, "send-keys", "-t", pane, "-N", count, "BSpace"); e != nil {
 		return true
@@ -327,10 +320,11 @@ func (t tmuxServer) wake(ctx context.Context, session, notice string) (detail st
 		return marker, wakeRefusal{reason}
 	}
 	line := noticePrefix + strings.Join(strings.Fields(notice), " ")
-	// However the wake fails from here on, cancelled or not, its notice is not
-	// left waiting in the input.
+	// However a wake that typed fails, cancelled or not, its notice is not left
+	// waiting in the input. One that was there before may be someone else's.
+	typed := false
 	defer func() {
-		if outcome != nil && t.erase(context.WithoutCancel(ctx), pane, line) {
+		if outcome != nil && typed && t.erase(context.WithoutCancel(ctx), pane, line) {
 			detail += ", notice left at the prompt"
 		}
 	}()
@@ -342,6 +336,7 @@ func (t tmuxServer) wake(ctx context.Context, session, notice string) (detail st
 	case ourNotice:
 		detail = "an earlier notice was waiting in the input"
 	case empty:
+		typed = true
 		if _, e = t.run(ctx, "send-keys", "-t", pane, "-l", "--", line); e != nil {
 			return "typing failed", e
 		}
