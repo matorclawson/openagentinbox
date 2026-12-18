@@ -62,7 +62,12 @@ func (t tmuxServer) run(ctx context.Context, args ...string) (string, error) {
 
 // paneLine is one line of a screen: its text, and the same text without whatever
 // is drawn faint, which is how harnesses draw a suggestion at an empty prompt.
-type paneLine struct{ text, solid string }
+type paneLine struct {
+	text, solid string
+	// row is the line's place in the pane, counted from the top as tmux counts
+	// the cursor's row.
+	row int
+}
 
 func readLine(captured string) paneLine {
 	var text, solid strings.Builder
@@ -95,7 +100,7 @@ func readLine(captured string) paneLine {
 		}
 	}
 	add(captured[at:])
-	return paneLine{text.String(), solid.String()}
+	return paneLine{text: text.String(), solid: solid.String()}
 }
 
 // screen is the lower part of a pane, blank lines included, without those below
@@ -106,8 +111,10 @@ func (t tmuxServer) screen(ctx context.Context, pane string) ([]paneLine, error)
 		return nil, e
 	}
 	var lines []paneLine
-	for _, captured := range strings.Split(out, "\n") {
-		lines = append(lines, readLine(captured))
+	for row, captured := range strings.Split(out, "\n") {
+		line := readLine(captured)
+		line.row = row
+		lines = append(lines, line)
 	}
 	for len(lines) > 0 && lines[len(lines)-1].blank() {
 		lines = lines[:len(lines)-1]
@@ -252,25 +259,26 @@ func refused(lines []paneLine) (string, string) {
 }
 
 // geometry is where the cursor is and how wide the pane is, in columns.
-type geometry struct{ cursorX, width int }
+type geometry struct{ cursorX, cursorY, width int }
 
 // cursor asks tmux for the cursor column and the pane width. ok is false when
 // tmux did not answer in a form that can be trusted.
 func (t tmuxServer) cursor(ctx context.Context, pane string) (g geometry, ok bool) {
-	out, e := t.run(ctx, "display-message", "-p", "-t", pane, "#{cursor_x} #{pane_width}")
+	out, e := t.run(ctx, "display-message", "-p", "-t", pane, "#{cursor_x} #{cursor_y} #{pane_width}")
 	if e != nil {
 		return g, false
 	}
 	f := strings.Fields(out)
-	if len(f) != 2 {
+	if len(f) != 3 {
 		return g, false
 	}
 	x, e1 := strconv.Atoi(f[0])
-	w, e2 := strconv.Atoi(f[1])
-	if e1 != nil || e2 != nil || x < 0 || w < 1 {
+	y, e2 := strconv.Atoi(f[1])
+	w, e3 := strconv.Atoi(f[2])
+	if e1 != nil || e2 != nil || e3 != nil || x < 0 || y < 0 || w < 1 {
 		return g, false
 	}
-	return geometry{x, w}, true
+	return geometry{x, y, w}, true
 }
 
 func columns(s string) int { return utf8.RuneCountInString(s) }
@@ -307,7 +315,9 @@ func onlyNotice(lines []paneLine, notice string, g geometry) bool {
 		if last {
 			// The notice ends here, and the cursor sits right after it.
 			full := strings.TrimRightFunc(row.text, unicode.IsSpace)
-			return rest == "" && g.cursorX == columns(full)
+			// The cursor is on this row, the last one of the box, not just in the
+			// same column of an earlier row.
+			return rest == "" && g.cursorY == row.row && g.cursorX == columns(full)
 		}
 		// A break inside the notice swallows at most one space, and only where
 		// the next word or character no longer fit on this row.

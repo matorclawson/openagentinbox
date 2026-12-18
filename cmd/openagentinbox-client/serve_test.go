@@ -25,7 +25,7 @@ case $1 in
 list-sessions) cat "$dir/sessions" 2>/dev/null || exit 1 ;;
 display-message)
 	case $5 in
-	*cursor_x*) if [ -e "$dir/cursor" ]; then cat "$dir/cursor"; else echo "$(cat "$dir/cursorx" 2>/dev/null || echo 0) 80"; fi ;;
+	*cursor_x*) if [ -e "$dir/cursor" ]; then cat "$dir/cursor"; else echo "$(cat "$dir/cursorx" 2>/dev/null || echo 0) $(awk '/^[❯›]/{r=NR-1} END{print r+0}' "$dir/screen") 80"; fi ;;
 	*) echo %0 ;;
 	esac ;;
 capture-pane) cat "$dir/screen" ;;
@@ -203,17 +203,18 @@ func TestTmuxWakeLeavesNoNoticeOfItsOwnUnsent(t *testing.T) {
 		stuck        bool
 		erased       int
 	}{
-		"never taken":        {"", "typed and not taken", false, 1},
-		"a turn began":       {"esc to interrupt\n" + boxed("NOTICE"), "the screen changed before Enter", false, 1},
-		"wrapped":            {boxed("[mail] 1 new: cli\n  ent inbox"), "typed and not taken", false, 1},
-		"erasing fails":      {"", "typed and not taken, notice left at the prompt", true, 1},
-		"a space after it":   {boxed("NOTICE "), "typed and not taken, notice left at the prompt", false, 0},
-		"words after it":     {boxed("NOTICE and mine"), "the screen changed before Enter", false, 0},
-		"a space inside it":  {boxed("[mail] 1 new:  client inbox"), "typed and not taken, notice left at the prompt", false, 0},
-		"a space taken out":  {boxed("[mail] 1 new: clientinbox"), "typed and not taken, notice left at the prompt", false, 0},
-		"another count":      {boxed("[mail] 7 new: client inbox"), "typed and not taken, notice left at the prompt", false, 0},
-		"a login screen":     {"Please run /login\n" + boxed("NOTICE"), "the screen changed before Enter, notice left at the prompt", false, 0},
-		"a question instead": {"Do you want to proceed?\n❯ 1. Yes\n", "the screen changed before Enter", false, 0},
+		"never taken":              {"", "typed and not taken", false, 1},
+		"a turn began":             {"esc to interrupt\n" + boxed("NOTICE"), "the screen changed before Enter", false, 1},
+		"wrapped":                  {boxed("[mail] 1 new: cli\n  ent inbox"), "typed and not taken", false, 1},
+		"cursor on an earlier row": {boxed("[mail] 1 new: cli\n  ent inbox"), "typed and not taken, notice left at the prompt", false, 0},
+		"erasing fails":            {"", "typed and not taken, notice left at the prompt", true, 1},
+		"a space after it":         {boxed("NOTICE "), "typed and not taken, notice left at the prompt", false, 0},
+		"words after it":           {boxed("NOTICE and mine"), "the screen changed before Enter", false, 0},
+		"a space inside it":        {boxed("[mail] 1 new:  client inbox"), "typed and not taken, notice left at the prompt", false, 0},
+		"a space taken out":        {boxed("[mail] 1 new: clientinbox"), "typed and not taken, notice left at the prompt", false, 0},
+		"another count":            {boxed("[mail] 7 new: client inbox"), "typed and not taken, notice left at the prompt", false, 0},
+		"a login screen":           {"Please run /login\n" + boxed("NOTICE"), "the screen changed before Enter, notice left at the prompt", false, 0},
+		"a question instead":       {"Do you want to proceed?\n❯ 1. Yes\n", "the screen changed before Enter", false, 0},
 	} {
 		pane, dir := fakePane(t, boxed(""))
 		if tc.then != "" {
@@ -228,7 +229,7 @@ func TestTmuxWakeLeavesNoNoticeOfItsOwnUnsent(t *testing.T) {
 		}
 		// Where the cursor sits and how wide the pane is: right after the notice,
 		// except where a test says otherwise.
-		if cursor := map[string]string{"wrapped": "11 19\n", "a space after it": "29 80\n"}[name]; cursor != "" {
+		if cursor := map[string]string{"wrapped": "11 3 19\n", "cursor on an earlier row": "11 2 19\n", "a space after it": "29 2 80\n"}[name]; cursor != "" {
 			if err := os.WriteFile(dir+"/cursor", []byte(cursor), 0o600); err != nil {
 				t.Fatal(err)
 			}
