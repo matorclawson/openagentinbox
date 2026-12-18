@@ -251,14 +251,41 @@ func refused(lines []paneLine) (string, string) {
 	return "", ""
 }
 
+// geometry is where the cursor is and how wide the pane is, in columns.
+type geometry struct{ cursorX, width int }
+
+// cursor asks tmux for the cursor column and the pane width. ok is false when
+// tmux did not answer in a form that can be trusted.
+func (t tmuxServer) cursor(ctx context.Context, pane string) (g geometry, ok bool) {
+	out, e := t.run(ctx, "display-message", "-p", "-t", pane, "#{cursor_x} #{pane_width}")
+	if e != nil {
+		return g, false
+	}
+	f := strings.Fields(out)
+	if len(f) != 2 {
+		return g, false
+	}
+	x, e1 := strconv.Atoi(f[0])
+	w, e2 := strconv.Atoi(f[1])
+	if e1 != nil || e2 != nil || x < 0 || w < 1 {
+		return g, false
+	}
+	return geometry{x, w}, true
+}
+
+func columns(s string) int { return utf8.RuneCountInString(s) }
+
 // onlyNotice says whether the box holds this notice and not one character more
-// or less, apart from the spaces a row break swallows.
-func onlyNotice(lines []paneLine, notice string) bool {
+// or less. Capture trims the end of every row, so the whitespace a person adds
+// at the end of the notice shows only as the cursor sitting past the last
+// character: a box whose cursor is anywhere else is not ours to erase. A row
+// break is trusted only where the row is as wide as the pane lets it be.
+func onlyNotice(lines []paneLine, notice string, g geometry) bool {
 	rows, ok := editor(lines)
 	if !ok {
 		return false
 	}
-	var parts []string
+	rest := notice
 	for i, row := range rows {
 		text := row.solid
 		if i == 0 {
@@ -267,17 +294,39 @@ func onlyNotice(lines []paneLine, notice string) bool {
 				return false
 			}
 			text = m[1]
+		} else {
+			// The indent of a continuation row is the harness's own.
+			text = strings.TrimLeft(text, " ")
 		}
-		parts = append(parts, strings.TrimFunc(text, unicode.IsSpace))
-	}
-	rest := notice
-	for _, part := range parts {
+		last := i == len(rows)-1
+		part := strings.TrimRightFunc(text, unicode.IsSpace)
 		if part == "" || !strings.HasPrefix(rest, part) {
 			return false
 		}
-		rest = strings.TrimLeft(rest[len(part):], " ")
+		rest = rest[len(part):]
+		if last {
+			// The notice ends here, and the cursor sits right after it.
+			full := strings.TrimRightFunc(row.text, unicode.IsSpace)
+			return rest == "" && g.cursorX == columns(full)
+		}
+		// A break inside the notice swallows at most one space, and only where
+		// the next word or character no longer fit on this row.
+		width := columns(strings.TrimRightFunc(row.text, unicode.IsSpace))
+		next := rest
+		if strings.HasPrefix(rest, " ") {
+			next = rest[1:]
+			rest = next
+			if first, _, _ := strings.Cut(next, " "); width+1+columns(first) <= g.width {
+				return false
+			}
+		} else if width < g.width {
+			return false
+		}
+		if rest == "" {
+			return false
+		}
 	}
-	return rest == ""
+	return false
 }
 
 // erase takes back a notice that this wake typed and could not submit. It presses no key unless the box holds exactly that notice. It reports
@@ -289,7 +338,8 @@ func (t tmuxServer) erase(ctx context.Context, pane, notice string) (left bool) 
 		return true
 	}
 	// Keys typed at a question or a login screen could answer it.
-	if reason, _ := refused(lines); reason == "blocked" || !onlyNotice(lines, notice) {
+	g, known := t.cursor(ctx, pane)
+	if reason, _ := refused(lines); reason == "blocked" || !known || !onlyNotice(lines, notice, g) {
 		return input(lines, notice) == ourNotice
 	}
 	count := strconv.Itoa(utf8.RuneCountInString(notice))

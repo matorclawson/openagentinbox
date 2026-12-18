@@ -23,7 +23,11 @@ dir=$3
 shift 3
 case $1 in
 list-sessions) cat "$dir/sessions" 2>/dev/null || exit 1 ;;
-display-message) echo %0 ;;
+display-message)
+	case $5 in
+	*cursor_x*) if [ -e "$dir/cursor" ]; then cat "$dir/cursor"; else echo "$(cat "$dir/cursorx" 2>/dev/null || echo 0) 80"; fi ;;
+	*) echo %0 ;;
+	esac ;;
 capture-pane) cat "$dir/screen" ;;
 send-keys)
 	if [ "$4" = -N ]; then
@@ -32,6 +36,7 @@ send-keys)
 	elif [ "$4" = -l ]; then
 		printf '%s\n' "$6" >> "$dir/typed"
 		printf '──────────────\n❯ %s\n──────────────\n  footer\n' "$6" > "$dir/screen"
+		echo $((2 + ${#6})) > "$dir/cursorx"
 		if [ -e "$dir/then" ]; then sed "s|NOTICE|$6|" "$dir/then" > "$dir/screen"; fi
 	else
 		echo "$4" >> "$dir/pressed"
@@ -202,6 +207,7 @@ func TestTmuxWakeLeavesNoNoticeOfItsOwnUnsent(t *testing.T) {
 		"a turn began":       {"esc to interrupt\n" + boxed("NOTICE"), "the screen changed before Enter", false, 1},
 		"wrapped":            {boxed("[mail] 1 new: cli\n  ent inbox"), "typed and not taken", false, 1},
 		"erasing fails":      {"", "typed and not taken, notice left at the prompt", true, 1},
+		"a space after it":   {boxed("NOTICE "), "typed and not taken, notice left at the prompt", false, 0},
 		"words after it":     {boxed("NOTICE and mine"), "the screen changed before Enter", false, 0},
 		"a space inside it":  {boxed("[mail] 1 new:  client inbox"), "typed and not taken, notice left at the prompt", false, 0},
 		"a space taken out":  {boxed("[mail] 1 new: clientinbox"), "typed and not taken, notice left at the prompt", false, 0},
@@ -217,6 +223,13 @@ func TestTmuxWakeLeavesNoNoticeOfItsOwnUnsent(t *testing.T) {
 		}
 		if tc.stuck {
 			if err := os.WriteFile(dir+"/stuck", nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Where the cursor sits and how wide the pane is: right after the notice,
+		// except where a test says otherwise.
+		if cursor := map[string]string{"wrapped": "11 19\n", "a space after it": "29 80\n"}[name]; cursor != "" {
+			if err := os.WriteFile(dir+"/cursor", []byte(cursor), 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}
