@@ -227,26 +227,19 @@ func hooksInstall(path, profile, command string, dryRun bool) (result hooksResul
 		return result, os.Rename(temp.Name(), path)
 	}
 	// There was no file: publish without replacing one that appeared meanwhile.
-	return result, publishNew(temp.Name(), path, out.Bytes(), mode)
+	return result, publishNew(temp.Name(), path)
 }
 
-// publishNew puts the finished temp file at path only if nothing is there.
-func publishNew(temp, path string, data []byte, mode os.FileMode) error {
+// publishNew puts the finished temp file at path only if nothing is there. The
+// file appears whole or not at all: where a hard link cannot do that, nothing is
+// published and the settings stay as they were.
+func publishNew(temp, path string) error {
 	err := os.Link(temp, path)
 	if errors.Is(err, os.ErrExist) {
 		return fmt.Errorf("%s was created while it was being edited", path)
 	}
-	if err == nil {
-		return nil
+	if err != nil {
+		return fmt.Errorf("%s cannot be published without replacing a file that may appear meanwhile: %w", path, err)
 	}
-	// A file system without hard links: create it, again refusing to replace.
-	f, e := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
-	if errors.Is(e, os.ErrExist) {
-		return fmt.Errorf("%s was created while it was being edited", path)
-	}
-	if e != nil {
-		return e
-	}
-	_, e = f.Write(data)
-	return errors.Join(e, f.Close())
+	return nil
 }

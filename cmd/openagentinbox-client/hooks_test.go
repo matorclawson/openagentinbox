@@ -180,7 +180,7 @@ func TestHooksPublishNewKeepsAFileCreatedMeanwhile(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"theirs":true}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := publishNew(temp, path, []byte(`{"ours":true}`), 0o600); err == nil || !strings.Contains(err.Error(), "created while") {
+	if err := publishNew(temp, path); err == nil || !strings.Contains(err.Error(), "created while") {
 		t.Fatal(err)
 	}
 	if got, _ := os.ReadFile(path); string(got) != `{"theirs":true}` {
@@ -188,7 +188,7 @@ func TestHooksPublishNewKeepsAFileCreatedMeanwhile(t *testing.T) {
 	}
 	// With nothing there the file is made.
 	fresh := filepath.Join(dir, "fresh.json")
-	if err := publishNew(temp, fresh, []byte(`{"ours":true}`), 0o600); err != nil {
+	if err := publishNew(temp, fresh); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := os.ReadFile(fresh); string(got) != `{"ours":true}` {
@@ -211,5 +211,17 @@ func TestHooksCheckNeedsTheCommandType(t *testing.T) {
 		if problems, err := hooksCheck(path, hookProfile, want); err != nil || len(problems) != 0 {
 			t.Errorf("%s: after repair: %v %v", name, problems, err)
 		}
+	}
+}
+
+// Where the file cannot appear whole, nothing is created at the final path.
+func TestHooksPublishNewCreatesNothingItCannotLinkWhole(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	if err := publishNew(filepath.Join(dir, "missing-temp"), path); err == nil {
+		t.Fatal("published a file that was not there")
+	}
+	if _, err := os.Stat(path); err == nil {
+		t.Fatal("left a file at the final path")
 	}
 }
