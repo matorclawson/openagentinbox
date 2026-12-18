@@ -108,7 +108,10 @@ func withoutOwn(doc map[string]any, profile, command string) (held map[string][]
 				if m[1] != shellQuote(profile) {
 					return nil, fmt.Errorf("hooks.%s holds the hook of another profile, %s: remove it or use a separate settings file", event, m[1])
 				}
-				held[event] = append(held[event], line == command)
+				// Only a command hook runs the line: the same text under another type, or
+				// none, is not this hook.
+				kind, _ := hook["type"].(string)
+				held[event] = append(held[event], line == command && kind == "command")
 			}
 			if len(rest) == before {
 				kept = append(kept, group)
@@ -220,5 +223,30 @@ func hooksInstall(path, profile, command string, dryRun bool) (result hooksResul
 	if now, err := os.ReadFile(path); raw != nil && (err != nil || !bytes.Equal(now, raw)) {
 		return result, fmt.Errorf("%s changed while it was being edited", path)
 	}
-	return result, os.Rename(temp.Name(), path)
+	if raw != nil {
+		return result, os.Rename(temp.Name(), path)
+	}
+	// There was no file: publish without replacing one that appeared meanwhile.
+	return result, publishNew(temp.Name(), path, out.Bytes(), mode)
+}
+
+// publishNew puts the finished temp file at path only if nothing is there.
+func publishNew(temp, path string, data []byte, mode os.FileMode) error {
+	err := os.Link(temp, path)
+	if errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("%s was created while it was being edited", path)
+	}
+	if err == nil {
+		return nil
+	}
+	// A file system without hard links: create it, again refusing to replace.
+	f, e := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if errors.Is(e, os.ErrExist) {
+		return fmt.Errorf("%s was created while it was being edited", path)
+	}
+	if e != nil {
+		return e
+	}
+	_, e = f.Write(data)
+	return errors.Join(e, f.Close())
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -165,5 +166,50 @@ func TestHooksInstallRefuses(t *testing.T) {
 	}
 	if _, err := hooksInstall(link, hookProfile, want, false); err == nil {
 		t.Error("wrote through a symbolic link")
+	}
+}
+
+// A settings file that appears while a first install is being made is kept.
+func TestHooksPublishNewKeepsAFileCreatedMeanwhile(t *testing.T) {
+	dir := t.TempDir()
+	temp := filepath.Join(dir, ".settings-x")
+	path := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(temp, []byte(`{"ours":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"theirs":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := publishNew(temp, path, []byte(`{"ours":true}`), 0o600); err == nil || !strings.Contains(err.Error(), "created while") {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != `{"theirs":true}` {
+		t.Fatalf("overwrote: %s", got)
+	}
+	// With nothing there the file is made.
+	fresh := filepath.Join(dir, "fresh.json")
+	if err := publishNew(temp, fresh, []byte(`{"ours":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(fresh); string(got) != `{"ours":true}` {
+		t.Fatalf("%s", got)
+	}
+}
+
+// The command line alone does not make a hook: the entry must be a command hook.
+func TestHooksCheckNeedsTheCommandType(t *testing.T) {
+	want := hookLine(hookProfile, "/bin/oai")
+	for name, kind := range map[string]string{"missing": "", "other": `"type": "http", `} {
+		entry := `{"hooks":[{` + kind + `"command":` + strconv.Quote(want) + `}]}`
+		path := settingsFile(t, `{"hooks":{"SessionStart":[`+entry+`],"Stop":[`+entry+`]}}`)
+		if problems, err := hooksCheck(path, hookProfile, want); err != nil || len(problems) == 0 {
+			t.Errorf("%s: check passed: %v %v", name, problems, err)
+		}
+		if result, err := hooksInstall(path, hookProfile, want, false); err != nil || !result.Changed {
+			t.Errorf("%s: install skipped repair: %v %v", name, result, err)
+		}
+		if problems, err := hooksCheck(path, hookProfile, want); err != nil || len(problems) != 0 {
+			t.Errorf("%s: after repair: %v %v", name, problems, err)
+		}
 	}
 }
