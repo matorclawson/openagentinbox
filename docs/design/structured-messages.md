@@ -48,13 +48,18 @@ marks the rest.
   field of the sender view, with its numbers in the RFC's rendering, and the resolved recipient. Strings are compared
   as received: no Unicode normalization is applied. A request with a duplicate member name, at any depth, is refused
   as `invalid_message` before the canonical form is computed. Its SHA-256 is the request digest.
-- **Order of checks.** Look up `(author_seat, record_ref)` first. Same request digest: return the original response and
-  change nothing, even when a later revision of that `sow_id` exists. A different digest under the key: refuse with
-  `record_conflict`. Only for a new key is the SOW rule applied: a `revision` not above the highest accepted for that
-  `sow_id` is refused as `stale_revision`.
-- **Atomicity.** The lookup, the revision check and the insert are one store transaction. Of concurrent sends of one
-  key, one inserts; the others see the replay or the conflict. This holds across a restart because both the key and
-  the digest are persisted with the message.
+- **Order of checks.** First the caller: a current credential, the kind's grant as it stands now, and the resolved
+  recipient. A revoked credential or grant is refused before any lookup, so no earlier response is ever returned to an
+  unauthorized caller, and a refusal writes nothing. Then look up `(author_seat, record_ref)`. Same request digest:
+  return the original response and change nothing, even when a later revision of that `sow_id` exists. A different
+  digest under the key: refuse with `record_conflict`. Only for a new key is the SOW rule applied: a `revision` not
+  above the highest accepted for that `sow_id` is refused as `stale_revision`.
+- **Atomicity and revision order.** The authorization re-check, the lookup, the revision check and the insert are one
+  store transaction that takes the store's write lock before it reads the highest revision of the `sow_id`
+  (`BEGIN IMMEDIATE` in the native store). Two sends of revisions of one `sow_id` therefore serialize: the second
+  reads the first's revision and is refused as `stale_revision` unless it is higher. Of concurrent sends of one key,
+  one inserts and the others see the replay or the conflict. The key and the digest are persisted with the message,
+  so this holds across a restart.
 - **Bytes, not characters.** Two limits, both counted on the parsed UTF-8 value and not on transport framing, so HTTP
   and MCP give the same answer: the `body` string is at most 262144 bytes, and the whole canonical sender view is at
   most 278528 bytes (the body plus 16384 for the rest). Both are checked before anything is stored. Invalid UTF-8 is
@@ -73,10 +78,18 @@ and `body_sha256`; an untyped message shows `kind: "note"`. Attachments stay a d
 exporter token (mode 0600 under its host's `ZEO_ROOT`) and re-validates every `repo` and `path` itself.
 
 The export shows only the authenticated seat's own deliveries and keeps the arrival cursor. After a restore the store
-reissues positions above its snapshot, as [the own-mail export](export-own-mail.md) says. The sync service therefore
-keeps the `post_id` at its last position, reads that position again before resuming, and starts from the beginning if
-it differs; it deduplicates on `(author_seat, record_ref)` and the request digest, so a replayed record is harmless and
-a record delivered after the snapshot is never lost.
+reissues positions above its snapshot, as [the own-mail export](export-own-mail.md) says. The sync service keeps the
+`post_id` at its last position, reads that position again before resuming, starts from the beginning if it differs,
+and deduplicates on `(author_seat, record_ref)` and the request digest.
+
+**Acknowledged deliveries lost after a snapshot.** The daemon acknowledges a message once it is durably committed, but
+a store restored from an older copy no longer holds mail accepted after that copy, and rescanning cannot recover it.
+The guarantee is therefore sender-side: each sender keeps a structured record until the sync service has stored it in
+its repository and answered with a `status` message naming the `record_ref` and request digest. After any announced
+restore, a sender resends every record it holds without such an answer. Replay is safe because the key and digest make
+it idempotent, so the effect is exactly once and the delivery is at least once. The daemon's own promise reaches no
+further than its backups. This is tested separately from cursor reuse: accept a record after a snapshot, restore,
+confirm the store lacks it, resend, and confirm one stored record.
 
 ## Not decided
 
