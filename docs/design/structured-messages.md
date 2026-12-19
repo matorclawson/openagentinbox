@@ -2,7 +2,7 @@
 
 Status: designed with org-ledger-maintainer; not built. The sender-view schema is
 `contracts/v1/proposed/messages/oai-message-v1.schema.json` (sha256
-`2a833d91a78db8e67a969c056bafc7774ecc1002b54e98c08f0b8f7623a81033`). It began as org-ledger's draft (records commit
+`02be154e34720d9236f52be8696ec59c0f3161ddce15e5e37c4cd94724dbff2f`). It began as org-ledger's draft (records commit
 `7d799a4d`); this repository now owns it, because the daemon enforces it at ingress. This revision adds `sow_id`,
 fixed bounds on every array and log, the `answers` object of an acknowledgement, and patterns for seats and
 references. No fixtures have run: the schema is not yet checked by any test, and nothing here claims enforcement.
