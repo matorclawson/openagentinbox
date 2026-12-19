@@ -10,7 +10,8 @@ The org-ledger copy is the draft source; once this is built, this repo's copy is
 Six structured kinds, `sow`, `ruling`, `design`, `review-final`, `status` and `receipt`, plus `note` for everything
 else. Untyped mail is a `note`.
 
-- A structured kind is accepted only when addressed to the exporter seat `ledger-export`; a `note` goes to anyone.
+- A structured kind is accepted only when addressed to the exporter seat `ledger-export`; a `note` goes to anyone. The
+  one exception is the acknowledgement below, which travels the other way.
 - The sender supplies the sender view of the schema. The daemon fills `author_seat` from the authenticated sender,
   `created_at` from its own clock, and `body_sha256` from the body; none is trusted from the request.
 - `(author_seat, record_ref)` is the idempotency key; see Identity, idempotency and bytes.
@@ -82,14 +83,39 @@ reissues positions above its snapshot, as [the own-mail export](export-own-mail.
 `post_id` at its last position, reads that position again before resuming, starts from the beginning if it differs,
 and deduplicates on `(author_seat, record_ref)` and the request digest.
 
-**Acknowledged deliveries lost after a snapshot.** The daemon acknowledges a message once it is durably committed, but
-a store restored from an older copy no longer holds mail accepted after that copy, and rescanning cannot recover it.
-The guarantee is therefore sender-side: each sender keeps a structured record until the sync service has stored it in
-its repository and answered with a `status` message naming the `record_ref` and request digest. After any announced
-restore, a sender resends every record it holds without such an answer. Replay is safe because the key and digest make
-it idempotent, so the effect is exactly once and the delivery is at least once. The daemon's own promise reaches no
-further than its backups. This is tested separately from cursor reuse: accept a record after a snapshot, restore,
-confirm the store lacks it, resend, and confirm one stored record.
+## Acknowledgement and recovery
+
+**Acknowledged deliveries lost after a snapshot.** A store restored from an older copy no longer holds mail accepted
+after that copy, and rescanning cannot recover it. The guarantee is therefore sender-side: a sender keeps each
+structured record until it holds an acknowledgement, and resends every record without one. The daemon's own promise
+reaches no further than its backups.
+
+**The acknowledgement.** The one message that is not addressed to `ledger-export` is a `status` with
+`answers: {author_seat, record_ref, request_digest}`. It is accepted only from `ledger-export` (the daemon sets
+`author_seat` from the authenticated sender, so the sender field cannot be forged), only when that seat holds the
+acknowledgement grant, and only to the `author_seat` it names. A seat that is not `ledger-export` cannot send one: it
+is refused as `invalid_message`, writes nothing and delivers nothing. A sender discards a retained record only on an
+acknowledgement from `ledger-export` whose `author_seat`, `record_ref` and `request_digest` equal its own; any other
+`status` leaves the record retained.
+
+**Lost messages and restores.** No restore announcement is needed for correctness. A sender resends every
+unacknowledged record after a timeout and after any restart of its own, so a lost announcement, a lost acknowledgement
+or a restored store all lead to the same resend. The resend is idempotent (same key, same digest returns the original
+message) and the sync service sends the acknowledgement again from its durable ledger. `ledger-export` may send a
+restore notice as a plain `note` to speed this up; nothing depends on it. The case that matters is a restore after the
+sync service committed but before the sender saw the acknowledgement: the store lacks the record, the sender resends,
+the sync service finds the record already in its ledger, writes nothing, and acknowledges.
+
+**Sync-side crash boundary.** For each destination repository the sync service does three steps in this order:
+publish, checkpoint, acknowledge. Each published commit carries the trailer `OAI-Record: author_seat/record_ref/digest`.
+On start, and before every publish, the service looks for that trailer in the destination's recent history, and when it
+finds one it advances the checkpoint and acknowledges without a second commit. A crash after the publish and before the
+checkpoint, or after the checkpoint and before the acknowledgement, therefore leaves exactly one commit and, after a
+resend, one acknowledgement. Destinations are retried independently, and a destination's checkpoint never passes a
+record that is not committed there. Which repository and path a record goes to (`mem-`, `art-` and `tools-` per
+organization) comes from the service's own authorization map; its format, cutover and collision rules belong to the
+export service and are outside this PR. Cases: sparring's `PR111-CONTRACT-CASES-20261219.md` and
+`EXPORT-SERVICE-CASES-20261219.md`.
 
 ## Not decided
 
