@@ -15,7 +15,8 @@
         "path",
         "body",
         "revision",
-        "status"
+        "status",
+        "sow_id"
       ],
       "properties": {
         "kind": {
@@ -26,17 +27,18 @@
         },
         "record_ref": {
           "type": "string",
-          "pattern": "^[a-z0-9][a-z0-9._:-]{0,127}$",
-          "description": "for sow: sow id and revision, e.g. sow-03:r20; with the sender, the idempotency key"
+          "pattern": "^[a-z0-9][a-z0-9._:/#-]{0,127}$",
+          "maxLength": 128,
+          "description": "stable id of the record; for a sow it is sow_id#revision, for an acknowledgement ack/<identity>/<n>"
         },
         "repo": {
           "type": "string",
-          "maxLength": 100,
+          "maxLength": 140,
           "pattern": "^[a-z0-9-]+/[A-Za-z0-9._-]+$"
         },
         "path": {
           "type": "string",
-          "maxLength": 240,
+          "maxLength": 512,
           "pattern": "^(?!/)(?!.*(\\.\\.|\\\\|\\x00))[A-Za-z0-9._/-]+$",
           "description": "repo-relative"
         },
@@ -48,7 +50,8 @@
         "revision": {
           "type": "integer",
           "minimum": 1,
-          "description": "must exceed the last accepted revision for the same record_ref"
+          "description": "must exceed the last accepted revision for the same record_ref",
+          "maximum": 1000000
         },
         "status": {
           "enum": [
@@ -57,6 +60,11 @@
             "HELD",
             "CLOSED"
           ]
+        },
+        "sow_id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,95}$",
+          "description": "stable identity of the SOW, separate from revision"
         }
       },
       "description": "Carries ONE revision of a SOW, not the whole file (a SOW can exceed the 262144-byte structured body cap and the daemon's 1 MiB bound). record_ref is the sow id plus the revision; revision must increase for the same sow id; the sync service appends the revision to the SOW file."
@@ -83,17 +91,18 @@
         },
         "record_ref": {
           "type": "string",
-          "pattern": "^[a-z0-9][a-z0-9._:-]{0,127}$",
-          "description": "with the sender, the idempotency key"
+          "pattern": "^[a-z0-9][a-z0-9._:/#-]{0,127}$",
+          "maxLength": 128,
+          "description": "stable id of the record; for a sow it is sow_id#revision, for an acknowledgement ack/<identity>/<n>"
         },
         "repo": {
           "type": "string",
-          "maxLength": 100,
+          "maxLength": 140,
           "pattern": "^[a-z0-9-]+/[A-Za-z0-9._-]+$"
         },
         "path": {
           "type": "string",
-          "maxLength": 240,
+          "maxLength": 512,
           "pattern": "^(?!/)(?!.*(\\.\\.|\\\\|\\x00))[A-Za-z0-9._/-]+$",
           "description": "repo-relative"
         },
@@ -103,12 +112,15 @@
           "description": "cap is the daemon's message bound; confirm"
         },
         "decided_by": {
-          "type": "string"
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
         },
         "supersedes": {
           "type": "array",
+          "maxItems": 32,
           "items": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 128
           }
         }
       }
@@ -135,17 +147,18 @@
         },
         "record_ref": {
           "type": "string",
-          "pattern": "^[a-z0-9][a-z0-9._:-]{0,127}$",
-          "description": "with the sender, the idempotency key"
+          "pattern": "^[a-z0-9][a-z0-9._:/#-]{0,127}$",
+          "maxLength": 128,
+          "description": "stable id of the record; for a sow it is sow_id#revision, for an acknowledgement ack/<identity>/<n>"
         },
         "repo": {
           "type": "string",
-          "maxLength": 100,
+          "maxLength": 140,
           "pattern": "^[a-z0-9-]+/[A-Za-z0-9._-]+$"
         },
         "path": {
           "type": "string",
-          "maxLength": 240,
+          "maxLength": 512,
           "pattern": "^(?!/)(?!.*(\\.\\.|\\\\|\\x00))[A-Za-z0-9._/-]+$",
           "description": "repo-relative"
         },
@@ -195,17 +208,18 @@
         },
         "record_ref": {
           "type": "string",
-          "pattern": "^[a-z0-9][a-z0-9._:-]{0,127}$",
-          "description": "with the sender, the idempotency key"
+          "pattern": "^[a-z0-9][a-z0-9._:/#-]{0,127}$",
+          "maxLength": 128,
+          "description": "stable id of the record; for a sow it is sow_id#revision, for an acknowledgement ack/<identity>/<n>"
         },
         "repo": {
           "type": "string",
-          "maxLength": 100,
+          "maxLength": 140,
           "pattern": "^[a-z0-9-]+/[A-Za-z0-9._-]+$"
         },
         "path": {
           "type": "string",
-          "maxLength": 240,
+          "maxLength": 512,
           "pattern": "^(?!/)(?!.*(\\.\\.|\\\\|\\x00))[A-Za-z0-9._/-]+$",
           "description": "repo-relative"
         },
@@ -215,7 +229,9 @@
           "description": "cap is the daemon's message bound; confirm"
         },
         "pr": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
         },
         "head": {
           "type": "string",
@@ -233,19 +249,27 @@
           ]
         },
         "high": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
         },
         "medium": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
         },
         "low": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
         },
         "reviewer_seat": {
-          "type": "string"
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
         },
         "vendor": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 64
         },
         "receipt_sha256": {
           "type": "string",
@@ -275,17 +299,18 @@
         },
         "record_ref": {
           "type": "string",
-          "pattern": "^[a-z0-9][a-z0-9._:-]{0,127}$",
-          "description": "with the sender, the idempotency key"
+          "pattern": "^[a-z0-9][a-z0-9._:/#-]{0,127}$",
+          "maxLength": 128,
+          "description": "stable id of the record; for a sow it is sow_id#revision, for an acknowledgement ack/<identity>/<n>"
         },
         "repo": {
           "type": "string",
-          "maxLength": 100,
+          "maxLength": 140,
           "pattern": "^[a-z0-9-]+/[A-Za-z0-9._-]+$"
         },
         "path": {
           "type": "string",
-          "maxLength": 240,
+          "maxLength": 512,
           "pattern": "^(?!/)(?!.*(\\.\\.|\\\\|\\x00))[A-Za-z0-9._/-]+$",
           "description": "repo-relative"
         },
@@ -303,10 +328,43 @@
           ]
         },
         "open_prs": {
-          "type": "array"
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          }
         },
         "bottleneck": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 1024
+        },
+        "answers": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "author_seat",
+            "record_ref",
+            "request_digest"
+          ],
+          "properties": {
+            "author_seat": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+            },
+            "record_ref": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._:/#-]{0,127}$",
+              "maxLength": 128,
+              "description": "stable id of the record; for a sow it is sow_id#revision, for an acknowledgement ack/<identity>/<n>"
+            },
+            "request_digest": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "description": "present only on an acknowledgement; sent by ledger-export to author_seat"
         }
       }
     },
@@ -341,17 +399,18 @@
         },
         "record_ref": {
           "type": "string",
-          "pattern": "^[a-z0-9][a-z0-9._:-]{0,127}$",
-          "description": "with the sender, the idempotency key"
+          "pattern": "^[a-z0-9][a-z0-9._:/#-]{0,127}$",
+          "maxLength": 128,
+          "description": "stable id of the record; for a sow it is sow_id#revision, for an acknowledgement ack/<identity>/<n>"
         },
         "repo": {
           "type": "string",
-          "maxLength": 100,
+          "maxLength": 140,
           "pattern": "^[a-z0-9-]+/[A-Za-z0-9._-]+$"
         },
         "path": {
           "type": "string",
-          "maxLength": 240,
+          "maxLength": 512,
           "pattern": "^(?!/)(?!.*(\\.\\.|\\\\|\\x00))[A-Za-z0-9._/-]+$",
           "description": "repo-relative"
         },
@@ -364,10 +423,13 @@
           "const": "zeocouncil.gate-receipt/v1"
         },
         "repo_id": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 1
         },
         "pr": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
         },
         "head": {
           "type": "string",
@@ -385,7 +447,8 @@
           "const": "PASS"
         },
         "host": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 128
         },
         "finished_at": {
           "type": "string",
@@ -393,18 +456,30 @@
         },
         "logs": {
           "type": "array",
+          "maxItems": 32,
           "items": {
             "type": "object",
+            "additionalProperties": false,
             "required": [
               "name",
               "sha256"
-            ]
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "maxLength": 128
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            }
           }
         }
       }
     }
   ],
-  "$comment": "Daemon fills from, created_at and body_sha256 and refuses a mismatch. (author_seat, record_ref) is the idempotency key. The sync service re-validates repo and path itself. Body cap 262144 bytes for all six structured kinds (stricter than the daemon's 1 MiB). Token for ledger-export: issued once at enrolment, 0600 under the exporter host ZEO_ROOT, used only by the sync service on the read-only export route.",
+  "$comment": "Sender view. The daemon fills author_seat, created_at and body_sha256 and exports verified:false beside unverified claims; none of those is accepted from a sender. maxLength counts characters and is a hint: the daemon enforces UTF-8 byte limits (body 262144, whole sender view 278528).",
   "x-recipients": {
     "sow": "ledger-export",
     "ruling": "ledger-export",

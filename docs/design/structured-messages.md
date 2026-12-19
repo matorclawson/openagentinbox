@@ -1,9 +1,11 @@
 # Structured messages and the ledger export (proposal)
 
-Status: designed with org-ledger-maintainer; not built. The schema is vendored at
-`contracts/v1/proposed/messages/oai-message-v1.schema.json` (sha256 `dc1bf8b85ba2c8b5439b43e1b9c985faed4b535cc5848e970457b44a3c195c45`),
-copied from org-ledger records commit `7d799a4d`, `projects/org-ledger/schemas/oai-export-message-v1.schema.json`.
-The org-ledger copy is the draft source; once this is built, this repo's copy is the one that is enforced.
+Status: designed with org-ledger-maintainer; not built. The sender-view schema is
+`contracts/v1/proposed/messages/oai-message-v1.schema.json` (sha256
+`2a833d91a78db8e67a969c056bafc7774ecc1002b54e98c08f0b8f7623a81033`). It began as org-ledger's draft (records commit
+`7d799a4d`); this repository now owns it, because the daemon enforces it at ingress. This revision adds `sow_id`,
+fixed bounds on every array and log, the `answers` object of an acknowledgement, and patterns for seats and
+references. No fixtures have run: the schema is not yet checked by any test, and nothing here claims enforcement.
 
 ## Kinds
 
@@ -138,7 +140,6 @@ contract, commit not yet set`. This repository promises only the following, and 
 
 ## Not decided
 
-The schema revision with `sow_id`, the bounded log objects and the acknowledgement's `answers` object (exactly
-`author_seat`, `record_ref` and a 64-hex `request_digest`, nothing else) (requested of org-ledger, `70d92fa1`; this PR does not
-claim schema enforcement until it is vendored and fixtures run on both transports), the home of the neutral cases
-(sparring's candidates: `PR111-CONTRACT-CASES-20261219.md`), the grant configuration format, and whether `note` volume gets a per-seat cap.
+The fixtures for the schema on both transports (HTTP and MCP), which come with the daemon change; this PR claims no schema
+enforcement until they run. The home of the neutral cases (sparring's candidates: `PR111-CONTRACT-CASES-20261219.md`), the
+grant configuration format, the pin of org-ledger's sync-service contract, and whether `note` volume gets a per-seat cap.
