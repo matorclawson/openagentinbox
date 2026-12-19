@@ -24,10 +24,12 @@ else. Untyped mail is a `note`.
 A structured record is a claim by an authenticated sender, never a verified fact. The daemon binds what it can and
 marks the rest.
 
-- **Sender-bound fields.** For `review-final`, `reviewer_seat` must equal the authenticated sender; for `ruling`,
-  `decided_by` must equal it or the sender must hold a grant for that kind; a `receipt` is accepted only from a sender
-  with a receipt grant. A mismatch is refused with `invalid_message` and writes nothing. Grants are per kind and per
-  seat in the daemon's configuration, and are tested for an enrolled sender without one.
+- **Grants, default deny.** Every structured kind except `status` and `design` needs a grant held by the sending seat
+  in the daemon's configuration; a sender without one is refused with `invalid_message` and nothing is written,
+  delivered or exported. A grant names the kind and, for `ruling` and `receipt`, the deciders or hosts it may speak
+  for and the `repo` and `path` prefix it may target. `reviewer_seat` of a `review-final` must equal the
+  authenticated sender, with no delegation. `decided_by` of a `ruling` must equal the sender, or be a decider named in
+  the sender's `ruling` grant and only for targets inside that grant. Anything else is refused.
 - **Unverified claims.** `vendor`, `result`, `host` and log objects in `review-final` and `receipt` are the sender's
   words. They export with `verified: false`. Only the sync service, checking a signed receipt or the Council's own
   record, may treat a PASS or an approval as true; the proposal is never a Council approval.
@@ -42,13 +44,22 @@ marks the rest.
 - **Stable SOW identity.** A `sow` has a `sow_id` (stable) and a `revision` (increasing). `record_ref` is
   `sow_id` plus `#` plus the revision for a `sow`. The schema needs the `sow_id` field; this is a requested change to
   the org-ledger draft.
-- **Canonical bytes.** The sender view as UTF-8 JSON with keys sorted and no insignificant whitespace, plus the
-  resolved recipient. The key is `(author_seat, record_ref)`. The same canonical bytes again return the original
-  message; different bytes under the same key are refused with `record_conflict` and change nothing. This holds
-  across concurrent sends, a replay and a restart.
-- **Bytes, not characters.** The 262144 limit counts UTF-8 bytes of the whole request body, checked before anything is
-  stored. Invalid UTF-8 is refused. Arrays (`supersedes`, receipt logs) have fixed bounds in the schema; `maxLength`
-  in the schema is a hint only.
+- **Canonical bytes.** The canonical form is RFC 8785 (JSON Canonicalization Scheme) of an object holding every
+  field of the sender view, with its numbers in the RFC's rendering, and the resolved recipient. Strings are compared
+  as received: no Unicode normalization is applied. A request with a duplicate member name, at any depth, is refused
+  as `invalid_message` before the canonical form is computed. Its SHA-256 is the request digest.
+- **Order of checks.** Look up `(author_seat, record_ref)` first. Same request digest: return the original response and
+  change nothing, even when a later revision of that `sow_id` exists. A different digest under the key: refuse with
+  `record_conflict`. Only for a new key is the SOW rule applied: a `revision` not above the highest accepted for that
+  `sow_id` is refused as `stale_revision`.
+- **Atomicity.** The lookup, the revision check and the insert are one store transaction. Of concurrent sends of one
+  key, one inserts; the others see the replay or the conflict. This holds across a restart because both the key and
+  the digest are persisted with the message.
+- **Bytes, not characters.** Two limits, both counted on the parsed UTF-8 value and not on transport framing, so HTTP
+  and MCP give the same answer: the `body` string is at most 262144 bytes, and the whole canonical sender view is at
+  most 278528 bytes (the body plus 16384 for the rest). Both are checked before anything is stored. Invalid UTF-8 is
+  refused. The array bounds (`supersedes`, receipt logs) are fixed in the schema with `maxItems` and a byte bound per
+  item; `maxLength` in the schema is a hint only.
 - **Unknown kind or version.** A declared `kind` or `schema_version` the daemon does not know is refused with
   `invalid_message`, never downgraded to `note`. Only mail with no `kind` is legacy untyped mail, and it reads and
   exports as `note` as before.
@@ -61,9 +72,14 @@ No new export route and no new authority. `ledger-export` reads its own received
 and `body_sha256`; an untyped message shows `kind: "note"`. Attachments stay a digest. The sync service holds the
 exporter token (mode 0600 under its host's `ZEO_ROOT`) and re-validates every `repo` and `path` itself.
 
-The export shows only the authenticated seat's own deliveries, keeps the arrival cursor, and is unchanged across a restore.
+The export shows only the authenticated seat's own deliveries and keeps the arrival cursor. After a restore the store
+reissues positions above its snapshot, as [the own-mail export](export-own-mail.md) says. The sync service therefore
+keeps the `post_id` at its last position, reads that position again before resuming, and starts from the beginning if
+it differs; it deduplicates on `(author_seat, record_ref)` and the request digest, so a replayed record is harmless and
+a record delivered after the snapshot is never lost.
 
 ## Not decided
 
-The home of the neutral cases for the refusals above (sparring's candidates: `PR111-CONTRACT-CASES-20261219.md`), the grant
-configuration format, and whether `note` volume gets a per-seat cap.
+The schema revision with `sow_id` and the bounded log objects (requested of org-ledger, `70d92fa1`; this PR does not
+claim schema enforcement until it is vendored and fixtures run on both transports), the home of the neutral cases
+(sparring's candidates: `PR111-CONTRACT-CASES-20261219.md`), the grant configuration format, and whether `note` volume gets a per-seat cap.
