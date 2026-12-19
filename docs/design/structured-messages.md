@@ -54,8 +54,11 @@ marks the rest.
   as `invalid_message` before the canonical form is computed. Its SHA-256 is the request digest.
 - **Order of checks.** First the caller: a current credential, the kind's grant as it stands now, and the resolved
   recipient. A revoked credential or grant is refused before any lookup, so no earlier response is ever returned to an
-  unauthorized caller, and a refusal writes nothing. Then look up `(author_seat, record_ref)`. Same request digest:
-  return the original response and change nothing, even when a later revision of that `sow_id` exists. A different
+  unauthorized caller, and a refusal writes nothing. Then look up `(author_seat, record_ref)`. Same request digest
+  (an exact resend), by kind: for a structured message to `ledger-export`, return the original response and append one
+  new `redelivery` delivery to `ledger-export` in the same transaction; for an acknowledgement, return the original
+  response and add no delivery. Neither branch changes the stored message, and both hold even when a later revision of
+  that `sow_id` exists. A different
   digest under the key: refuse with `record_conflict`. Only for a new key is the SOW rule applied: a `revision` not
   above the highest accepted for that `sow_id` is refused as `stale_revision`.
 - **Atomicity and revision order.** The authorization re-check, the lookup, the revision check and the insert are one
@@ -77,8 +80,20 @@ marks the rest.
 ## Export
 
 No new export route and no new authority. `ledger-export` reads its own received mail through
-[the own-mail export](export-own-mail.md). Each item gains the top-level fields `kind`, `schema_version`, `record_ref`
-and `body_sha256`; an untyped message shows `kind: "note"`. Attachments stay a digest. The sync service holds the
+[the own-mail export](export-own-mail.md). Each item keeps its existing fields, where `from` is the authenticated author
+(`author_seat`) and `created_at` is the daemon's clock, and gains these top-level fields, present on every item:
+
+| field | type | meaning |
+|---|---|---|
+| `kind` | string | one of the six kinds, or `"note"` for untyped mail |
+| `schema_version` | integer or null | `1` for a structured kind, null for a note |
+| `record_ref` | string or null | the sender's reference; null for a note |
+| `body_sha256` | string (64 hex) or null | the daemon's digest of `body`; null for a note |
+| `request_digest` | string (64 hex) or null | SHA-256 of the canonical form below; null for a note |
+| `redelivery` | boolean | false on the first delivery, true on each copy added by an exact resend |
+| `verified` | boolean | always false for a structured claim; the service verifies, never the daemon |
+
+The sync service computes a record's identity from `from`, `record_ref` and `request_digest`. Attachments stay a digest. The sync service holds the
 exporter token (mode 0600 under its host's `ZEO_ROOT`) and re-validates every `repo` and `path` itself.
 
 The export shows only the authenticated seat's own deliveries and keeps the arrival cursor. After a restore the store
@@ -126,7 +141,8 @@ the sender resends, the sync service finds the record in its ledger, and acknowl
 
 **Interface to the sync service.** The sync service, its durable ledger and its publication to repositories belong to
 org-ledger-maintainer and are specified in its own contract, pinned here when accepted: `PIN: org-ledger sync-service
-contract, commit not yet set`. This repository promises only the following, and the service must rely on nothing else.
+contract, commit not yet set` (unpinned: the only org-ledger record is an earlier draft, `7d799a4d`, with no
+acknowledgement or redelivery agreement, so it is not accepted as the pin). This repository promises only the following, and the service must rely on nothing else.
 - Delivery: every accepted structured message reaches `ledger-export` once, with an arrival position; an exact resend
   adds one `redelivery` copy, and an acknowledgement is never redelivered.
 - Identity: each item carries `kind`, `schema_version`, `record_ref`, `body_sha256` and `author_seat` (daemon-set), and
