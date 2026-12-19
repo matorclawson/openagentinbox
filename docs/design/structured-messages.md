@@ -122,37 +122,19 @@ message; otherwise it is the redelivery above. `ledger-export` may send a restor
 this up; nothing depends on it. After a restore that follows a sync commit and precedes the sender's acknowledgement,
 the sender resends, the sync service finds the record in its ledger, and acknowledges.
 
-**Sync-side crash boundary.** The sync service owns a durable ledger, and the repository is only its destination.
-- **Identity.** A record's identity is the SHA-256 of the canonical form (RFC 8785) of the object
-  `{"author_seat", "record_ref", "request_digest"}`, written as 64 lowercase hex digits. The commit trailer is
-  `OAI-Record: sha256:<hex>`. No author or reference is ever parsed back out of it, so no separator can collide.
-- **Intent first.** Before touching a destination the service builds the commit locally, then durably writes an
-  intent with the identity, the destination, the expected parent and the new commit id. The order per destination is
-  intent, publish, mark intent done, advance the checkpoint, acknowledge.
-- **Reconciliation does not search history.** On start the service reads its open intents and asks the destination
-  whether each recorded commit id is an ancestor of the branch head, which holds however many unrelated commits
-  followed. If it is, the intent is marked done and the order resumes at the checkpoint. If it is not, the service
-  publishes it again.
-- **One owner per identity and destination.** The ledger holds at most one intent for each `(identity, destination)`,
-  enforced by a unique key, so two publishers cannot prepare separate commits for one record: the second finds the
-  claim and does not build. An intent carries a lease and a fencing number. When the owner dies, a successor takes the
-  intent only after the lease expires, raises the number, and before building anything reconciles every commit id the
-  intent has ever recorded. Every ledger write for an intent (marking it done, replacing its commit id) must present the
-  current fencing number, so a stale owner's writes are refused.
-- **Compare-and-swap publish.** Publishing moves the branch from the intent's expected parent to its commit. A rejected
-  update means the branch moved: the owner fetches, checks whether any commit id the intent has recorded is now an
-  ancestor of the head (and if so marks the intent done and stops), then records a new commit id built on the new head
-  before it publishes again. Ids are only added to the intent's list, never dropped. A stale owner that publishes late
-  therefore either fails its swap or is found by the successor's check, and a record is never committed twice.
-  Each destination has one checkpoint, advanced only past records whose intents are done, in record order, and never
-  past a record that is not committed there. Destinations retry independently.
-- **Tests.** A crash after publish; enough unrelated commits afterwards to exceed any bounded search; two
-  independently prepared intents for one record; two publishers racing for one branch; an owner that dies after
-  publishing and a stale owner that wakes late; a rejected update followed by a crash; a retry after reconciliation.
-
-Which repository and path a record goes to (`mem-`, `art-` and `tools-` per organization) comes from the service's own
-authorization map; its format, cutover and collision rules belong to the export service and are outside this PR.
-Cases: sparring's `PR111-CONTRACT-CASES-20261219.md` and `EXPORT-SERVICE-CASES-20261219.md`.
+**Interface to the sync service.** The sync service, its durable ledger and its publication to repositories belong to
+org-ledger-maintainer and are specified in its own contract, pinned here when accepted: `PIN: org-ledger sync-service
+contract, commit not yet set`. This repository promises only the following, and the service must rely on nothing else.
+- Delivery: every accepted structured message reaches `ledger-export` once, with an arrival position; an exact resend
+  adds one `redelivery` copy, and an acknowledgement is never redelivered.
+- Identity: each item carries `kind`, `schema_version`, `record_ref`, `body_sha256` and `author_seat` (daemon-set), and
+  the request digest, so the service can compute the record identity (the SHA-256 of the RFC 8785 form of
+  `{author_seat, record_ref, request_digest}`) without parsing.
+- Acknowledgement: a `status` with `answers {author_seat, record_ref, request_digest}` from `ledger-export` to the
+  author, `record_ref` `ack/<identity>/<n>`, a new `n` for each send.
+- Not promised: survival of a message beyond the store's backups (senders resend until acknowledged), or any property of
+  what the service writes to a repository. The end-to-end export guarantee exists only once the service contract and
+  its implementation are reviewed and tested; this design does not claim it.
 
 ## Not decided
 
