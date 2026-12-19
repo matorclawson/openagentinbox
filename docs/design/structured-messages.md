@@ -100,11 +100,20 @@ acknowledgement from `ledger-export` whose `author_seat`, `record_ref` and `requ
 `status` leaves the record retained.
 
 **Resend reaches the service.** An exact resend (same key, same digest) returns the original message and also appends
-one new delivery of that message to `ledger-export`, marked `redelivery`, in the same transaction as the lookup. The
+one new delivery of that message to `ledger-export`, marked `redelivery`, in the same transaction as the lookup. This
+rule is for the structured kinds sent to `ledger-export`; an acknowledgement is exempt (see below). The
 sync service finds the record in its durable ledger, writes nothing, and sends the acknowledgement again. The extra
 delivery costs one export item per resend, bounded by the sender's timeout. This works with the daemon neither
 restarted nor restored, and it is tested that way: checkpoint the original, drop the acknowledgement, resend, and see
 one repository commit and one new acknowledgement.
+
+**Acknowledgement keys.** An acknowledgement is not redelivered. Its `record_ref` is `ack/<identity>/<n>`, where
+`<identity>` is the record's hash above and `<n>` is a counter the sync service raises each time it sends one for that
+record. A sender's resend makes the service send the next `n`, which is a new key and a new message, so an
+acknowledgement lost to the sender can always be replaced. If the service crashes and sends the same `n` again, that is
+an exact retry: it returns the original and adds nothing. Tests: an accepted acknowledgement the sender never saw; and a
+restore after the acknowledgement was accepted, where the store lacks it, the sender resends, and the service sends
+the next one.
 
 **Lost messages and restores.** No restore announcement is needed for correctness. A sender resends every
 unacknowledged record after a timeout and after any restart of its own, so a lost notice, a lost acknowledgement or a
@@ -124,13 +133,22 @@ the sender resends, the sync service finds the record in its ledger, and acknowl
   whether each recorded commit id is an ancestor of the branch head, which holds however many unrelated commits
   followed. If it is, the intent is marked done and the order resumes at the checkpoint. If it is not, the service
   publishes it again.
-- **Concurrent publishers.** Publishing is a compare-and-swap of the branch from the intent's expected parent to the
-  new commit. A rejected update means another writer moved the branch: the service fetches, checks whether any open
-  intent's commit is now an ancestor (marking those done), rebuilds the commit on the new head, replaces the intent's
-  parent and commit id, and retries. Each destination has one checkpoint, advanced only past records whose intents are
-  done, in record order, and never past a record that is not committed there. Destinations retry independently.
-- **Tests.** A crash after publish; enough unrelated commits afterwards to exceed any bounded search; two publishers
-  racing for one branch; a rejected update followed by a crash.
+- **One owner per identity and destination.** The ledger holds at most one intent for each `(identity, destination)`,
+  enforced by a unique key, so two publishers cannot prepare separate commits for one record: the second finds the
+  claim and does not build. An intent carries a lease and a fencing number. When the owner dies, a successor takes the
+  intent only after the lease expires, raises the number, and before building anything reconciles every commit id the
+  intent has ever recorded. Every ledger write for an intent (marking it done, replacing its commit id) must present the
+  current fencing number, so a stale owner's writes are refused.
+- **Compare-and-swap publish.** Publishing moves the branch from the intent's expected parent to its commit. A rejected
+  update means the branch moved: the owner fetches, checks whether any commit id the intent has recorded is now an
+  ancestor of the head (and if so marks the intent done and stops), then records a new commit id built on the new head
+  before it publishes again. Ids are only added to the intent's list, never dropped. A stale owner that publishes late
+  therefore either fails its swap or is found by the successor's check, and a record is never committed twice.
+  Each destination has one checkpoint, advanced only past records whose intents are done, in record order, and never
+  past a record that is not committed there. Destinations retry independently.
+- **Tests.** A crash after publish; enough unrelated commits afterwards to exceed any bounded search; two
+  independently prepared intents for one record; two publishers racing for one branch; an owner that dies after
+  publishing and a stale owner that wakes late; a rejected update followed by a crash; a retry after reconciliation.
 
 Which repository and path a record goes to (`mem-`, `art-` and `tools-` per organization) comes from the service's own
 authorization map; its format, cutover and collision rules belong to the export service and are outside this PR.
