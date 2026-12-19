@@ -35,7 +35,8 @@ marks the rest.
   words. They export with `verified: false`. Only the sync service, checking a signed receipt or the Council's own
   record, may treat a PASS or an approval as true; the proposal is never a Council approval.
 - **Recipients.** After canonical identity resolution (aliases, case, duplicates) a structured message has exactly one
-  recipient, `ledger-export`. A mixed or duplicate list, or a second recipient, is refused. Normal send authorization
+  recipient, `ledger-export`; the single exception is the acknowledgement below, whose one recipient is the `author_seat`
+  it names and whose sender must be `ledger-export`. A mixed or duplicate list, or a second recipient, is refused. Normal send authorization
   applies first; being addressed to the exporter grants it no read of other mail and no write to any repository.
 - **Repository and path.** The sync service, not the daemon, decides where a record is stored: it authorizes `repo` and
   `path` by authenticated author and kind from its own map, then checks syntax.
@@ -98,27 +99,46 @@ is refused as `invalid_message`, writes nothing and delivers nothing. A sender d
 acknowledgement from `ledger-export` whose `author_seat`, `record_ref` and `request_digest` equal its own; any other
 `status` leaves the record retained.
 
-**Lost messages and restores.** No restore announcement is needed for correctness. A sender resends every
-unacknowledged record after a timeout and after any restart of its own, so a lost announcement, a lost acknowledgement
-or a restored store all lead to the same resend. The resend is idempotent (same key, same digest returns the original
-message) and the sync service sends the acknowledgement again from its durable ledger. `ledger-export` may send a
-restore notice as a plain `note` to speed this up; nothing depends on it. The case that matters is a restore after the
-sync service committed but before the sender saw the acknowledgement: the store lacks the record, the sender resends,
-the sync service finds the record already in its ledger, writes nothing, and acknowledges.
+**Resend reaches the service.** An exact resend (same key, same digest) returns the original message and also appends
+one new delivery of that message to `ledger-export`, marked `redelivery`, in the same transaction as the lookup. The
+sync service finds the record in its durable ledger, writes nothing, and sends the acknowledgement again. The extra
+delivery costs one export item per resend, bounded by the sender's timeout. This works with the daemon neither
+restarted nor restored, and it is tested that way: checkpoint the original, drop the acknowledgement, resend, and see
+one repository commit and one new acknowledgement.
 
-**Sync-side crash boundary.** For each destination repository the sync service does three steps in this order:
-publish, checkpoint, acknowledge. Each published commit carries the trailer `OAI-Record: author_seat/record_ref/digest`.
-On start, and before every publish, the service looks for that trailer in the destination's recent history, and when it
-finds one it advances the checkpoint and acknowledges without a second commit. A crash after the publish and before the
-checkpoint, or after the checkpoint and before the acknowledgement, therefore leaves exactly one commit and, after a
-resend, one acknowledgement. Destinations are retried independently, and a destination's checkpoint never passes a
-record that is not committed there. Which repository and path a record goes to (`mem-`, `art-` and `tools-` per
-organization) comes from the service's own authorization map; its format, cutover and collision rules belong to the
-export service and are outside this PR. Cases: sparring's `PR111-CONTRACT-CASES-20261219.md` and
-`EXPORT-SERVICE-CASES-20261219.md`.
+**Lost messages and restores.** No restore announcement is needed for correctness. A sender resends every
+unacknowledged record after a timeout and after any restart of its own, so a lost notice, a lost acknowledgement or a
+restored store all lead to the same resend. If the store was restored and lacks the record, the resend is a new
+message; otherwise it is the redelivery above. `ledger-export` may send a restore notice as a plain `note` to speed
+this up; nothing depends on it. After a restore that follows a sync commit and precedes the sender's acknowledgement,
+the sender resends, the sync service finds the record in its ledger, and acknowledges.
+
+**Sync-side crash boundary.** The sync service owns a durable ledger, and the repository is only its destination.
+- **Identity.** A record's identity is the SHA-256 of the canonical form (RFC 8785) of the object
+  `{"author_seat", "record_ref", "request_digest"}`, written as 64 lowercase hex digits. The commit trailer is
+  `OAI-Record: sha256:<hex>`. No author or reference is ever parsed back out of it, so no separator can collide.
+- **Intent first.** Before touching a destination the service builds the commit locally, then durably writes an
+  intent with the identity, the destination, the expected parent and the new commit id. The order per destination is
+  intent, publish, mark intent done, advance the checkpoint, acknowledge.
+- **Reconciliation does not search history.** On start the service reads its open intents and asks the destination
+  whether each recorded commit id is an ancestor of the branch head, which holds however many unrelated commits
+  followed. If it is, the intent is marked done and the order resumes at the checkpoint. If it is not, the service
+  publishes it again.
+- **Concurrent publishers.** Publishing is a compare-and-swap of the branch from the intent's expected parent to the
+  new commit. A rejected update means another writer moved the branch: the service fetches, checks whether any open
+  intent's commit is now an ancestor (marking those done), rebuilds the commit on the new head, replaces the intent's
+  parent and commit id, and retries. Each destination has one checkpoint, advanced only past records whose intents are
+  done, in record order, and never past a record that is not committed there. Destinations retry independently.
+- **Tests.** A crash after publish; enough unrelated commits afterwards to exceed any bounded search; two publishers
+  racing for one branch; a rejected update followed by a crash.
+
+Which repository and path a record goes to (`mem-`, `art-` and `tools-` per organization) comes from the service's own
+authorization map; its format, cutover and collision rules belong to the export service and are outside this PR.
+Cases: sparring's `PR111-CONTRACT-CASES-20261219.md` and `EXPORT-SERVICE-CASES-20261219.md`.
 
 ## Not decided
 
-The schema revision with `sow_id` and the bounded log objects (requested of org-ledger, `70d92fa1`; this PR does not
+The schema revision with `sow_id`, the bounded log objects and the acknowledgement's `answers` object (exactly
+`author_seat`, `record_ref` and a 64-hex `request_digest`, nothing else) (requested of org-ledger, `70d92fa1`; this PR does not
 claim schema enforcement until it is vendored and fixtures run on both transports), the home of the neutral cases
 (sparring's candidates: `PR111-CONTRACT-CASES-20261219.md`), the grant configuration format, and whether `note` volume gets a per-seat cap.
