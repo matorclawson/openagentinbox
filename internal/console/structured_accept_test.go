@@ -134,7 +134,7 @@ func TestStructuredSenderBoundClaims(t *testing.T) {
 		t.Fatalf("own review: %v", err)
 	}
 	_, err = f.send(req(`{"kind":"ruling","schema_version":1,"record_ref":"r1","repo":"a/b","path":"p","body":"x","decided_by":"architect"}`, uuid.NewString()))
-	wantCode(t, err, 400, "decided_by is the sender")
+	wantCode(t, err, 400, "ruling grant does not cover this decider")
 }
 
 func TestStructuredReplayRedeliveryAndConflict(t *testing.T) {

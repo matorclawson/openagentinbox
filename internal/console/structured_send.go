@@ -21,7 +21,8 @@ const exporterSeat = "ledger-export"
 // kind. There is no default row, so every kind that needs a grant is refused until the owner adds one.
 const structuredSchema = `
 CREATE TABLE IF NOT EXISTS structured_grants(seat TEXT NOT NULL,kind TEXT NOT NULL,PRIMARY KEY(seat,kind)) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS structured_delegations(seat TEXT NOT NULL,kind TEXT NOT NULL,subject TEXT NOT NULL,repo TEXT NOT NULL,path_prefix TEXT NOT NULL CHECK(path_prefix<>''),PRIMARY KEY(seat,kind,subject,repo,path_prefix)) WITHOUT ROWID;
+-- a scope of a ruling or receipt grant: the decider (or host) it speaks for, and the repo and path prefix it may target
+CREATE TABLE IF NOT EXISTS structured_scopes(seat TEXT NOT NULL,kind TEXT NOT NULL,subject TEXT NOT NULL,repo TEXT NOT NULL,path_prefix TEXT NOT NULL CHECK(path_prefix<>''),PRIMARY KEY(seat,kind,subject,repo,path_prefix)) WITHOUT ROWID;
 `
 
 // grantedKinds need a grant; status and design do not. An acknowledgement, a status with answers, needs the grant
@@ -78,18 +79,39 @@ func (p *structuredPlan) authorize(q rowQuerier) error {
 			return failure{400, "invalid_message: no grant for " + kind}
 		}
 	}
-	// A ruling's decided_by is the sender, or a decider the sender's delegation names for this repo and a path prefix of
-	// the target. Judged as the store stands now, with the grant, so a withdrawn delegation refuses a retry as well.
-	if p.rec.Kind == "ruling" && p.rec.DecidedBy != p.sender {
+	// A ruling and a receipt are scoped (design, "Grants"): the grant names whom or what the sender may speak for and the
+	// repo and path prefix it may target. The subject is the ruling's decided_by (the sender's own name for its own
+	// decisions, another seat's for a delegated one) or the receipt's host. No row for the subject, the repo and a prefix
+	// of the target path means no grant for that target. Judged as the store stands now, so a withdrawn row refuses a
+	// retry as well.
+	if subject := p.scopeSubject(); subject != "" {
 		var n int
-		if err := q.QueryRow("SELECT count(*) FROM structured_delegations WHERE seat=? AND kind='ruling' AND subject=? AND repo=? AND substr(?,1,length(path_prefix))=path_prefix", p.sender, p.rec.DecidedBy, p.rec.Repo, p.rec.Path).Scan(&n); err != nil {
+		if err := q.QueryRow("SELECT count(*) FROM structured_scopes WHERE seat=? AND kind=? AND subject=? AND repo=? AND substr(?,1,length(path_prefix))=path_prefix", p.sender, p.rec.Kind, subject, p.rec.Repo, p.rec.Path).Scan(&n); err != nil {
 			return err
 		}
 		if n == 0 {
-			return failure{400, "invalid_message: decided_by is the sender or a delegated decider for this target"}
+			return failure{400, "invalid_message: " + p.rec.Kind + " grant does not cover this " + p.scopeName() + " and target"}
 		}
 	}
 	return nil
+}
+
+// scopeSubject is what a scoped grant is matched on, or "" for a kind with no scope.
+func (p *structuredPlan) scopeSubject() string {
+	switch p.rec.Kind {
+	case "ruling":
+		return p.rec.DecidedBy
+	case "receipt":
+		return p.rec.Host
+	}
+	return ""
+}
+
+func (p *structuredPlan) scopeName() string {
+	if p.rec.Kind == "receipt" {
+		return "host"
+	}
+	return "decider"
 }
 
 // structuredRequest applies the request-shape rules of a structured send: exactly one of body and structured, no intent,
