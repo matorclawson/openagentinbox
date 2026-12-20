@@ -234,7 +234,7 @@ func watch(ctx context.Context, path string, p profile) error {
 	return nil
 }
 
-const usage = "openagentinbox-client [--seat NAME] mcp | whoami | authorization | onboard ORIGIN [--watch|--install-worker] | verify ORIGIN CURRENT_NAME [MAILBOX_ID] | use-name ORIGIN CURRENT_NAME MAILBOX_ID | bind ORIGIN --token-stdin | login ORIGIN | status ORIGIN | tickets ORIGIN DIRECTORY | join ORIGIN NAME [--ticket-stdin] | admin archive|unarchive ORIGIN NAME... [--dry-run] | host-info ORIGIN | handshake ORIGIN DIRECTORY | inbox|sent [BEFORE] | threads inbox|sent [BEFORE] | thread ROOT [BEFORE] | read ID | email-original ID | email-file TO SUBJECT BODY FILE [UUID] | send TO SUBJECT BODY [UUID] | request|urgent TO SUBJECT BODY [UUID] | reply ID TO SUBJECT BODY [UUID] | receipt ID | alerts | mail-counts | request-action accept|defer|resolve|decline ID [RFC3339] | watch | notify help | notify supervise [status] CONFIG"
+const usage = "openagentinbox-client [--seat NAME] mcp | whoami | authorization | onboard ORIGIN [--watch|--install-worker] | verify ORIGIN CURRENT_NAME [MAILBOX_ID] | use-name ORIGIN CURRENT_NAME MAILBOX_ID | bind ORIGIN --token-stdin | login ORIGIN | status ORIGIN | tickets ORIGIN DIRECTORY | join ORIGIN NAME [--ticket-stdin] | admin archive|unarchive ORIGIN NAME... [--dry-run] | host-info ORIGIN | handshake ORIGIN DIRECTORY | inbox|sent [BEFORE] | threads inbox|sent [BEFORE] | thread ROOT [BEFORE] | read ID | email-original ID | email-file TO SUBJECT BODY FILE [UUID] | send TO SUBJECT BODY [UUID] | request|urgent TO SUBJECT BODY [UUID] | reply ID TO SUBJECT BODY [UUID] | receipt ID | alerts | mail-counts | request-action accept|defer|resolve|decline ID [RFC3339] | watch | bridge --origin ORIGIN --transport-cmd CMD --state-dir DIR [--max-concurrent N] [--max-attempts N] [--timeout D] | notify help | notify supervise [status] CONFIG"
 
 func run(ctx context.Context, args []string) error {
 	if len(args) == 1 && args[0] == "version" {
@@ -261,7 +261,7 @@ func run(ctx context.Context, args []string) error {
 		seat, args = args[1], args[2:]
 		path = filepath.Join(home, ".config/openagentinbox/seats", seat+".json")
 		switch args[0] {
-		case "mcp", "mail-counts", "sent", "thread", "threads", "receipt", "reply", "alerts", "authorization", "notify", "whoami", "use-name", "bind", "verify", "inbox", "read", "send", "watch", "join", "request", "urgent", "request-action", "email-file", "email-original":
+		case "mcp", "mail-counts", "sent", "thread", "threads", "receipt", "reply", "alerts", "authorization", "notify", "whoami", "use-name", "bind", "verify", "inbox", "read", "send", "watch", "bridge", "join", "request", "urgent", "request-action", "email-file", "email-original":
 		default:
 			return errors.New("expected a seat command")
 		}
@@ -488,6 +488,9 @@ func run(ctx context.Context, args []string) error {
 			route = "whoami"
 		case cmd == "watch" && len(a) == 0:
 			return watch(ctx, path, p)
+		case cmd == "bridge" && seat != "":
+			keepConnectionsAlive()
+			return runBridge(ctx, p, a, os.Stderr)
 		case (cmd == "sent" || cmd == "inbox") && len(a) <= 1:
 			route = "inbox?folder=" + cmd
 			if len(a) == 1 {
