@@ -174,10 +174,6 @@ func (s *server) send(_ http.ResponseWriter, r *http.Request) (any, error) {
 		if plan, e = structuredRequest(&q, raw, src, credential); e != nil {
 			return nil, e
 		}
-		// Before the send key is looked up, so a retry after a revocation is refused like a new send.
-		if e = plan.authorize(s.store.Reader()); e != nil {
-			return nil, e
-		}
 		q.Body = plan.rec.Body
 	}
 	q.Subject = strings.TrimSpace(q.Subject)
@@ -223,7 +219,13 @@ func (s *server) send(_ http.ResponseWriter, r *http.Request) (any, error) {
 		}
 		msg.Body = plan.rec.Canonical
 	}
-	id, e := s.store.AcceptMail(r.Context(), opKey, msg, timestamp, func(tx *sql.Tx) error {
+	var check func(*sql.Tx) error
+	if plan != nil {
+		// In the accepting transaction and before the send key is looked up, on every write path, so a retry after a
+		// revocation is refused as a new send is and no stored answer is returned to a caller no longer allowed.
+		check = func(tx *sql.Tx) error { return plan.authorize(tx) }
+	}
+	id, e := s.store.AcceptMailChecked(r.Context(), opKey, msg, timestamp, check, func(tx *sql.Tx) error {
 		// Checked as the message is stored, so a revocation cannot slip in between.
 		// A retry of an accepted message does not come here and keeps its answer.
 		if route == nil && q.To != s.operator {

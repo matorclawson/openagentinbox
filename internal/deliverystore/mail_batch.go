@@ -12,6 +12,7 @@ type mailWrite struct {
 	key      string
 	msg      Message
 	at       time.Time
+	check    func(*sql.Tx) error
 	record   func(*sql.Tx) error
 	id       string
 	err      error
@@ -29,12 +30,18 @@ type mailWriteQueue struct {
 // AcceptMail shares a commit only when sends already overlap. The first send
 // starts immediately. Overflow uses the ordinary serialized SQLite writer.
 func (s *Store) AcceptMail(ctx context.Context, key string, msg Message, at time.Time, record func(*sql.Tx) error) (string, error) {
+	return s.AcceptMailChecked(ctx, key, msg, at, nil, record)
+}
+
+// AcceptMailChecked is AcceptMail with check, which runs in the same transaction before the key is looked up, on every
+// path (the first send, a batch and the overflow writer), so a retry is authorized as a new send is.
+func (s *Store) AcceptMailChecked(ctx context.Context, key string, msg Message, at time.Time, check, record func(*sql.Tx) error) (string, error) {
 	q := &s.mailWrites
 	q.mu.Lock()
 	if !q.running {
 		q.running = true
 		q.mu.Unlock()
-		id, err := s.AcceptWithReceipt(ctx, key, msg, at, record)
+		id, err := s.acceptChecked(ctx, key, msg, at, check, record)
 		if batch := q.next(); len(batch) > 0 {
 			go s.drainMail(batch)
 		}
@@ -43,9 +50,9 @@ func (s *Store) AcceptMail(ctx context.Context, key string, msg Message, at time
 	n := len(msg.Body)
 	if len(q.pending) >= 32 || q.bytes+n > 1<<20 {
 		q.mu.Unlock()
-		return s.AcceptWithReceipt(ctx, key, msg, at, record)
+		return s.acceptChecked(ctx, key, msg, at, check, record)
 	}
-	w := &mailWrite{ctx: ctx, key: key, msg: msg, at: at, record: record, done: make(chan struct{})}
+	w := &mailWrite{ctx: ctx, key: key, msg: msg, at: at, check: check, record: record, done: make(chan struct{})}
 	q.pending = append(q.pending, w)
 	q.bytes += n
 	q.mu.Unlock()
@@ -66,7 +73,7 @@ func (s *Store) drainMail(batch []*mailWrite) {
 	for len(batch) > 0 {
 		if len(batch) == 1 {
 			w := batch[0]
-			w.id, w.err = s.AcceptWithReceipt(w.ctx, w.key, w.msg, w.at, w.record)
+			w.id, w.err = s.acceptChecked(w.ctx, w.key, w.msg, w.at, w.check, w.record)
 		} else {
 			err := s.commitMail(batch)
 			for _, w := range batch {
@@ -98,7 +105,12 @@ func (s *Store) commitMail(batch []*mailWrite) error {
 		if _, err = tx.Exec("SAVEPOINT mail_item"); err != nil {
 			return err
 		}
-		w.id, w.inserted, w.err = s.acceptTx(w.ctx, tx, w.key, w.msg, w.at, nil)
+		if w.check != nil {
+			w.err = w.check(tx)
+		}
+		if w.err == nil {
+			w.id, w.inserted, w.err = s.acceptTx(w.ctx, tx, w.key, w.msg, w.at, nil)
+		}
 		if w.err == nil && w.inserted && w.record != nil {
 			w.err = w.record(tx)
 		}

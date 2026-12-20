@@ -46,8 +46,9 @@ type rowQuerier interface {
 }
 
 // authorize judges the sender as the store stands now: the credential it authenticated with is still the seat's current
-// one, and the kind's grant is still held. It runs before the idempotency lookup, so a retry never returns an earlier
-// answer to a caller that is no longer allowed, and again inside the accepting transaction.
+// one, and the kind's grant is still held. The store runs it inside the accepting transaction before the idempotency
+// lookup (AcceptMailChecked), so a retry never returns an earlier answer to a caller that is no longer allowed, however
+// it races a revocation; store runs it once more before it writes.
 func (p *structuredPlan) authorize(q rowQuerier) error {
 	if p.credential != "" {
 		var n int

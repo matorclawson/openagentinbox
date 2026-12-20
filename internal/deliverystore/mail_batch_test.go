@@ -107,3 +107,57 @@ func TestQueuedSendsWaitForCommitAndRespectCancellation(t *testing.T) {
 		t.Fatal(n, err)
 	}
 }
+
+// The check runs before the operation key is looked up, on every write path. A retry of an accepted message must not
+// return its stored answer to a caller the check now refuses, and a refusal leaves nothing behind.
+func TestCheckRunsBeforeTheKeyLookupOnEveryPath(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "store.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	msg := func(id string) Message {
+		return Message{ID: id, Sender: "a", Recipients: []string{"b"}, Body: []byte("test")}
+	}
+	first, err := s.AcceptMailChecked(ctx, "k", msg("first"), time.Now(), func(*sql.Tx) error { return nil }, nil)
+	if err != nil || first != "first" {
+		t.Fatal(first, err)
+	}
+	count := func(table string) (n int) {
+		t.Helper()
+		if err := s.db.QueryRow("SELECT count(*) FROM " + table).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	denied := errors.New("no longer allowed")
+	refuse := func(*sql.Tx) error { return denied }
+
+	// The first-send path.
+	if got, err := s.AcceptMailChecked(ctx, "k", msg("again"), time.Now(), refuse, nil); err != denied || got != "" {
+		t.Fatalf("retry after revocation: %q %v", got, err)
+	}
+	// A new key is refused the same way, and the check ran before anything was written.
+	if _, err := s.AcceptMailChecked(ctx, "k2", msg("second"), time.Now(), refuse, nil); err != denied {
+		t.Fatal(err)
+	}
+	// The batched path, with an allowed neighbour that must still commit.
+	retry := &mailWrite{ctx: ctx, key: "k", at: time.Now(), msg: msg("batched-retry"), check: refuse}
+	fresh := &mailWrite{ctx: ctx, key: "k3", at: time.Now(), msg: msg("third"), check: func(*sql.Tx) error { return nil }}
+	if err := s.commitMail([]*mailWrite{retry, fresh}); err != nil {
+		t.Fatal(err)
+	}
+	if retry.err != denied || retry.id != "" || retry.inserted || fresh.err != nil || !fresh.inserted {
+		t.Fatalf("batch: retry %+v fresh %+v", retry, fresh)
+	}
+	// The drain path for a single queued write.
+	one := &mailWrite{ctx: ctx, key: "k", at: time.Now(), msg: msg("drained"), check: refuse, done: make(chan struct{})}
+	s.drainMail([]*mailWrite{one})
+	if one.err != denied || one.id != "" {
+		t.Fatalf("drain: %+v", one)
+	}
+	if count("messages") != 2 || count("operations") != 2 {
+		t.Fatalf("messages %d operations %d, want 2 and 2", count("messages"), count("operations"))
+	}
+}

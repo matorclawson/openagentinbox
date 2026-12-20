@@ -371,11 +371,23 @@ func (s *Store) AcceptContext(ctx context.Context, opKey string, m Message, now 
 
 // AcceptWithReceipt atomically applies delivery-specific bookkeeping on first insertion.
 func (s *Store) AcceptWithReceipt(ctx context.Context, opKey string, m Message, now time.Time, record func(*sql.Tx) error) (string, error) {
+	return s.acceptChecked(ctx, opKey, m, now, nil, record)
+}
+
+// acceptChecked is AcceptWithReceipt with check, which runs inside the transaction before the operation key is looked
+// up. A caller that must be authorized again on every attempt, a retry included, puts that test there: a retry of an
+// accepted message returns its stored answer without reaching record, so record cannot be the place.
+func (s *Store) acceptChecked(ctx context.Context, opKey string, m Message, now time.Time, check, record func(*sql.Tx) error) (string, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return "", err
 	}
 	defer tx.Rollback()
+	if check != nil {
+		if err = check(tx); err != nil {
+			return "", err
+		}
+	}
 	id, inserted, err := s.acceptTx(ctx, tx, opKey, m, now, nil)
 	if err != nil {
 		return "", err
