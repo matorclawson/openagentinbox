@@ -261,6 +261,9 @@ func (l *Ledger) List() ([]*Item, error) {
 
 // writeJSON replaces path with v: a private temporary file in the same directory, synced, renamed, and the directory
 // synced, so a crash leaves the old file or the new one and never a partial one.
+// syncDir makes a rename durable; a variable so a test can fail it after the rename happened.
+var syncDir = func(d *os.File) error { return d.Sync() }
+
 func writeJSON(path string, v any) error {
 	b, err := json.MarshalIndent(v, "", " ")
 	if err != nil {
@@ -289,5 +292,5 @@ func writeJSON(path string, v any) error {
 		return err
 	}
 	defer d.Close()
-	return d.Sync()
+	return syncDir(d)
 }

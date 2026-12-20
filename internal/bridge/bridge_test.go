@@ -819,3 +819,57 @@ func TestSemanticallyCorruptItemFailsClosed(t *testing.T) {
 		})
 	}
 }
+
+// A failure of the directory sync after the rename leaves the new file in place: the save reports an error, but the next
+// run must continue from what is on disk, with one reply and the transport not run again when its output was saved.
+func TestDirectorySyncFailureAfterRename(t *testing.T) {
+	cases := []struct {
+		name     string
+		failNth  int // the nth durable write of the items directory fails its sync (after the rename)
+		wantRuns int
+	}{
+		{"item staged", 1, 1},            // the staged file is on disk, the boundary is not: the rescan must not stage it twice
+		{"attempt count written", 2, 1},  // write 1 stages the item; write 2 counts the attempt
+		{"output and key written", 3, 1}, // the output is on disk, so the transport must not run again
+		{"posted state written", 4, 1},   // the reply was posted and recorded on disk
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, "echo")
+			id := r.src.add("T1", "sparring")
+			writes := 0
+			syncDir = func(d *os.File) error {
+				if strings.HasSuffix(d.Name(), "items") {
+					writes++
+					if writes == c.failNth {
+						return errors.New("injected directory sync failure")
+					}
+				}
+				return d.Sync()
+			}
+			defer func() { syncDir = func(d *os.File) error { return d.Sync() } }()
+			sawErr := false
+			if _, err := r.b.Scan(context.Background()); err != nil {
+				sawErr = true
+			}
+			if _, err := r.b.Pass(context.Background()); err != nil {
+				sawErr = true
+			}
+			if !sawErr {
+				t.Fatalf("the injected failure was never reported (writes seen: %d)", writes)
+			}
+			syncDir = func(d *os.File) error { return d.Sync() }
+			r.restart("echo")
+			if err := r.scanAndPass(); err != nil {
+				t.Fatal(err)
+			}
+			it := r.item(id)
+			if it.State != Posted || len(r.post.posts) != 1 {
+				t.Fatalf("%+v, %d messages", it, len(r.post.posts))
+			}
+			if starts, _ := r.runs(); len(starts) != c.wantRuns {
+				t.Fatalf("transport ran %d times, want %d", len(starts), c.wantRuns)
+			}
+		})
+	}
+}
