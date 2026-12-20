@@ -381,6 +381,9 @@ func TestAcknowledgementThroughTheMux(t *testing.T) {
 		}
 	})
 	f.grantAck()
+	if _, err := f.s.db.Exec("INSERT INTO structured_grants VALUES('writer','acknowledgement')"); err != nil { // so only the sender rule refuses
+		t.Fatal(err)
+	}
 	if code := f.routedSend(body(uuid.NewString())); code != 400 { // the writer is not the exporter
 		t.Fatalf("forged sender: %d", code)
 	}
