@@ -96,7 +96,59 @@ func TestByteAndCharacterLimits(t *testing.T) {
 	if _, err := Parse([]byte(design(strings.Repeat("\U0001F600", MaxBodyRunes)))); err != nil {
 		t.Errorf("48000 four-byte characters (192000 bytes): %v", err)
 	}
-	refused(t, "view over 200000 bytes", design(strings.Repeat("a", 48000))+strings.Repeat(" ", MaxViewBytes))
+	refused(t, "request over the transport cap", design(strings.Repeat("a", 48000))+strings.Repeat(" ", MaxRequestBytes))
+}
+
+// The view limit counts the canonical form, not the raw request: escapes make a raw request longer than its canonical
+// form, so a valid message can pass 200000 raw bytes.
+func TestViewLimitCountsCanonicalNotRaw(t *testing.T) {
+	raw := design(strings.Repeat(`\u0061`, 36000)) // 216000 raw bytes, 36000 characters
+	if len(raw) <= MaxViewBytes || len(raw) > MaxRequestBytes {
+		t.Fatalf("fixture is %d bytes", len(raw))
+	}
+	r, err := Parse([]byte(raw))
+	if err != nil {
+		t.Fatalf("escaped body with a small canonical form: %v", err)
+	}
+	if len(r.Canonical) >= MaxViewBytes {
+		t.Fatalf("canonical is %d", len(r.Canonical))
+	}
+	if err := checkViewSize(make([]byte, MaxViewBytes)); err != nil {
+		t.Errorf("exactly 200000: %v", err)
+	}
+	if err := checkViewSize(make([]byte, MaxViewBytes+1)); !errors.Is(err, ErrInvalid) {
+		t.Errorf("200001: %v", err)
+	}
+}
+
+func TestSurrogates(t *testing.T) {
+	for name, body := range map[string]string{
+		"lone high":               `a\ud800b`,
+		"lone low":                `a\udc00b`,
+		"high then non-surrogate": `\ud83d\u0041`,
+		"high then high":          `\ud83d\ud83d`,
+		"low then high":           `\ude00\ud83d`,
+		"high at the end":         `x\ud83d`,
+		"uppercase hex lone high": `\uD800`,
+	} {
+		refused(t, name, design(body))
+	}
+	r, err := Parse([]byte(design(`\ud83d\ude00`)))
+	if err != nil {
+		t.Fatalf("valid pair: %v", err)
+	}
+	if !strings.Contains(string(r.Canonical), "\U0001F600") {
+		t.Errorf("pair not canonicalized to the character: %s", r.Canonical)
+	}
+	if _, err := Parse([]byte(design("\uFFFD"))); err != nil {
+		t.Errorf("literal U+FFFD: %v", err)
+	}
+	if _, err := Parse([]byte(design(`\\ud800`))); err != nil {
+		t.Errorf("escaped backslash then text ud800 is only text: %v", err)
+	}
+	if _, err := Parse([]byte(design(`\ud83d\ude00\ud83d\ude00`))); err != nil {
+		t.Errorf("two pairs: %v", err)
+	}
 }
 
 func TestCanonicalEscapesAndOrder(t *testing.T) {

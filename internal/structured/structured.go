@@ -26,6 +26,9 @@ const (
 	MaxBodyRunes = 48000
 	MaxBodyBytes = 192000
 	MaxViewBytes = 200000
+	// MaxRequestBytes is the transport's own cap on a request body (internal/console/server.go and mcp.go). It is
+	// repeated here only as a defence: the transports refuse such a request before it reaches Parse.
+	MaxRequestBytes = 240000
 )
 
 // ErrInvalid is wrapped by every refusal; the send path answers it with the closed code invalid_message.
@@ -123,11 +126,14 @@ var kinds = map[string]map[string]field{
 
 // Parse checks raw, the sender view as received, and returns its canonical form.
 func Parse(raw []byte) (*Record, error) {
-	if len(raw) > MaxViewBytes {
-		return nil, bad("sender view over %d bytes", MaxViewBytes)
+	if len(raw) > MaxRequestBytes {
+		return nil, bad("request over %d bytes", MaxRequestBytes)
 	}
 	if !utf8.Valid(raw) {
 		return nil, bad("not valid UTF-8")
+	}
+	if err := noLoneSurrogates(raw); err != nil {
+		return nil, err
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -156,6 +162,9 @@ func Parse(raw []byte) (*Record, error) {
 	}
 	canon, err := canonical(top)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkViewSize(canon); err != nil {
 		return nil, err
 	}
 	return &Record{Kind: k, RecordRef: top["record_ref"].(string), Canonical: canon}, nil
@@ -417,4 +426,69 @@ func quote(b *bytes.Buffer, s string) {
 		}
 	}
 	b.WriteByte('"')
+}
+
+// checkViewSize applies the sender-view limit to the canonical form, which is what the design counts. Escapes make the
+// raw request longer or shorter than this, so the raw length decides nothing here.
+func checkViewSize(canon []byte) error {
+	if len(canon) > MaxViewBytes {
+		return bad("sender view over %d bytes", MaxViewBytes)
+	}
+	return nil
+}
+
+// noLoneSurrogates refuses an escaped UTF-16 surrogate that is not half of a valid pair. Go's decoder would replace it
+// with U+FFFD, and RFC 8785 requires the message to be rejected. A literal U+FFFD is ordinary text and is accepted.
+// A backslash can appear only inside a JSON string (the decoder refuses it elsewhere), and an escaped backslash is
+// skipped as a pair, so `\\ud800` is text, not an escape.
+func noLoneSurrogates(raw []byte) error {
+	hex4 := func(i int) (rune, bool) {
+		if i+4 > len(raw) {
+			return 0, false
+		}
+		var r rune
+		for _, c := range raw[i : i+4] {
+			switch {
+			case c >= '0' && c <= '9':
+				r = r<<4 | rune(c-'0')
+			case c >= 'a' && c <= 'f':
+				r = r<<4 | rune(c-'a'+10)
+			case c >= 'A' && c <= 'F':
+				r = r<<4 | rune(c-'A'+10)
+			default:
+				return 0, false
+			}
+		}
+		return r, true
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] != '\\' {
+			continue
+		}
+		if i+1 >= len(raw) {
+			return nil // the decoder refuses a dangling backslash
+		}
+		if raw[i+1] != 'u' {
+			i++
+			continue
+		}
+		r, ok := hex4(i + 2)
+		if !ok {
+			return nil // a malformed escape is the decoder's to refuse
+		}
+		i += 5
+		switch {
+		case r >= 0xDC00 && r <= 0xDFFF:
+			return bad("a lone low surrogate escape")
+		case r >= 0xD800 && r <= 0xDBFF:
+			if i+2 < len(raw) && raw[i+1] == '\\' && raw[i+2] == 'u' {
+				if lo, ok := hex4(i + 3); ok && lo >= 0xDC00 && lo <= 0xDFFF {
+					i += 6
+					continue
+				}
+			}
+			return bad("a lone high surrogate escape")
+		}
+	}
+	return nil
 }
