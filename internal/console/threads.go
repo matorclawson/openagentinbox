@@ -115,7 +115,7 @@ func initThreads(db *sql.DB) error {
  UNION ALL SELECT e.seq,t.root FROM tree t JOIN historical_edges e ON e.parent=t.seq)
  INSERT INTO thread_members SELECT seq,root FROM tree;
  DROP TABLE historical_edges;
- INSERT INTO thread_heads SELECT m.sender,'sent',t.root,max(m.seq),count(*) FROM messages m JOIN thread_members t USING(seq) GROUP BY m.sender,t.root;
+ INSERT INTO thread_heads SELECT m.sender,'sent',t.root,max(m.seq),count(*) FROM messages m JOIN thread_members t USING(seq) WHERE NOT EXISTS(SELECT 1 FROM structured_messages xr WHERE xr.seq=m.seq AND xr.redelivery=1) GROUP BY m.sender,t.root;
  INSERT INTO thread_heads SELECT d.seat,'inbox',t.root,max(d.seq),count(*) FROM deliveries d JOIN thread_members t USING(seq) GROUP BY d.seat,t.root;
  ` + threadTriggers)
 	if e != nil {

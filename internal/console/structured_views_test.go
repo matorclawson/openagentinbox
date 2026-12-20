@@ -3,6 +3,10 @@ package console
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -88,5 +92,154 @@ func TestExportShowsStructuredFieldsOnANote(t *testing.T) {
 		if !present || got != want {
 			t.Fatalf("%s = %v (present %v), want %v", k, got, present, want)
 		}
+	}
+}
+
+func (f *structuredFixture) routed(path, secret string) (int, string) {
+	f.t.Helper()
+	m := http.NewServeMux()
+	f.s.routes(m)
+	r := httptest.NewRequest("GET", path, nil)
+	r.Header.Set("Authorization", "Bearer "+secret)
+	w := httptest.NewRecorder()
+	m.ServeHTTP(w, r)
+	return w.Code, w.Body.String()
+}
+
+// Through the real mux: the sender's sent list pages over originals only, and the thread, outline, zoom and search
+// views of a redelivery copy show the sender nothing, while the exporter still reads the copy.
+func TestSenderThreadViewsNeverShowARedeliveryCopy(t *testing.T) {
+	f := newStructuredFixture(t)
+	if _, err := f.s.db.Exec("CREATE INDEX IF NOT EXISTS message_sent_time ON messages(created_at,seq)"); err != nil { // made at server start
+		t.Fatal(err)
+	}
+	exporter := token()
+	if _, err := f.s.db.Exec("UPDATE agents SET key=? WHERE name='ledger-export'", hash(exporter)); err != nil {
+		t.Fatal(err)
+	}
+	const records = 45 // more than one page of 40
+	view := func(i int) string {
+		return fmt.Sprintf(`{"kind":"design","schema_version":1,"record_ref":"d%d","repo":"a/b","path":"p.md","body":"hello","design_status":"DRAFT"}`, i)
+	}
+	originals := map[string]bool{}
+	for i := 0; i < records; i++ {
+		id, err := f.send(req(view(i), uuid.NewString()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		originals[id] = true
+		if again, err := f.send(req(view(i), uuid.NewString())); err != nil || again != id {
+			t.Fatalf("resend %d answered %q %v", i, again, err)
+		}
+	}
+	copies := map[string]string{} // id -> thread root
+	rows, err := f.s.db.Query("SELECT m.id,t.root FROM structured_messages s JOIN messages m USING(seq) JOIN thread_members t USING(seq) WHERE s.redelivery=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var id, root string
+		rows.Scan(&id, &root)
+		copies[id] = root
+	}
+	rows.Close()
+	if len(copies) != records {
+		t.Fatalf("copies: %d", len(copies))
+	}
+	noCopy := func(what, body string) {
+		t.Helper()
+		for id := range copies {
+			if strings.Contains(body, id) {
+				t.Fatalf("%s shows a redelivery copy %s: %s", what, id, body)
+			}
+		}
+	}
+	// pages of the sent list: every original once, no copy, and the cursor ends
+	seen := map[string]bool{}
+	path := "/api/agent/threads?folder=sent"
+	pages := 0
+	for path != "" {
+		code, body := f.routed(path, f.secret)
+		if code != 200 {
+			t.Fatalf("%s: %d %s", path, code, body)
+		}
+		noCopy("sent list", body)
+		var page struct {
+			Rows []struct {
+				ID string `json:"id"`
+			} `json:"rows"`
+			Next any `json:"next"`
+		}
+		if err := json.Unmarshal([]byte(body), &page); err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range page.Rows {
+			if seen[r.ID] {
+				t.Fatalf("original %s listed twice", r.ID)
+			}
+			seen[r.ID] = true
+		}
+		pages++
+		if page.Next == nil {
+			path = ""
+		} else {
+			path = fmt.Sprintf("/api/agent/threads?folder=sent&before=%v", page.Next)
+		}
+	}
+	if len(seen) != records || pages != 2 {
+		t.Fatalf("listed %d originals in %d pages, want %d in 2", len(seen), pages, records)
+	}
+	// the views of one copy's thread, and a search
+	var copyID, root string
+	for copyID, root = range copies {
+		break
+	}
+	start := time.Now().Add(-time.Hour).UnixMilli()
+	for _, p := range []string{"/api/agent/threads/" + root + "?folder=sent", "/api/agent/threads/" + root + "?outline=summary", "/api/agent/threads/" + root + "?outline=months", "/api/agent/threads/" + root + "?zoom=month&start=" + fmt.Sprint(start)} {
+		code, body := f.routed(p, f.secret)
+		if code != 200 {
+			t.Fatalf("sender %s: %d %s", p, code, body)
+		}
+		noCopy(p, body)
+		// the same request as the exporter is the positive control: it is served and counts the copy
+		code, ebody := f.routed(p, exporter)
+		if code != 200 || strings.Contains(ebody, `"rows":[]`) || strings.Contains(ebody, `"items":[]`) || strings.Contains(ebody, `"inbox_count":0`) {
+			t.Fatalf("exporter %s: %d %s", p, code, ebody)
+		}
+	}
+	if code, body := f.routed("/api/agent/threads/"+root+"?outline=summary", f.secret); code != 200 || !strings.Contains(body, `"inbox_count":0`) || !strings.Contains(body, `"sent_count":0`) {
+		t.Fatalf("sender summary counts the copy: %s", body)
+	}
+	if code, body := f.routed("/api/agent/threads/"+root+"?outline=months", f.secret); code != 200 || !strings.Contains(body, `"items":[]`) {
+		t.Fatalf("sender outline counts the copy: %s", body)
+	}
+	if _, body := f.routed("/api/agent/threads?folder=sent&q="+copyID, f.secret); strings.Contains(body, copyID) {
+		t.Fatalf("search finds the copy: %s", body)
+	}
+	if code, body := f.routed("/api/agent/threads/"+root+"?folder=inbox", exporter); code != 200 || !strings.Contains(body, copyID) {
+		t.Fatalf("the exporter cannot read the copy: %d %s", code, body)
+	}
+	var n int
+	f.s.db.QueryRow("SELECT count(*) FROM thread_heads WHERE box='writer' AND folder='sent'").Scan(&n)
+	if n != records {
+		t.Fatalf("sent heads: %d", n)
+	}
+	// a rebuild of the thread tables does not bring the copies back into the sender's heads
+	for _, q := range []string{"DROP TRIGGER thread_message", "DROP TRIGGER thread_delivery", "DROP TRIGGER thread_remove_delivery", "DROP TABLE thread_heads", "DROP TABLE thread_members"} {
+		if _, err := f.s.db.Exec(q); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+	if err := initThreads(f.s.db); err != nil {
+		t.Fatal(err)
+	}
+	f.s.db.QueryRow("SELECT count(*) FROM thread_heads WHERE box='writer' AND folder='sent'").Scan(&n)
+	if n != records {
+		t.Fatalf("sent heads after a rebuild: %d", n)
+	}
+	var total int
+	f.s.db.QueryRow("SELECT coalesce(sum(n),0) FROM thread_heads WHERE box='writer' AND folder='sent'").Scan(&total)
+	if total != records {
+		t.Fatalf("sender sent count after a rebuild: %d", total)
 	}
 }
