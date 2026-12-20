@@ -20,7 +20,7 @@ func (s *server) threadOutline(r *http.Request, box, root string) (any, error) {
 	if err != nil && q.Get("at") != "" || at < 0 || at > 253402300799999 {
 		return nil, failure{400, "Invalid period"}
 	}
-	const members = " FROM thread_members t CROSS JOIN messages m USING(seq) WHERE t.root=? AND (m.sender=? OR EXISTS(SELECT 1 FROM deliveries d WHERE d.seq=m.seq AND d.seat=?))"
+	const members = " FROM thread_members t CROSS JOIN messages m USING(seq) WHERE t.root=? AND ((m.sender=? AND NOT EXISTS(SELECT 1 FROM structured_messages xr WHERE xr.seq=m.seq AND xr.redelivery=1)) OR EXISTS(SELECT 1 FROM deliveries d WHERE d.seq=m.seq AND d.seat=?))"
 	args := []any{root, box, box}
 	where := members
 	var bucket string

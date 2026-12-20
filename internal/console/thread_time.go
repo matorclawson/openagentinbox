@@ -11,7 +11,7 @@ import (
 // Fixed UTC intervals make shared time links independent of the viewer's zone.
 const hourMillis int64 = 3600000
 const dayMillis = 24 * hourMillis
-const timeFilter = " WHERE t.root=? AND m.created_at>=? AND m.created_at<? AND (m.sender=? OR EXISTS(SELECT 1 FROM deliveries v WHERE v.seq=m.seq AND v.seat=?))"
+const timeFilter = " WHERE t.root=? AND m.created_at>=? AND m.created_at<? AND ((m.sender=? AND NOT EXISTS(SELECT 1 FROM structured_messages xr WHERE xr.seq=m.seq AND xr.redelivery=1)) OR EXISTS(SELECT 1 FROM deliveries v WHERE v.seq=m.seq AND v.seat=?))"
 
 const timeMembers = " FROM messages m INDEXED BY message_sent_time CROSS JOIN thread_members t ON t.seq=m.seq" + timeFilter
 
@@ -146,7 +146,7 @@ type metadataReader interface {
 func threadMetadata(ctx context.Context, tx metadataReader, root, box string) (object, error) {
 	var err error
 	var title string
-	err = tx.QueryRowContext(ctx, "SELECT coalesce(nullif(m.subject,''),substr(m.display_body,1,512)) FROM thread_members t CROSS JOIN messages m USING(seq) WHERE t.root=? AND (m.sender=? OR EXISTS(SELECT 1 FROM deliveries d WHERE d.seq=t.seq AND d.seat=?)) ORDER BY t.seq LIMIT 1", root, box, box).Scan(&title)
+	err = tx.QueryRowContext(ctx, "SELECT coalesce(nullif(m.subject,''),substr(m.display_body,1,512)) FROM thread_members t CROSS JOIN messages m USING(seq) WHERE t.root=? AND ((m.sender=? AND NOT EXISTS(SELECT 1 FROM structured_messages xr WHERE xr.seq=m.seq AND xr.redelivery=1)) OR EXISTS(SELECT 1 FROM deliveries d WHERE d.seq=t.seq AND d.seat=?)) ORDER BY t.seq LIMIT 1", root, box, box).Scan(&title)
 	if err != nil && err != sql.ErrNoRows {
 		return nil, err
 	}

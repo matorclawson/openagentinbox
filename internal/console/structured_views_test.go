@@ -60,4 +60,11 @@ func TestRedeliveryCopyIsHiddenFromTheSenderAndExported(t *testing.T) {
 	if _, found, _ := f.s.store.SentBy("writer", redID); found {
 		t.Fatal("the redelivery copy is visible to its sender")
 	}
+	// the sender's sent thread heads do not count the copy either (the copy is its own thread: no row at all)
+	if n := f.one("SELECT count(*) FROM thread_heads WHERE box='writer' AND folder='sent'"); n != 1 {
+		t.Fatalf("sender sent thread heads: %d, want the original only", n)
+	}
+	if n := f.one("SELECT count(*) FROM thread_heads WHERE box='ledger-export' AND folder='inbox'"); n != 2 {
+		t.Fatalf("exporter inbox thread heads: %d", n)
+	}
 }

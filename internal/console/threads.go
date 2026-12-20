@@ -189,7 +189,7 @@ func (s *server) threads(_ http.ResponseWriter, r *http.Request) (any, error) {
 			return nil, failure{400, "Invalid thread position"}
 		}
 	}
-	const visible = "(m.sender=? OR EXISTS(SELECT 1 FROM deliveries v WHERE v.seq=m.seq AND v.seat=?))"
+	const visible = "((m.sender=? AND NOT EXISTS(SELECT 1 FROM structured_messages xr WHERE xr.seq=m.seq AND xr.redelivery=1)) OR EXISTS(SELECT 1 FROM deliveries v WHERE v.seq=m.seq AND v.seat=?))"
 	if value := q.Get("number"); value != "" {
 		number, err := strconv.ParseInt(value, 10, 64)
 		if root == "" || err != nil || number < 1 || ascending || anchor != "" || q.Get("before") != "" || q.Get("q") != "" {
@@ -233,7 +233,7 @@ func (s *server) threads(_ http.ResponseWriter, r *http.Request) (any, error) {
 			if textSearch {
 				excerpt = "substr(snippet(inbox_search,-1,char(2),char(3),' … ',18),1,1024)"
 			}
-			extra = "," + excerpt + ",coalesce((SELECT CASE WHEN p.seq<>m.seq THEN coalesce(nullif(p.subject,''),substr(p.display_body,1,512)) END FROM thread_members f CROSS JOIN messages p USING(seq) WHERE f.root=t.root AND (p.sender=? OR EXISTS(SELECT 1 FROM deliveries rd WHERE rd.seq=p.seq AND rd.seat=?)) ORDER BY f.seq LIMIT 1), '')"
+			extra = "," + excerpt + ",coalesce((SELECT CASE WHEN p.seq<>m.seq THEN coalesce(nullif(p.subject,''),substr(p.display_body,1,512)) END FROM thread_members f CROSS JOIN messages p USING(seq) WHERE f.root=t.root AND ((p.sender=? AND NOT EXISTS(SELECT 1 FROM structured_messages xr WHERE xr.seq=p.seq AND xr.redelivery=1)) OR EXISTS(SELECT 1 FROM deliveries rd WHERE rd.seq=p.seq AND rd.seat=?)) ORDER BY f.seq LIMIT 1), '')"
 		}
 		query = "SELECT " + fields + "t.root,1,0" + extra + " FROM " + source + " CROSS JOIN thread_members t USING(seq)"
 		args = []any{box, box}
@@ -248,7 +248,7 @@ func (s *server) threads(_ http.ResponseWriter, r *http.Request) (any, error) {
 			query += " CROSS JOIN deliveries visible ON visible.seq=m.seq AND visible.seat=?"
 			args = append(args, box)
 		} else {
-			where = append(where, "m.sender=?")
+			where = append(where, "(m.sender=? AND NOT EXISTS(SELECT 1 FROM structured_messages xr WHERE xr.seq=m.seq AND xr.redelivery=1))")
 		}
 		query += receipt
 		args = append(args, box, box)

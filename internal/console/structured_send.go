@@ -145,6 +145,13 @@ func (p *structuredPlan) store(tx *sql.Tx, msgID, sender, opKey, requestDigest s
 		if err := insert(1, firstSeq); err != nil {
 			return err
 		}
+		// The insert trigger counted the copy in the sender's sent thread heads; the sender never sees it, so take it out.
+		if _, err := tx.Exec(`DELETE FROM thread_heads WHERE box=? AND folder='sent' AND n=1 AND root=(SELECT root FROM thread_members WHERE seq=?)`, sender, seq); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE thread_heads SET n=n-1,latest=(SELECT max(t.seq) FROM thread_members t WHERE t.root=thread_heads.root AND t.seq<>? AND EXISTS(SELECT 1 FROM messages m WHERE m.seq=t.seq AND m.sender=?)) WHERE box=? AND folder='sent' AND root=(SELECT root FROM thread_members WHERE seq=?)`, seq, sender, sender, seq); err != nil {
+			return err
+		}
 		if _, err := tx.Exec("UPDATE operations SET message_id=? WHERE op_key=?", firstID, opKey); err != nil {
 			return err
 		}
