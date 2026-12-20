@@ -2,7 +2,7 @@
 
 Status: designed with org-ledger-maintainer; not built. The sender-view schema is
 `contracts/v1/proposed/messages/oai-message-v1.schema.json` (sha256
-`02be154e34720d9236f52be8696ec59c0f3161ddce15e5e37c4cd94724dbff2f`). It began as org-ledger's draft (records commit
+`674b68008836656725c36ab1d42fe07b9794fe1d897da1a3310efccf95534216`). It began as org-ledger's draft (records commit
 `7d799a4d`); this repository now owns it, because the daemon enforces it at ingress. This revision adds `sow_id`,
 fixed bounds on every array and log, the `answers` object of an acknowledgement, and patterns for seats and
 references. No fixtures have run: the schema is not yet checked by any test, and nothing here claims enforcement.
@@ -17,7 +17,8 @@ else. Untyped mail is a `note`.
 - The sender supplies the sender view of the schema. The daemon fills `author_seat` from the authenticated sender,
   `created_at` from its own clock, and `body_sha256` from the body; none is trusted from the request.
 - `(author_seat, record_ref)` is the idempotency key; see Identity, idempotency and bytes.
-- The body is at most 262144 bytes, below the daemon's `MaxMessageBytes` (1 MiB). A `sow` carries one revision, never a
+- The body is at most 48000 characters, the limit the send handler already applies to every message
+  (`internal/console/mail.go`), and so at most 192000 UTF-8 bytes; the subject keeps its 240-character limit. A `sow` carries one revision, never a
   whole file, and its `revision` must increase for the same `sow_id`.
 - A failing schema is refused at the one handler shared by HTTP and MCP, with the closed code `invalid_message`; a
   different body under an existing key is refused with `record_conflict`.
@@ -52,6 +53,11 @@ marks the rest.
   field of the sender view, with its numbers in the RFC's rendering, and the resolved recipient. Strings are compared
   as received: no Unicode normalization is applied. A request with a duplicate member name, at any depth, is refused
   as `invalid_message` before the canonical form is computed. Its SHA-256 is the request digest.
+- **The existing send key.** Every send already carries a client UUID `key`, and the store replays an accepted message
+  by `console/<sender>/<key>`. A structured send keeps that key and it stays the first replay check; the
+  `(author_seat, record_ref)` key is a second, content-level one. A retry with the same `key` returns the stored answer
+  as today. A new `key` for the same `(author_seat, record_ref)` is the exact-resend and conflict logic below, so a
+  sender that lost its answer can resend with a fresh `key` and still be recognized.
 - **Order of checks.** First the caller: a current credential, the kind's grant as it stands now, and the resolved
   recipient. A revoked credential or grant is refused before any lookup, so no earlier response is ever returned to an
   unauthorized caller, and a refusal writes nothing. Then look up `(author_seat, record_ref)`. Same request digest
@@ -68,8 +74,8 @@ marks the rest.
   one inserts and the others see the replay or the conflict. The key and the digest are persisted with the message,
   so this holds across a restart.
 - **Bytes, not characters.** Two limits, both counted on the parsed UTF-8 value and not on transport framing, so HTTP
-  and MCP give the same answer: the `body` string is at most 262144 bytes, and the whole canonical sender view is at
-  most 278528 bytes (the body plus 16384 for the rest). Both are checked before anything is stored. Invalid UTF-8 is
+  and MCP give the same answer: the `body` string is at most 48000 characters (the existing send limit, counted as the handler
+  counts them) and 192000 UTF-8 bytes, and the whole canonical sender view is at most 262144 bytes. Both are checked before anything is stored. Invalid UTF-8 is
   refused. The array bounds (`supersedes`, receipt logs) are fixed in the schema with `maxItems` and a byte bound per
   item; `maxLength` in the schema is a hint only.
 - **Unknown kind or version.** A declared `kind` or `schema_version` the daemon does not know is refused with

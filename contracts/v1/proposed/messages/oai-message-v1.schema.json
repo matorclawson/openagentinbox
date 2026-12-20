@@ -44,7 +44,7 @@
         },
         "body": {
           "type": "string",
-          "maxLength": 262144,
+          "maxLength": 48000,
           "description": "cap is the daemon's message bound; confirm"
         },
         "revision": {
@@ -67,7 +67,7 @@
           "description": "stable identity of the SOW, separate from revision"
         }
       },
-      "description": "Carries ONE revision of a SOW, not the whole file (a SOW can exceed the 262144-byte structured body cap and the daemon's 1 MiB bound). record_ref is sow_id#revision; revision must increase for the same author and sow_id (the daemon, not the schema, checks this); the sync service appends the revision to the SOW file."
+      "description": "Carries ONE revision of a SOW, not the whole file (a SOW can exceed the 48000-character body cap of the send handler). record_ref is sow_id#revision; revision must increase for the same author and sow_id (the daemon, not the schema, checks this); the sync service appends the revision to the SOW file."
     },
     {
       "title": "ruling",
@@ -108,7 +108,7 @@
         },
         "body": {
           "type": "string",
-          "maxLength": 262144,
+          "maxLength": 48000,
           "description": "cap is the daemon's message bound; confirm"
         },
         "decided_by": {
@@ -164,7 +164,7 @@
         },
         "body": {
           "type": "string",
-          "maxLength": 262144,
+          "maxLength": 48000,
           "description": "cap is the daemon's message bound; confirm"
         },
         "design_status": {
@@ -225,7 +225,7 @@
         },
         "body": {
           "type": "string",
-          "maxLength": 262144,
+          "maxLength": 48000,
           "description": "cap is the daemon's message bound; confirm"
         },
         "pr": {
@@ -316,7 +316,7 @@
         },
         "body": {
           "type": "string",
-          "maxLength": 262144,
+          "maxLength": 48000,
           "description": "cap is the daemon's message bound; confirm"
         },
         "state": {
@@ -416,7 +416,7 @@
         },
         "body": {
           "type": "string",
-          "maxLength": 262144,
+          "maxLength": 48000,
           "description": "cap is the daemon's message bound; confirm"
         },
         "schema": {
@@ -479,7 +479,7 @@
       }
     }
   ],
-  "$comment": "Sender view. The daemon fills author_seat, created_at and body_sha256 and exports verified:false beside unverified claims; none of those is accepted from a sender. maxLength counts characters and is a hint: the daemon enforces UTF-8 byte limits (body 262144, whole sender view 278528). The schema cannot check UTF-8 byte counts, sow_id/revision agreement with record_ref, or sender and recipient authority; those are daemon checks with HTTP and MCP fixtures.",
+  "$comment": "Sender view. The daemon fills author_seat, created_at and body_sha256 and exports verified:false beside unverified claims; none of those is accepted from a sender. maxLength counts characters and is a hint: the daemon enforces UTF-8 byte limits (body 192000 bytes, whole sender view 262144). The schema cannot check UTF-8 byte counts, sow_id/revision agreement with record_ref, or sender and recipient authority; those are daemon checks with HTTP and MCP fixtures.",
   "x-recipients": {
     "sow": "ledger-export",
     "ruling": "ledger-export",
