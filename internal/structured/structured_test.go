@@ -121,6 +121,29 @@ func TestViewLimitCountsCanonicalNotRaw(t *testing.T) {
 	}
 }
 
+// Each U+0001 is one character and one byte of body, so the body limits pass, but it canonicalizes to six bytes. That
+// reaches the view limit exactly without padding the raw request past the transports' cap.
+func TestCanonicalViewBoundaryExactly200000(t *testing.T) {
+	x, err := Parse([]byte(design("x")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := MaxViewBytes - (len(x.Canonical) - 1) // canonical bytes the body must take
+	body := strings.Repeat(`\u0001`, target/6) + strings.Repeat("a", target%6)
+	raw := design(body)
+	if len(raw) > MaxRequestBytes {
+		t.Fatalf("fixture is %d raw bytes, over the transport cap", len(raw))
+	}
+	r, err := Parse([]byte(raw))
+	if err != nil {
+		t.Fatalf("canonical form of exactly %d bytes: %v", MaxViewBytes, err)
+	}
+	if len(r.Canonical) != MaxViewBytes {
+		t.Fatalf("canonical form is %d bytes, want %d", len(r.Canonical), MaxViewBytes)
+	}
+	refused(t, "canonical form of 200001 bytes", design(body+"a"))
+}
+
 func TestSurrogates(t *testing.T) {
 	for name, body := range map[string]string{
 		"lone high":               `a\ud800b`,
