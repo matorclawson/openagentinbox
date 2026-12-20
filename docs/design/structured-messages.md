@@ -2,7 +2,7 @@
 
 Status: designed with org-ledger-maintainer; not built. The sender-view schema is
 `contracts/v1/proposed/messages/oai-message-v1.schema.json` (sha256
-`674b68008836656725c36ab1d42fe07b9794fe1d897da1a3310efccf95534216`). It began as org-ledger's draft (records commit
+`fa79771d2aecd1c4021a644df8c0c68c3172c13ba2793bede0137bbf79668730`). It began as org-ledger's draft (records commit
 `7d799a4d`); this repository now owns it, because the daemon enforces it at ingress. This revision adds `sow_id`,
 fixed bounds on every array and log, the `answers` object of an acknowledgement, and patterns for seats and
 references. No fixtures have run: the schema is not yet checked by any test, and nothing here claims enforcement.
@@ -55,12 +55,14 @@ marks the rest.
   as `invalid_message` before the canonical form is computed. Its SHA-256 is the request digest.
 - **The existing send key.** Every send already carries a client UUID `key`, and the store replays an accepted message
   by `console/<sender>/<key>`. A structured send keeps that key and it stays the first replay check; the
-  `(author_seat, record_ref)` key is a second, content-level one. A retry with the same `key` returns the stored answer
-  as today. A new `key` for the same `(author_seat, record_ref)` is the exact-resend and conflict logic below, so a
-  sender that lost its answer can resend with a fresh `key` and still be recognized.
+  `(author_seat, record_ref)` key is a second, content-level one. A retry with the same `key` is a network retry of one
+  send: it returns the stored answer and never redelivers. A new `key` for the same `(author_seat, record_ref)` is the exact-resend and conflict logic below. A sender's recovery
+  resend (no acknowledgement within its timeout, or after a restart or an announced restore) therefore always uses a
+  fresh `key`; reusing the old `key` only replays the stored answer and cannot reach the exporter.
 - **Order of checks.** First the caller: a current credential, the kind's grant as it stands now, and the resolved
   recipient. A revoked credential or grant is refused before any lookup, so no earlier response is ever returned to an
-  unauthorized caller, and a refusal writes nothing. Then look up `(author_seat, record_ref)`. Same request digest
+  unauthorized caller, and a refusal writes nothing. Then the send `key` (`console/<sender>/<key>`): a stored answer is returned as is. Then look up
+  `(author_seat, record_ref)`. Same request digest
   (an exact resend), by kind: for a structured message to `ledger-export`, return the original response and append one
   new `redelivery` delivery to `ledger-export` in the same transaction; for an acknowledgement, return the original
   response and add no delivery. Neither branch changes the stored message, and both hold even when a later revision of
@@ -75,9 +77,18 @@ marks the rest.
   so this holds across a restart.
 - **Bytes, not characters.** Two limits, both counted on the parsed UTF-8 value and not on transport framing, so HTTP
   and MCP give the same answer: the `body` string is at most 48000 characters (the existing send limit, counted as the handler
-  counts them) and 192000 UTF-8 bytes, and the whole canonical sender view is at most 262144 bytes. Both are checked before anything is stored. Invalid UTF-8 is
+  counts them) and 192000 UTF-8 bytes, and the whole canonical sender view is at most 200000 bytes, which leaves room under the
+  transports' request cap (next bullet). Both are checked before anything is stored. Invalid UTF-8 is
   refused. The array bounds (`supersedes`, receipt logs) are fixed in the schema with `maxItems` and a byte bound per
   item; `maxLength` in the schema is a hint only.
+- **Transport boundary.** HTTP and MCP already refuse a request body over 240000 bytes before the handler runs
+  (`internal/console/server.go`, `internal/console/mcp.go`), counted on the request as received, after JSON escaping and
+  before any framing the transport adds. That cap is unchanged and applies first on both. Structured limits apply after
+  parsing: body 48000 characters and 192000 bytes, sender view 200000 bytes. A message that is valid by those limits
+  but whose escaped request exceeds 240000 bytes (control characters escape to six bytes) is refused by the transport,
+  identically on both. Boundary fixtures, run on both transports: 48000 ASCII characters accepted and 48001 refused;
+  48000 four-byte characters (192000 bytes) accepted; a sender view of exactly 200000 and 200001 bytes; an escaped
+  request of exactly 240000 and 240001 bytes; each refusal writes nothing.
 - **Unknown kind or version.** A declared `kind` or `schema_version` the daemon does not know is refused with
   `invalid_message`, never downgraded to `note`. Only mail with no `kind` is legacy untyped mail, and it reads and
   exports as `note` as before.
@@ -122,7 +133,7 @@ is refused as `invalid_message`, writes nothing and delivers nothing. A sender d
 acknowledgement from `ledger-export` whose `author_seat`, `record_ref` and `request_digest` equal its own; any other
 `status` leaves the record retained.
 
-**Resend reaches the service.** An exact resend (same key, same digest) returns the original message and also appends
+**Resend reaches the service.** An exact resend (same `record_ref` and request digest, under a fresh `key`) returns the original message and also appends
 one new delivery of that message to `ledger-export`, marked `redelivery`, in the same transaction as the lookup. This
 rule is for the structured kinds sent to `ledger-export`; an acknowledgement is exempt (see below). The
 sync service finds the record in its durable ledger, writes nothing, and sends the acknowledgement again. The extra
