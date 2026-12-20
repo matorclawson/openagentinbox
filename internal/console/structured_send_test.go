@@ -117,7 +117,7 @@ func (f *structuredFixture) mcp(fields string) outcome {
 			text, _ = c[0].(map[string]any)["text"].(string)
 		}
 		code := 400
-		if strings.Contains(text, "not enabled") {
+		if strings.Contains(text, "Structured messages are not enabled") {
 			code = 501
 		}
 		return outcome{code: code}
@@ -155,6 +155,14 @@ func TestStructuredSendShapeOnBothTransports(t *testing.T) {
 	f.both(`{`+head+k()+`,"body":"x","structured":`+goodView+`}`, invalid)
 	f.both(`{`+head+k()+`,"intent":"request","structured":`+goodView+`}`, invalid)
 	f.both(`{`+head+k()+`,"structured":null}`, invalid)
+	// Presence, not value: an empty or null body or intent is still a member, in any spelling the HTTP decoder accepts.
+	f.both(`{`+head+k()+`,"body":"","structured":`+goodView+`}`, invalid)
+	f.both(`{`+head+k()+`,"body":null,"structured":`+goodView+`}`, invalid)
+	f.both(`{`+head+k()+`,"intent":"","structured":`+goodView+`}`, invalid)
+	f.both(`{`+head+k()+`,"intent":null,"structured":`+goodView+`}`, invalid)
+	f.both(`{`+head+k()+`,"replyTo":"`+uuid.NewString()+`","structured":`+goodView+`}`, invalid)
+	// An empty replyTo says nothing and is allowed, as in a legacy send.
+	f.both(`{`+head+k()+`,"replyTo":"","structured":`+goodView+`}`, notEnabled)
 	f.both(`{`+head+k()+`,"structured":{}}`, invalid)
 	f.both(`{`+head+k()+`,"structured":[]}`, invalid)
 	f.both(`{`+head+k()+`,"structured":"`+strings.ReplaceAll(goodView, `"`, `\"`)+`"}`, invalid)
@@ -164,6 +172,21 @@ func TestStructuredSendShapeOnBothTransports(t *testing.T) {
 	f.both(`{`+head+k()+`,"structured":`+strings.Replace(goodView, `"body":"hello"`, `"body":"hello","body":"again"`, 1)+`}`, invalid)
 	f.both(`{`+head+k()+`,"structured":`+strings.Replace(goodView, `"body":"hello"`, `"body":"\ud800"`, 1)+`}`, invalid)
 	f.both(`{`+head+k()+`,"structured":`+strings.Replace(goodView, `"design_status":"DRAFT"`, `"design_status":"DRAFT","author_seat":"writer"`, 1)+`}`, invalid)
+}
+
+// HTTP matches member names without regard to case; MCP does not, and refuses the odd spelling before the handler.
+func TestStructuredSendPresenceIsCaseInsensitiveOnHTTP(t *testing.T) {
+	f := newStructuredFixture(t)
+	for _, spelling := range []string{`"BODY":""`, `"Body":null`, `"INTENT":""`, `"Intent":null`} {
+		before := f.state()
+		got := f.http(`{"to":"ledger-export","subject":"S","key":"` + uuid.NewString() + `",` + spelling + `,"structured":` + goodView + `}`)
+		if got != (outcome{code: 400}) {
+			t.Errorf("%s: %+v", spelling, got)
+		}
+		if f.state() != before {
+			t.Errorf("%s: store changed", spelling)
+		}
+	}
 }
 
 func TestLegacySendIsUnchangedAndJSONBodyStaysANote(t *testing.T) {

@@ -1,11 +1,13 @@
 package console
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
 	"github.com/google/uuid"
 	"github.com/rodriveracom/openagentinbox/internal/deliverystore"
+	"io"
 	"net/http"
 
 	"strconv"
@@ -152,11 +154,18 @@ func (s *server) send(_ http.ResponseWriter, r *http.Request) (any, error) {
 		return nil, e
 	}
 	var q sendFields
+	// The request's own bytes are kept so a structured send can be judged on which members are present, which decoding
+	// into strings loses ("body":"" and no body look alike).
+	raw, e := io.ReadAll(r.Body)
+	if e != nil {
+		return nil, failure{400, "Invalid JSON fields"}
+	}
+	r.Body = io.NopCloser(bytes.NewReader(raw))
 	if e = input(r, &q); e != nil {
 		return nil, e
 	}
 	if q.Structured != nil {
-		if e = structuredRequest(&q); e != nil {
+		if e = structuredRequest(&q, raw); e != nil {
 			return nil, e
 		}
 		// The validated message is not stored yet: acceptance needs grants and the structured_messages table.
