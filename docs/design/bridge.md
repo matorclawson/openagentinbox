@@ -23,6 +23,11 @@ seat and mailbox id (reuse for another is refused). `items/<message id>.json` ho
 `staged` (not yet a valid output), `ready` (output and key saved, post unconfirmed), `posted`, `dead` (never posted,
 never retried by itself; the reason is in the file). Unreadable state stops the bridge; nothing is guessed.
 
+The boundary is only ever the last value that was saved: if saving it fails, the scan reports the error, memory stays at the
+old value, and the next scan reads the same pages again (staging is idempotent, so nothing is staged twice and nothing is
+skipped). An inbox that is empty, or whose newest message is older than the boundary, while the ledger has seen mail is
+treated as a restored or replaced mailbox: the bridge stops.
+
 A new ledger starts at the current top of the inbox: mail that arrived before the bridge first ran is not replayed.
 
 ## Transport contract
