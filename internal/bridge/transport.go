@@ -45,12 +45,13 @@ type limitBuf struct {
 }
 
 func (l *limitBuf) Write(p []byte) (int, error) {
+	n := len(p) // always report the full length: a short write makes os/exec stop draining the pipe
 	if l.b.Len()+len(p) > l.max {
 		l.over = true
 		p = p[:max(0, l.max-l.b.Len())]
 	}
 	l.b.Write(p)
-	return len(p), nil // keep draining so the child is never blocked on a full pipe
+	return n, nil // keep draining so the child is never blocked on a full pipe
 }
 
 // run starts argv with env scrubbed to PATH, the input on stdin, a private working directory, and kills its whole

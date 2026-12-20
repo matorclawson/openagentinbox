@@ -75,6 +75,13 @@ func TestTransportHelper(t *testing.T) {
 		emit()
 	case "bigout":
 		fmt.Print(strings.Repeat("x", MaxOutputBytes+10))
+	case "flood":
+		// keeps writing well past both limits, then exits 0: it only finishes if the parent keeps draining
+		chunk := strings.Repeat("y", 4096)
+		for i := 0; i < (MaxOutputBytes*4)/4096; i++ {
+			fmt.Print(chunk)
+			fmt.Fprint(os.Stderr, chunk)
+		}
 	case "env":
 		reply["body"] = strings.Join(os.Environ(), "|")
 		emit()
@@ -741,5 +748,28 @@ func TestEmptyMailboxBehindAPositiveBoundaryStops(t *testing.T) {
 	r2 := newRig(t, "echo")
 	if _, err := r2.b.Scan(context.Background()); err != nil {
 		t.Fatalf("an empty new mailbox: %v", err)
+	}
+}
+
+func TestRunOverflowKeepsDrainingPipes(t *testing.T) {
+	start := time.Now()
+	_, err := run(context.Background(), transport("flood", ""), t.TempDir(), []byte("{}"), 20*time.Second)
+	if err == nil || !strings.Contains(err.Error(), "more than") {
+		t.Fatalf("want an overflow error, got %v", err)
+	}
+	if time.Since(start) > 10*time.Second {
+		t.Fatalf("child was blocked on a full pipe until the timeout: %s", time.Since(start))
+	}
+}
+
+func TestLimitBufReportsFullLength(t *testing.T) {
+	l := &limitBuf{max: 4}
+	for i := 0; i < 3; i++ {
+		if n, err := l.Write([]byte("abcdef")); n != 6 || err != nil {
+			t.Fatalf("write %d: n=%d err=%v", i, n, err)
+		}
+	}
+	if !l.over || l.b.String() != "abcd" {
+		t.Fatalf("over=%v kept=%q", l.over, l.b.String())
 	}
 }
