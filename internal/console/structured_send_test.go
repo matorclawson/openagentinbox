@@ -95,7 +95,7 @@ func (f *structuredFixture) mcpCall(method string, params any) map[string]any {
 	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
 		// The transport refused the request before dispatching it (for example a duplicate member name at any depth,
 		// which mcprpc.Decode already forbids): a plain-text 400 and nothing stored.
-		if w.Code == 400 {
+		if w.Code == 400 || w.Code == 413 {
 			return nil
 		}
 		f.t.Fatalf("MCP answer %q (status %d): %v", w.Body.String(), w.Code, err)
