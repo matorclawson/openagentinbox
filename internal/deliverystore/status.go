@@ -60,7 +60,7 @@ func (s *Store) UnansweredSent(ctx context.Context, seat string, cutoff time.Tim
 		return nil, 0, e
 	}
 	defer tx.Rollback()
-	const filter = ` FROM messages m JOIN deliveries d ON d.seq=m.seq WHERE m.sender=? AND d.owed=1 AND d.answered_at IS NULL AND m.created_at<=?`
+	const filter = ` FROM messages m JOIN deliveries d ON d.seq=m.seq WHERE m.sender=? AND d.owed=1 AND d.answered_at IS NULL AND m.created_at<=?` + notRedelivery
 	var total int
 	if e = tx.QueryRowContext(ctx, "SELECT count(*)"+filter, seat, cutoff.UnixMilli()).Scan(&total); e != nil {
 		return nil, 0, e

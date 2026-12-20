@@ -2,7 +2,9 @@ package deliverystore
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"sort"
@@ -28,6 +30,14 @@ type ExportItem struct {
 	Operation    *string           `json:"answer_operation_id"`
 	Body         string            `json:"body"`
 	Recipients   []ExportRecipient `json:"recipients"`
+	// Structured messages only (omitted otherwise): the stored metadata the exporter needs.
+	Kind          string `json:"kind,omitempty"`
+	SchemaVersion int    `json:"schema_version,omitempty"`
+	RecordRef     string `json:"record_ref,omitempty"`
+	BodySHA256    string `json:"body_sha256,omitempty"`
+	RequestDigest string `json:"request_digest,omitempty"`
+	Redelivery    *bool  `json:"redelivery,omitempty"`
+	Verified      *bool  `json:"verified,omitempty"`
 }
 
 func ptr(v string) *string {
@@ -61,7 +71,8 @@ func (s *Store) ExportItems(ctx context.Context, seat, mode, since string, maxBy
 		after = t.UTC().Format("2006-01-02T15:04:05.000000000Z")
 	}
 	norm := `substr(m.created_text,1,19)||'.'||substr((CASE WHEN substr(m.created_text,20,1)='.' THEN substr(m.created_text,21,length(m.created_text)-21) ELSE '' END)||'000000000',1,9)||'Z'`
-	cond := `(m.sender=? OR EXISTS(SELECT 1 FROM deliveries d WHERE d.seq=m.seq AND d.seat=?))`
+	// the sender's own view never lists a redelivery copy; the recipient's (the exporter's) does
+	cond := `((m.sender=?` + notRedelivery + `) OR EXISTS(SELECT 1 FROM deliveries d WHERE d.seq=m.seq AND d.seat=?))`
 	args := []any{seat, seat}
 	if mode == "outstanding" {
 		cond += ` AND m.sender<>? AND EXISTS(SELECT 1 FROM deliveries d WHERE d.seq=m.seq AND d.seat=? AND d.answered_at IS NULL)`
@@ -120,6 +131,29 @@ func (s *Store) ExportItems(ctx context.Context, seat, mode, since string, maxBy
 		json.Unmarshal(metadata["answer_operation_id"], &r.Operation)
 		if r.Operation == nil && parent != "" {
 			r.Operation = ptr("op-" + parent + "-" + r.From)
+		}
+		var sm struct {
+			kind, ref, sum, digest string
+			version, redelivery    int
+		}
+		switch e = tx.QueryRowContext(ctx, `SELECT kind,schema_version,record_ref,body_sha256,request_digest,redelivery FROM structured_messages WHERE seq=?`, seq).Scan(&sm.kind, &sm.version, &sm.ref, &sm.sum, &sm.digest, &sm.redelivery); {
+		case e == nil:
+			redelivery := sm.redelivery == 1
+			// body_sha256 covers the record's own body field; the stored body is the canonical record
+			var inner struct {
+				Body string `json:"body"`
+			}
+			var sum [32]byte
+			verified := json.Unmarshal(body, &inner) == nil
+			if verified {
+				sum = sha256.Sum256([]byte(inner.Body))
+				verified = hex.EncodeToString(sum[:]) == sm.sum
+			}
+			r.Kind, r.SchemaVersion, r.RecordRef, r.BodySHA256, r.RequestDigest = sm.kind, sm.version, sm.ref, sm.sum, sm.digest
+			r.Redelivery, r.Verified = &redelivery, &verified
+		case errors.Is(e, sql.ErrNoRows):
+		default:
+			return nil, e
 		}
 		r.Recipients = []ExportRecipient{}
 		q, e = tx.QueryContext(ctx, `SELECT seat,coalesce(delivered_at,0),coalesce(noticed_at,0),coalesce(answered_at,0),record_json FROM deliveries WHERE seq=? AND (?=? OR seat=?) ORDER BY seat`, seq, r.From, seat, seat)

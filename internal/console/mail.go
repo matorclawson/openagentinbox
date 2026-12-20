@@ -333,7 +333,7 @@ func (s *server) list(_ http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	query := "SELECT m.seq,m.id,m.sender,d.seat,m.subject,m.created_text FROM deliveries d JOIN messages m ON m.seq=d.seq WHERE d.seat=? AND d.seq<? ORDER BY d.seq DESC LIMIT 41"
 	if sent {
-		query = "SELECT m.seq,m.id,m.sender,(SELECT group_concat(seat, ', ') FROM deliveries WHERE seq=m.seq),m.subject,m.created_text FROM messages m WHERE sender=? AND seq<? ORDER BY seq DESC LIMIT 41"
+		query = "SELECT m.seq,m.id,m.sender,(SELECT group_concat(seat, ', ') FROM deliveries WHERE seq=m.seq),m.subject,m.created_text FROM messages m WHERE sender=? AND seq<? AND NOT EXISTS(SELECT 1 FROM structured_messages xr WHERE xr.seq=m.seq AND xr.redelivery=1) ORDER BY seq DESC LIMIT 41"
 	}
 	rs, e := s.store.Reader().QueryContext(r.Context(), query, box, before)
 	if e != nil {

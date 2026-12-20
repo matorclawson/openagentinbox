@@ -19,13 +19,6 @@ const exporterSeat = "ledger-export"
 // kind. There is no default row, so every kind that needs a grant is refused until the owner adds one.
 const structuredSchema = `
 CREATE TABLE IF NOT EXISTS structured_grants(seat TEXT NOT NULL,kind TEXT NOT NULL,PRIMARY KEY(seat,kind)) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS structured_messages(
-  seq INTEGER PRIMARY KEY REFERENCES messages(seq) ON DELETE CASCADE,
-  author_seat TEXT NOT NULL,kind TEXT NOT NULL,schema_version INTEGER NOT NULL,record_ref TEXT NOT NULL,
-  sow_id TEXT,revision INTEGER,body_sha256 TEXT NOT NULL,request_digest TEXT NOT NULL,
-  redelivery INTEGER NOT NULL DEFAULT 0,original_seq INTEGER);
-CREATE UNIQUE INDEX IF NOT EXISTS structured_record ON structured_messages(author_seat,record_ref) WHERE redelivery=0;
-CREATE INDEX IF NOT EXISTS structured_sow ON structured_messages(author_seat,sow_id,revision) WHERE sow_id IS NOT NULL AND redelivery=0;
 `
 
 // grantedKinds need a grant; status and design do not (the acknowledgement, a status with answers, is not accepted yet).

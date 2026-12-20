@@ -278,6 +278,9 @@ func migrate(db *sql.DB, reliable bool) (err error) {
 			return err
 		}
 	}
+	if _, err := conn.ExecContext(ctx, structuredMessagesSchema); err != nil {
+		return err
+	}
 	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
 		return err
 	}
@@ -782,3 +785,19 @@ func (s *Store) NoticeAssignment(assignmentID, digestHex, seat string, now time.
 	}
 	return s.Notice(seat, id, now)
 }
+
+// structuredMessagesSchema is the stored metadata of structured messages (docs/design/structured-messages.md). It lives
+// here so the sender-side views and the export can read it; the console writes it. A redelivery is the copy a fresh-key
+// resend leaves for the exporter: the sender sees only the original.
+const structuredMessagesSchema = `
+CREATE TABLE IF NOT EXISTS structured_messages(
+  seq INTEGER PRIMARY KEY REFERENCES messages(seq) ON DELETE CASCADE,
+  author_seat TEXT NOT NULL,kind TEXT NOT NULL,schema_version INTEGER NOT NULL,record_ref TEXT NOT NULL,
+  sow_id TEXT,revision INTEGER,body_sha256 TEXT NOT NULL,request_digest TEXT NOT NULL,
+  redelivery INTEGER NOT NULL DEFAULT 0,original_seq INTEGER);
+CREATE UNIQUE INDEX IF NOT EXISTS structured_record ON structured_messages(author_seat,record_ref) WHERE redelivery=0;
+CREATE INDEX IF NOT EXISTS structured_sow ON structured_messages(author_seat,sow_id,revision) WHERE sow_id IS NOT NULL AND redelivery=0;
+`
+
+// notRedelivery excludes a redelivery copy from a sender's own views (sent list, sent status, own export, counts).
+const notRedelivery = ` AND NOT EXISTS(SELECT 1 FROM structured_messages xr WHERE xr.seq=m.seq AND xr.redelivery=1)`

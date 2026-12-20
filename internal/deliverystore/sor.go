@@ -500,7 +500,7 @@ func (s *Store) ForSeat(seat, id string) (Delivered, error) {
 // the caller answers both the same way, so the verb cannot tell whether another seat's message exists.
 func (s *Store) SentBy(seat, id string) (copies []Delivered, found bool, err error) {
 	var sender string
-	err = s.readDB().QueryRow(`SELECT sender FROM messages WHERE id = ?`, id).Scan(&sender)
+	err = s.readDB().QueryRow(`SELECT sender FROM messages m WHERE id = ?`+notRedelivery, id).Scan(&sender)
 	if err == sql.ErrNoRows || (err == nil && sender != seat) {
 		return nil, false, nil
 	}
@@ -640,7 +640,7 @@ func (s *Store) AnsweredBy(seat, origID, answerID string, now time.Time) error {
 // SentToday counts the messages sender sent to recipient since dayStart, of priority prio (-1: any): the 'N from you today' line and the p0 budget.
 func (s *Store) SentToday(sender, recipient string, prio int, dayStart time.Time) (n int, err error) {
 	err = s.readDB().QueryRow(`SELECT count(*) FROM messages m JOIN deliveries d ON d.seq = m.seq WHERE m.sender = ? AND d.seat = ? AND m.created_at >= ?
-	  AND (? < 0 OR m.priority = ?)`, sender, recipient, dayStart.UnixMilli(), prio, prio).Scan(&n)
+	  AND (? < 0 OR m.priority = ?)`+notRedelivery, sender, recipient, dayStart.UnixMilli(), prio, prio).Scan(&n)
 	return n, err
 }
 
