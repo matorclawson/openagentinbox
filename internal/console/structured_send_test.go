@@ -47,10 +47,10 @@ func newStructuredFixture(t *testing.T) *structuredFixture {
 }
 
 // state is everything a refused send must leave untouched.
-func (f *structuredFixture) state() [4]int {
+func (f *structuredFixture) state() [5]int {
 	f.t.Helper()
-	var n [4]int
-	err := f.s.db.QueryRow("SELECT (SELECT count(*) FROM messages),(SELECT count(*) FROM deliveries),(SELECT count(*) FROM operations),(SELECT count(*) FROM mail_receipts)").Scan(&n[0], &n[1], &n[2], &n[3])
+	var n [5]int
+	err := f.s.db.QueryRow("SELECT (SELECT count(*) FROM messages),(SELECT count(*) FROM deliveries),(SELECT count(*) FROM operations),(SELECT count(*) FROM mail_receipts),(SELECT count(*) FROM structured_messages)").Scan(&n[0], &n[1], &n[2], &n[3], &n[4])
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -61,6 +61,7 @@ func (f *structuredFixture) state() [4]int {
 type outcome struct {
 	ok   bool
 	code int
+	text string // the MCP tool's error text, which names the refusal; empty on HTTP and on success
 }
 
 func (f *structuredFixture) http(fields string) outcome {
@@ -102,7 +103,14 @@ func (f *structuredFixture) mcpCall(method string, params any) map[string]any {
 	return out
 }
 
+// mcp sends through the MCP tool and returns the outcome with the tool's error text kept in text. Callers that compare
+// transports use mcpOutcome, which drops the text.
 func (f *structuredFixture) mcp(fields string) outcome {
+	o := f.mcpText(fields)
+	return o
+}
+
+func (f *structuredFixture) mcpText(fields string) outcome {
 	f.t.Helper()
 	var args json.RawMessage = json.RawMessage(fields)
 	out := f.mcpCall("tools/call", map[string]any{"name": "send", "arguments": args})
@@ -125,7 +133,7 @@ func (f *structuredFixture) mcp(fields string) outcome {
 				code = c.code
 			}
 		}
-		return outcome{code: code}
+		return outcome{code: code, text: text}
 	}
 	return outcome{ok: true}
 }
@@ -136,6 +144,7 @@ func (f *structuredFixture) both(fields string, want outcome) {
 	f.t.Helper()
 	before := f.state()
 	h, m := f.http(fields), f.mcp(fields)
+	m.text = "" // the transports agree on the outcome; the MCP text is asserted where a case needs the reason
 	if h != want || m != want {
 		f.t.Errorf("%s: http %+v, mcp %+v, want %+v", fields, h, m, want)
 	}

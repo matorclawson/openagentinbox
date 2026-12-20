@@ -271,6 +271,10 @@ func TestStructuredRefusalsMatchOnMCP(t *testing.T) {
 	before := f.state()
 	h := f.http(req(sowView(1, "x"), uuid.NewString()))
 	m := f.mcp(req(sowView(1, "x"), uuid.NewString()))
+	if !strings.Contains(m.text, "no grant for sow") {
+		t.Errorf("MCP refusal text %q", m.text)
+	}
+	m.text = ""
 	if h != (outcome{code: 400}) || m != h || f.state() != before {
 		t.Fatalf("http %+v, mcp %+v", h, m)
 	}
@@ -291,11 +295,11 @@ func TestStructuredRevokedGrantBlocksSameKeyRetryOnBothTransports(t *testing.T) 
 	before := f.state()
 	_, err := f.send(fields)
 	wantCode(t, err, 400, "no grant for sow")
-	if got := f.mcp(fields); got != (outcome{code: 400}) {
+	if got := f.mcp(fields); got.ok || got.code != 400 || !strings.Contains(got.text, "no grant for sow") {
 		t.Errorf("MCP same-key retry after revocation: %+v", got)
 	}
 	// A fresh key is refused the same way on MCP.
-	if got := f.mcp(req(sowView(1, "r"), uuid.NewString())); got != (outcome{code: 400}) {
+	if got := f.mcp(req(sowView(1, "r"), uuid.NewString())); got.ok || got.code != 400 || !strings.Contains(got.text, "no grant for sow") {
 		t.Errorf("MCP fresh-key resend after revocation: %+v", got)
 	}
 	if f.state() != before {
@@ -360,36 +364,61 @@ func TestStructuredDeskSendKeepsTheDeskAuthorizationPath(t *testing.T) {
 }
 
 // A revocation or a rotation that lands after the request authenticated and before the accepting transaction, on the
-// real send path of both transports, for a key that was accepted and for a fresh one: refused, no answer, no write.
+// real send path of both transports. The send is refused with the reason for that change, no answer is returned and
+// nothing is written, for a key that was accepted, for a fresh key of a record that exists (which would be a
+// redelivery) and for a fresh key of a record nobody has sent (a first insertion).
 func TestStructuredRevocationAtTheAcceptBoundaryOnRealSends(t *testing.T) {
-	for _, change := range []struct {
+	type change struct {
 		name string
-		do   func(f *structuredFixture)
+		do   func(f *structuredFixture) error
 		code int
+		text string
+	}
+	exec := func(query string, args ...any) func(f *structuredFixture) error {
+		return func(f *structuredFixture) error {
+			res, err := f.s.db.Exec(query, args...)
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n == 0 {
+				return fmt.Errorf("%q changed no row", query)
+			}
+			return nil
+		}
+	}
+	changes := []change{
+		{"grant revoked", exec("DELETE FROM structured_grants"), 400, "no grant for sow"},
+		{"credential rotated", exec("UPDATE agents SET key=? WHERE name='writer'", hash(token())), 401, "Invalid agent credential"},
+		{"credential revoked", exec("UPDATE agents SET key=NULL WHERE name='writer'"), 401, "Invalid agent credential"},
+	}
+	cases := []struct {
+		name string
+		view func() string // the request's view, given the record sent first (s1#1)
+		key  func(first string) string
 	}{
-		{"grant revoked", func(f *structuredFixture) { f.s.db.Exec("DELETE FROM structured_grants") }, 400},
-		{"credential rotated", func(f *structuredFixture) { f.s.db.Exec("UPDATE agents SET key=? WHERE name='writer'", hash(token())) }, 401},
-		{"credential revoked", func(f *structuredFixture) { f.s.db.Exec("UPDATE agents SET key=NULL WHERE name='writer'") }, 401},
-	} {
+		{"accepted key", func() string { return sowView(1, "r") }, func(first string) string { return first }},
+		{"fresh key, existing record", func() string { return sowView(1, "r") }, func(string) string { return uuid.NewString() }},
+		{"fresh key, new record", func() string { return strings.NewReplacer("s1", "s2").Replace(sowView(1, "r")) }, func(string) string { return uuid.NewString() }},
+	}
+	for _, c := range changes {
 		for _, transport := range []string{"http", "mcp"} {
-			for _, existing := range []bool{true, false} {
-				name := fmt.Sprintf("%s/%s/existing=%v", change.name, transport, existing)
-				t.Run(name, func(t *testing.T) {
+			for _, k := range cases {
+				t.Run(c.name+"/"+transport+"/"+k.name, func(t *testing.T) {
 					f := newStructuredFixture(t)
 					f.grant("sow")
-					key := uuid.NewString()
-					if _, err := f.send(req(sowView(1, "r"), key)); err != nil {
+					first := uuid.NewString()
+					if _, err := f.send(req(sowView(1, "r"), first)); err != nil {
 						t.Fatal(err)
 					}
-					if !existing {
-						key = uuid.NewString()
-					}
-					fields := req(sowView(1, "r"), key)
-					armed := true
+					fields := req(k.view(), k.key(first))
+					ran := false
 					f.s.beforeAccept = func() {
-						if armed {
-							armed = false
-							change.do(f)
+						if ran {
+							return
+						}
+						ran = true
+						if err := c.do(f); err != nil {
+							t.Errorf("the change did not apply: %v", err)
 						}
 					}
 					before := f.state()
@@ -397,14 +426,22 @@ func TestStructuredRevocationAtTheAcceptBoundaryOnRealSends(t *testing.T) {
 					if transport == "http" {
 						got = f.http(fields)
 					} else {
-						got = f.mcp(fields)
+						got = f.mcpText(fields)
 					}
-					// MCP reports a refusal as a tool error, so only its failure and the store are compared there.
-					if got.ok || (transport == "http" && got.code != change.code) {
-						t.Fatalf("%+v, want a refusal with %d", got, change.code)
+					if !ran {
+						t.Fatal("the change never ran, so nothing was tested")
+					}
+					if got.ok {
+						t.Fatalf("the send was accepted")
+					}
+					if transport == "http" && got.code != c.code {
+						t.Errorf("HTTP status %d, want %d", got.code, c.code)
+					}
+					if transport == "mcp" && !strings.Contains(got.text, c.text) {
+						t.Errorf("MCP refusal %q does not name %q", got.text, c.text)
 					}
 					if f.state() != before {
-						t.Fatal("a refused send changed the store")
+						t.Fatalf("a refused send changed the store: %v -> %v", before, f.state())
 					}
 				})
 			}
