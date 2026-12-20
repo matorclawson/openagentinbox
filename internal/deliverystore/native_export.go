@@ -2,9 +2,7 @@ package deliverystore
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"sort"
@@ -30,14 +28,15 @@ type ExportItem struct {
 	Operation    *string           `json:"answer_operation_id"`
 	Body         string            `json:"body"`
 	Recipients   []ExportRecipient `json:"recipients"`
-	// Structured messages only (omitted otherwise): the stored metadata the exporter needs.
-	Kind          string `json:"kind,omitempty"`
-	SchemaVersion int    `json:"schema_version,omitempty"`
-	RecordRef     string `json:"record_ref,omitempty"`
-	BodySHA256    string `json:"body_sha256,omitempty"`
-	RequestDigest string `json:"request_digest,omitempty"`
-	Redelivery    *bool  `json:"redelivery,omitempty"`
-	Verified      *bool  `json:"verified,omitempty"`
+	// Present on every item (docs/design/structured-messages.md, "Export"): a note shows kind "note" and nulls.
+	Kind          string  `json:"kind"`
+	SchemaVersion *int    `json:"schema_version"`
+	RecordRef     *string `json:"record_ref"`
+	BodySHA256    *string `json:"body_sha256"`
+	RequestDigest *string `json:"request_digest"`
+	Redelivery    bool    `json:"redelivery"`
+	// Verified is always false: the daemon binds what it can and never vouches for a structured claim.
+	Verified bool `json:"verified"`
 }
 
 func ptr(v string) *string {
@@ -132,25 +131,13 @@ func (s *Store) ExportItems(ctx context.Context, seat, mode, since string, maxBy
 		if r.Operation == nil && parent != "" {
 			r.Operation = ptr("op-" + parent + "-" + r.From)
 		}
-		var sm struct {
-			kind, ref, sum, digest string
-			version, redelivery    int
-		}
-		switch e = tx.QueryRowContext(ctx, `SELECT kind,schema_version,record_ref,body_sha256,request_digest,redelivery FROM structured_messages WHERE seq=?`, seq).Scan(&sm.kind, &sm.version, &sm.ref, &sm.sum, &sm.digest, &sm.redelivery); {
+		r.Kind = "note"
+		var kind, ref, sum, digest string
+		var version, redelivery int
+		switch e = tx.QueryRowContext(ctx, `SELECT kind,schema_version,record_ref,body_sha256,request_digest,redelivery FROM structured_messages WHERE seq=?`, seq).Scan(&kind, &version, &ref, &sum, &digest, &redelivery); {
 		case e == nil:
-			redelivery := sm.redelivery == 1
-			// body_sha256 covers the record's own body field; the stored body is the canonical record
-			var inner struct {
-				Body string `json:"body"`
-			}
-			var sum [32]byte
-			verified := json.Unmarshal(body, &inner) == nil
-			if verified {
-				sum = sha256.Sum256([]byte(inner.Body))
-				verified = hex.EncodeToString(sum[:]) == sm.sum
-			}
-			r.Kind, r.SchemaVersion, r.RecordRef, r.BodySHA256, r.RequestDigest = sm.kind, sm.version, sm.ref, sm.sum, sm.digest
-			r.Redelivery, r.Verified = &redelivery, &verified
+			r.Kind, r.SchemaVersion, r.RecordRef, r.BodySHA256, r.RequestDigest = kind, &version, &ref, &sum, &digest
+			r.Redelivery = redelivery == 1
 		case errors.Is(e, sql.ErrNoRows):
 		default:
 			return nil, e

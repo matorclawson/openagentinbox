@@ -2,6 +2,7 @@ package console
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -34,13 +35,13 @@ func TestRedeliveryCopyIsHiddenFromTheSenderAndExported(t *testing.T) {
 	}
 	redeliveries := 0
 	for _, it := range all {
-		if it.Kind != "design" || it.RecordRef != "d1" || it.SchemaVersion != 1 || it.BodySHA256 == "" || it.RequestDigest == "" {
+		if it.Kind != "design" || it.RecordRef == nil || *it.RecordRef != "d1" || it.SchemaVersion == nil || *it.SchemaVersion != 1 || it.BodySHA256 == nil || it.RequestDigest == nil {
 			t.Fatalf("fields: %+v", it)
 		}
-		if it.Verified == nil || !*it.Verified {
-			t.Fatalf("not verified: %+v", it)
+		if it.Verified {
+			t.Fatalf("the daemon never verifies a structured claim: %+v", it)
 		}
-		if *it.Redelivery {
+		if it.Redelivery {
 			redeliveries++
 		}
 	}
@@ -66,5 +67,26 @@ func TestRedeliveryCopyIsHiddenFromTheSenderAndExported(t *testing.T) {
 	}
 	if n := f.one("SELECT count(*) FROM thread_heads WHERE box='ledger-export' AND folder='inbox'"); n != 2 {
 		t.Fatalf("exporter inbox thread heads: %d", n)
+	}
+}
+
+// A note exports the same fields with defaults: kind "note", nulls, redelivery false, verified false.
+func TestExportShowsStructuredFieldsOnANote(t *testing.T) {
+	f := newStructuredFixture(t)
+	if _, err := f.send(`{"to":"ledger-export","subject":"S","key":"` + uuid.NewString() + `","body":"plain"}`); err != nil {
+		t.Fatal(err)
+	}
+	items, err := f.s.store.ExportItems(context.Background(), "ledger-export", "", "", 1<<20)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("%v %v", items, err)
+	}
+	raw, _ := json.Marshal(items[0])
+	var m map[string]any
+	json.Unmarshal(raw, &m)
+	for k, want := range map[string]any{"kind": "note", "schema_version": nil, "record_ref": nil, "body_sha256": nil, "request_digest": nil, "redelivery": false, "verified": false} {
+		got, present := m[k]
+		if !present || got != want {
+			t.Fatalf("%s = %v (present %v), want %v", k, got, present, want)
+		}
 	}
 }
