@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -339,5 +340,63 @@ func TestRepairRedeliveryHeadsInASharedThread(t *testing.T) {
 		if n != 1 || latest != seq {
 			t.Fatalf("run %d: n=%d latest=%d, want 1 and %d", i+1, n, latest, seq)
 		}
+	}
+}
+
+// The daemon's own start path (openStore, the one Run calls) repairs stale sent heads on a store written by older code,
+// and a second start changes nothing.
+func TestStartRepairsStaleSentHeads(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "console.sqlite")
+	start := func() *server {
+		s := &server{operator: "operator", dir: filepath.Dir(path)}
+		if err := s.openStore(path); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s := start()
+	secret := token()
+	if _, err := s.db.Exec("INSERT INTO agents VALUES('writer',?),('ledger-export',?)", hash(secret), hash(token())); err != nil {
+		t.Fatal(err)
+	}
+	f := &structuredFixture{t: t, s: s, secret: secret}
+	for i := 0; i < 3; i++ {
+		v := fmt.Sprintf(`{"kind":"design","schema_version":1,"record_ref":"d%d","repo":"a/b","path":"p.md","body":"hello","design_status":"DRAFT"}`, i)
+		for j := 0; j < 2; j++ { // the second is the resend that leaves a copy
+			if _, err := f.send(req(v, uuid.NewString())); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	sentHeads := func(s *server) (n, total int) {
+		if err := s.db.QueryRow("SELECT count(*),coalesce(sum(n),0) FROM thread_heads WHERE box='writer' AND folder='sent'").Scan(&n, &total); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if n, total := sentHeads(s); n != 3 || total != 3 {
+		t.Fatalf("heads before: %d rows, %d messages", n, total)
+	}
+	// the store as older code left it: the copies counted in the sender's heads
+	if _, err := s.db.Exec(`INSERT INTO thread_heads SELECT m.sender,'sent',t.root,m.seq,1 FROM structured_messages x JOIN messages m USING(seq) JOIN thread_members t USING(seq) WHERE x.redelivery=1`); err != nil {
+		t.Fatal(err)
+	}
+	if n, total := sentHeads(s); n != 6 || total != 6 {
+		t.Fatalf("the stale store has %d rows, %d messages", n, total)
+	}
+	s.store.Close()
+	for i := 1; i <= 2; i++ { // restart, and restart again
+		s = start()
+		if n, total := sentHeads(s); n != 3 || total != 3 {
+			t.Fatalf("after start %d: %d rows, %d messages", i, n, total)
+		}
+		// and the sender's thread list, through the mux, shows the three originals only
+		f = &structuredFixture{t: t, s: s, secret: secret}
+		code, body := f.routed("/api/agent/threads?folder=sent", secret)
+		var page struct{ Rows []struct{} }
+		if err := json.Unmarshal([]byte(body), &page); err != nil || code != 200 || len(page.Rows) != 3 {
+			t.Fatalf("after start %d the sent list has %d rows (%d): %s", i, len(page.Rows), code, body)
+		}
+		s.store.Close()
 	}
 }

@@ -364,3 +364,40 @@ func TestRestoreFromAnOlderSnapshotRecoversByResend(t *testing.T) {
 		t.Fatalf("the original store changed: %d", n)
 	}
 }
+
+// The acknowledgement through the real mux (route, size cap, error mapping): refusals map to 400 and write nothing, the
+// accepted one is 200 and a fresh-key repeat is 200 and writes only the send key.
+func TestAcknowledgementThroughTheMux(t *testing.T) {
+	f := newAckFixture(t)
+	body := func(key string) string {
+		return `{"to":"writer","subject":"ack","key":"` + key + `","structured":` + f.ackBody(1, nil) + `}`
+	}
+	writer := f.secret
+	as := func(secret string, fn func()) { f.secret = secret; defer func() { f.secret = writer }(); fn() }
+	before := f.state()
+	as(f.exporter, func() {
+		if code := f.routedSend(body(uuid.NewString())); code != 400 { // no grant
+			t.Fatalf("no grant: %d", code)
+		}
+	})
+	f.grantAck()
+	if code := f.routedSend(body(uuid.NewString())); code != 400 { // the writer is not the exporter
+		t.Fatalf("forged sender: %d", code)
+	}
+	if f.state() != before {
+		t.Fatal("a refusal wrote something")
+	}
+	as(f.exporter, func() {
+		if code := f.routedSend(body(uuid.NewString())); code != 200 {
+			t.Fatalf("accepted: %d", code)
+		}
+		stored := f.state()
+		if code := f.routedSend(body(uuid.NewString())); code != 200 {
+			t.Fatalf("repeat: %d", code)
+		}
+		after := f.state()
+		if after[0] != stored[0] || after[1] != stored[1] || after[4] != stored[4] || after[2] != stored[2]+1 {
+			t.Fatalf("repeat wrote more than the key: %v -> %v", stored, after)
+		}
+	})
+}

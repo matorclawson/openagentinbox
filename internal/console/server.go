@@ -158,33 +158,10 @@ func Run() error {
 	if e = backupLegacy(p); e != nil {
 		return e
 	}
-	s.store, e = deliverystore.Open(p)
-	if e != nil {
+	if e = s.openStore(p); e != nil {
 		return e
 	}
 	defer s.store.Close()
-	s.db = s.store.Writer()
-	if _, e = s.db.Exec(schema + liveSchema + pairSchema + addressSchema + onboardingSchema + trackingSchema + emailSchema + countSchema + enrollmentSchema + structuredSchema); e != nil {
-		return e
-	}
-	if e = s.store.UpgradeConsole(context.Background()); e != nil {
-		return e
-	}
-	if e = initThreads(s.db); e != nil {
-		return e
-	}
-	if e = repairRedeliveryHeads(s.db); e != nil {
-		return e
-	}
-	if _, e = s.db.Exec("CREATE INDEX IF NOT EXISTS message_sent_time ON messages(created_at,seq)"); e != nil {
-		return e
-	}
-	if e = initMailSearch(s.db); e != nil {
-		return e
-	}
-	if e = installFence(s.db); e != nil {
-		return e
-	}
 	var owners int
 	if e = s.store.Reader().QueryRow("SELECT count(*) FROM owner").Scan(&owners); e != nil {
 		return e
@@ -276,6 +253,44 @@ func Run() error {
 	}
 	return e
 }
+
+// openStore opens the database at p and brings every console table, index and projection up to date, as the daemon does
+// at start. The startup tests run it on a copy of an old store.
+func (s *server) openStore(p string) (e error) {
+	defer func() {
+		if e != nil && s.store != nil {
+			s.store.Close()
+		}
+	}()
+	s.store, e = deliverystore.Open(p)
+	if e != nil {
+		return e
+	}
+	s.db = s.store.Writer()
+	if _, e = s.db.Exec(schema + liveSchema + pairSchema + addressSchema + onboardingSchema + trackingSchema + emailSchema + countSchema + enrollmentSchema + structuredSchema); e != nil {
+		return e
+	}
+	if e = s.store.UpgradeConsole(context.Background()); e != nil {
+		return e
+	}
+	if e = initThreads(s.db); e != nil {
+		return e
+	}
+	if e = repairRedeliveryHeads(s.db); e != nil {
+		return e
+	}
+	if _, e = s.db.Exec("CREATE INDEX IF NOT EXISTS message_sent_time ON messages(created_at,seq)"); e != nil {
+		return e
+	}
+	if e = initMailSearch(s.db); e != nil {
+		return e
+	}
+	if e = installFence(s.db); e != nil {
+		return e
+	}
+	return nil
+}
+
 func (s *server) routes(m *http.ServeMux) {
 	add := func(route string, h handler) {
 		m.HandleFunc(route, func(w http.ResponseWriter, r *http.Request) {
