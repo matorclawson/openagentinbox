@@ -33,14 +33,46 @@ var grantedKinds = map[string]bool{"sow": true, "ruling": true, "review-final": 
 
 // structuredPlan is a validated structured send, ready to be stored.
 type structuredPlan struct {
-	rec      *structured.Record
-	bodySum  string
-	original string // set by the store step: the id the sender is answered with when this send is a redelivery
+	rec     *structured.Record
+	bodySum string
+	// sender is the authenticated seat; credential is the hash of the bearer it authenticated with, empty on the desk
+	// routes, where the operator is authenticated by the session and has no agent credential.
+	sender, credential string
+	original           string // set by the store step: the id the sender is answered with when this send is a redelivery
+}
+
+type rowQuerier interface {
+	QueryRow(string, ...any) *sql.Row
+}
+
+// authorize judges the sender as the store stands now: the credential it authenticated with is still the seat's current
+// one, and the kind's grant is still held. It runs before the idempotency lookup, so a retry never returns an earlier
+// answer to a caller that is no longer allowed, and again inside the accepting transaction.
+func (p *structuredPlan) authorize(q rowQuerier) error {
+	if p.credential != "" {
+		var n int
+		if err := q.QueryRow("SELECT count(*) FROM agents WHERE name=? AND key=?", p.sender, p.credential).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			return failure{401, "Invalid agent credential"}
+		}
+	}
+	if grantedKinds[p.rec.Kind] {
+		var n int
+		if err := q.QueryRow("SELECT count(*) FROM structured_grants WHERE seat=? AND kind=?", p.sender, p.rec.Kind).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			return failure{400, "invalid_message: no grant for " + p.rec.Kind}
+		}
+	}
+	return nil
 }
 
 // structuredRequest applies the request-shape rules of a structured send: exactly one of body and structured, no intent,
 // and a sender view that passes the validator. It checks the sender's own bytes, in the one place HTTP and MCP share.
-func structuredRequest(q *sendFields, raw []byte, sender string) (*structuredPlan, error) {
+func structuredRequest(q *sendFields, raw []byte, sender, credential string) (*structuredPlan, error) {
 	// Presence, not value: an empty or null body or intent is still a member the sender wrote. The HTTP decoder matches
 	// member names without regard to case, so the check does too.
 	var members map[string]json.RawMessage
@@ -76,7 +108,7 @@ func structuredRequest(q *sendFields, raw []byte, sender string) (*structuredPla
 		return nil, failure{400, "invalid_message: acknowledgements are not enabled"}
 	}
 	sum := sha256.Sum256([]byte(rec.Body))
-	return &structuredPlan{rec: rec, bodySum: hex.EncodeToString(sum[:])}, nil
+	return &structuredPlan{rec: rec, bodySum: hex.EncodeToString(sum[:]), sender: sender, credential: credential}, nil
 }
 
 // structuredRecipient is the recipient rule: after alias resolution the one recipient is the exporter, and a structured
@@ -92,23 +124,10 @@ func structuredRecipient(to string, route *deliveryRoute) error {
 // message and before the transaction commits, so the grant and the credential are judged as they stand now, and a
 // refusal rolls back the message and its send key together.
 func (p *structuredPlan) store(tx *sql.Tx, msgID, sender, opKey, requestDigest string) error {
-	var live int
-	if err := tx.QueryRow("SELECT count(*) FROM agents WHERE name=? AND key IS NOT NULL", sender).Scan(&live); err != nil {
+	if err := p.authorize(tx); err != nil {
 		return err
 	}
-	if live == 0 {
-		return failure{401, "Invalid agent credential"}
-	}
 	rec := p.rec
-	if grantedKinds[rec.Kind] {
-		var granted int
-		if err := tx.QueryRow("SELECT count(*) FROM structured_grants WHERE seat=? AND kind=?", sender, rec.Kind).Scan(&granted); err != nil {
-			return err
-		}
-		if granted == 0 {
-			return failure{400, "invalid_message: no grant for " + rec.Kind}
-		}
-	}
 	var seq int64
 	if err := tx.QueryRow("SELECT seq FROM messages WHERE id=?", msgID).Scan(&seq); err != nil {
 		return err

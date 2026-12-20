@@ -3,6 +3,7 @@ package console
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http/httptest"
 	"strings"
@@ -272,5 +273,88 @@ func TestStructuredRefusalsMatchOnMCP(t *testing.T) {
 	m := f.mcp(req(sowView(1, "x"), uuid.NewString()))
 	if h != (outcome{code: 400}) || m != h || f.state() != before {
 		t.Fatalf("http %+v, mcp %+v", h, m)
+	}
+}
+
+// A retry under the same key used to return the stored answer without reaching the grant check.
+func TestStructuredRevokedGrantBlocksSameKeyRetryOnBothTransports(t *testing.T) {
+	f := newStructuredFixture(t)
+	f.grant("sow")
+	key := uuid.NewString()
+	fields := req(sowView(1, "r"), key)
+	if _, err := f.send(fields); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.db.Exec("DELETE FROM structured_grants"); err != nil {
+		t.Fatal(err)
+	}
+	before := f.state()
+	_, err := f.send(fields)
+	wantCode(t, err, 400, "no grant for sow")
+	if got := f.mcp(fields); got != (outcome{code: 400}) {
+		t.Errorf("MCP same-key retry after revocation: %+v", got)
+	}
+	// A fresh key is refused the same way on MCP.
+	if got := f.mcp(req(sowView(1, "r"), uuid.NewString())); got != (outcome{code: 400}) {
+		t.Errorf("MCP fresh-key resend after revocation: %+v", got)
+	}
+	if f.state() != before {
+		t.Fatal("a refused retry changed the store")
+	}
+	// Granted again, the same key returns its stored answer once more.
+	f.grant("sow")
+	if _, err := f.send(fields); err != nil {
+		t.Fatalf("after re-granting: %v", err)
+	}
+}
+
+// The credential in the accepting transaction must be the one the request authenticated with, not any current key.
+func TestStructuredCredentialRotationAtTheTransactionBoundary(t *testing.T) {
+	f := newStructuredFixture(t)
+	q := &sendFields{}
+	raw := []byte(`{"to":"ledger-export","subject":"S","key":"` + uuid.NewString() + `","structured":` + goodView + `}`)
+	q.Structured = json.RawMessage(goodView)
+	plan, err := structuredRequest(q, raw, "writer", hash(f.secret))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Rotated after the request was authenticated and before the transaction ran.
+	if _, err := f.s.db.Exec("UPDATE agents SET key=? WHERE name='writer'", hash(token())); err != nil {
+		t.Fatal(err)
+	}
+	inTx := func() error {
+		tx, err := f.s.db.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback() // the store has one writer, so each check ends before the next change
+		return plan.authorize(tx)
+	}
+	wantCode(t, inTx(), 401, "Invalid agent credential")
+	// Revoked outright, the same.
+	if _, err := f.s.db.Exec("UPDATE agents SET key=NULL WHERE name='writer'"); err != nil {
+		t.Fatal(err)
+	}
+	wantCode(t, inTx(), 401, "Invalid agent credential")
+}
+
+// The operator sends on the desk routes with no agent credential; the check there is the grant alone.
+func TestStructuredDeskSendKeepsTheDeskAuthorizationPath(t *testing.T) {
+	f := newStructuredFixture(t)
+	desk := func(view string) error {
+		r := httptest.NewRequest("POST", "/api/desk/send", strings.NewReader(req(view, uuid.NewString())))
+		r.Header.Set("Content-Type", "application/json")
+		_, err := f.s.send(httptest.NewRecorder(), r)
+		return err
+	}
+	if err := desk(goodView); err != nil {
+		t.Fatalf("operator, a kind that needs no grant: %v", err)
+	}
+	wantCode(t, desk(sowView(1, "r")), 400, "no grant for sow")
+	if _, err := f.s.db.Exec("INSERT INTO structured_grants VALUES('operator','sow')"); err != nil {
+		t.Fatal(err)
+	}
+	if err := desk(sowView(1, "r")); err != nil {
+		t.Fatalf("operator with a grant: %v", err)
 	}
 }

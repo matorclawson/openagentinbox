@@ -167,7 +167,15 @@ func (s *server) send(_ http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	var plan *structuredPlan
 	if q.Structured != nil {
-		if plan, e = structuredRequest(&q, raw, src); e != nil {
+		credential := ""
+		if !strings.HasPrefix(r.URL.Path, "/api/desk/") {
+			credential = hash(bearer(r))
+		}
+		if plan, e = structuredRequest(&q, raw, src, credential); e != nil {
+			return nil, e
+		}
+		// Before the send key is looked up, so a retry after a revocation is refused like a new send.
+		if e = plan.authorize(s.store.Reader()); e != nil {
 			return nil, e
 		}
 		q.Body = plan.rec.Body
