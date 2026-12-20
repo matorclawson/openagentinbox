@@ -365,3 +365,23 @@ func (s *server) threads(_ http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	return object{"rows": result, "next": next}, rows.Err()
 }
+
+// repairRedeliveryHeads makes the sender's sent thread heads agree with the sender's own view: a structured redelivery
+// copy is never counted. It recomputes the heads of the (sender, thread) pairs that hold a copy, from the messages, and
+// is idempotent, so it is safe on every start and on a store that never held a copy (it finds none and does nothing).
+func repairRedeliveryHeads(db *sql.DB) error {
+	tx, e := db.Begin()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	const pairs = `SELECT DISTINCT m.sender,t.root FROM structured_messages x JOIN messages m USING(seq) JOIN thread_members t USING(seq) WHERE x.redelivery=1`
+	if _, e = tx.Exec(`DELETE FROM thread_heads WHERE folder='sent' AND (box,root) IN (` + pairs + `)`); e != nil {
+		return e
+	}
+	if _, e = tx.Exec(`INSERT INTO thread_heads SELECT m.sender,'sent',t.root,max(m.seq),count(*) FROM messages m JOIN thread_members t USING(seq)
+ WHERE (m.sender,t.root) IN (` + pairs + `) AND NOT EXISTS(SELECT 1 FROM structured_messages xr WHERE xr.seq=m.seq AND xr.redelivery=1) GROUP BY m.sender,t.root`); e != nil {
+		return e
+	}
+	return tx.Commit()
+}

@@ -247,3 +247,52 @@ func TestSenderThreadViewsNeverShowARedeliveryCopy(t *testing.T) {
 		t.Fatalf("sender sent count after a rebuild: %d", total)
 	}
 }
+
+// A store whose sent heads still count redelivery copies (made before the compensation existed) is repaired, and a
+// second run changes nothing; a store with no copies is untouched.
+func TestRepairRedeliveryHeads(t *testing.T) {
+	f := newStructuredFixture(t)
+	if err := repairRedeliveryHeads(f.s.db); err != nil { // nothing to repair
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		v := fmt.Sprintf(`{"kind":"design","schema_version":1,"record_ref":"d%d","repo":"a/b","path":"p.md","body":"hello","design_status":"DRAFT"}`, i)
+		if _, err := f.send(req(v, uuid.NewString())); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.send(req(v, uuid.NewString())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	heads := func() string {
+		rows, err := f.s.db.Query("SELECT box,folder,root,latest,n FROM thread_heads ORDER BY box,folder,root")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var box, folder, root string
+			var latest, n int
+			rows.Scan(&box, &folder, &root, &latest, &n)
+			out = append(out, fmt.Sprint(box, folder, root, latest, n))
+		}
+		return strings.Join(out, "\n")
+	}
+	good := heads()
+	// the state before the compensation: the copies counted in the sender's sent heads
+	if _, err := f.s.db.Exec(`INSERT INTO thread_heads SELECT m.sender,'sent',t.root,m.seq,1 FROM structured_messages x JOIN messages m USING(seq) JOIN thread_members t USING(seq) WHERE x.redelivery=1`); err != nil {
+		t.Fatal(err)
+	}
+	if heads() == good {
+		t.Fatal("the fixture did not inflate the heads")
+	}
+	for i := 0; i < 2; i++ { // the second run is a no-op
+		if err := repairRedeliveryHeads(f.s.db); err != nil {
+			t.Fatal(err)
+		}
+		if got := heads(); got != good {
+			t.Fatalf("run %d:\n%s\nwant\n%s", i+1, got, good)
+		}
+	}
+}
