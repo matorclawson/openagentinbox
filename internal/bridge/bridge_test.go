@@ -687,3 +687,59 @@ func TestAThreadWaitsForItsOldestMessage(t *testing.T) {
 		t.Fatalf("%+v %+v", r.item(a), r.item(b))
 	}
 }
+
+// A failed metadata save is reported, the in-memory boundary does not run ahead of it, and a retry scans again, saves,
+// and loses nothing; a later successful save cannot persist a boundary the failed one never wrote.
+func TestFailedBoundarySaveIsReportedAndRetried(t *testing.T) {
+	r := newRig(t, "echo")
+	for i := 0; i < 3; i++ {
+		r.src.add("T1", "sparring")
+	}
+	fail := true
+	r.b.Ledger.failMeta = func() bool { return fail }
+	if _, err := r.b.Scan(context.Background()); err == nil {
+		t.Fatal("the failed save was not reported")
+	}
+	if got := r.b.Ledger.Boundary(); got != 0 {
+		t.Fatalf("boundary %d after a failed save", got)
+	}
+	if _, err := r.b.Scan(context.Background()); err == nil || r.b.Ledger.Boundary() != 0 {
+		t.Fatalf("the retry hid the failure: %v, boundary %d", err, r.b.Ledger.Boundary())
+	}
+	fail = false
+	n, err := r.b.Scan(context.Background())
+	if err != nil || n != 0 { // the three messages were staged by the first scan; nothing is staged twice
+		t.Fatalf("%d %v", n, err)
+	}
+	if r.b.Ledger.Boundary() != 3 {
+		t.Fatalf("boundary %d", r.b.Ledger.Boundary())
+	}
+	// and what is on disk is the boundary that was saved
+	r.restart("echo")
+	if r.b.Ledger.Boundary() != 3 {
+		t.Fatalf("saved boundary %d", r.b.Ledger.Boundary())
+	}
+	items, _ := r.b.Ledger.List()
+	if len(items) != 3 {
+		t.Fatalf("%d items", len(items))
+	}
+}
+
+func TestEmptyMailboxBehindAPositiveBoundaryStops(t *testing.T) {
+	r := newRig(t, "echo")
+	r.src.add("T1", "sparring")
+	if err := r.scanAndPass(); err != nil {
+		t.Fatal(err)
+	}
+	r.src.mu.Lock()
+	r.src.msgs = nil
+	r.src.mu.Unlock()
+	if _, err := r.b.Scan(context.Background()); !errors.Is(err, ErrRollback) {
+		t.Fatalf("an emptied mailbox: %v", err)
+	}
+	// a brand-new, empty mailbox is not a rollback
+	r2 := newRig(t, "echo")
+	if _, err := r2.b.Scan(context.Background()); err != nil {
+		t.Fatalf("an empty new mailbox: %v", err)
+	}
+}

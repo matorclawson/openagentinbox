@@ -76,6 +76,8 @@ type Ledger struct {
 	meta meta
 	// failSave is a test hook: a true answer makes the save fail before it writes (a crash at that point).
 	failSave func(*Item) bool
+	// failMeta is a test hook: true makes the metadata save fail before it writes.
+	failMeta func() bool
 }
 
 var idRE = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
@@ -133,15 +135,25 @@ func (l *Ledger) Close() error { return l.lock.Close() } // releases the lock
 // Boundary is the highest inbox seq whose messages are all staged.
 func (l *Ledger) Boundary() int64 { return l.meta.Boundary }
 
-func (l *Ledger) saveMeta() error { return writeJSON(filepath.Join(l.dir, "meta.json"), l.meta) }
+func (l *Ledger) saveMeta() error {
+	if l.failMeta != nil && l.failMeta() {
+		return errors.New("injected failure before the metadata save")
+	}
+	return writeJSON(filepath.Join(l.dir, "meta.json"), l.meta)
+}
 
 // SetBoundary advances (never lowers) the boundary, after every message up to it has been staged.
 func (l *Ledger) SetBoundary(seq int64) error {
 	if seq <= l.meta.Boundary {
 		return nil
 	}
+	prev := l.meta.Boundary
 	l.meta.Boundary = seq
-	return l.saveMeta()
+	if err := l.saveMeta(); err != nil {
+		l.meta.Boundary = prev // memory never runs ahead of what was saved, so a retry scans again and says so
+		return err
+	}
+	return nil
 }
 
 func (l *Ledger) path(id string) string { return filepath.Join(l.dir, "items", id+".json") }

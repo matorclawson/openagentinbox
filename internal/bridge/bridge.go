@@ -80,7 +80,9 @@ done:
 		if err != nil {
 			return 0, err
 		}
-		if first && len(page) > 0 && page[0].Seq < bound {
+		// A mailbox whose newest message is older than the boundary, or that is empty although the ledger has seen mail,
+		// is not the one the ledger was built from.
+		if first && (len(page) == 0 && bound > 0 || len(page) > 0 && page[0].Seq < bound) {
 			return 0, ErrRollback
 		}
 		first = false
