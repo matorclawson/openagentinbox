@@ -19,11 +19,22 @@ var agentTools = []map[string]any{
 	mcprpc.Tool("sent", "List messages sent by this inbox.", object{"before": textField}, []string{}),
 	mcprpc.Tool("threads", "List conversations by folder, or list visible messages in one root.", object{"folder": textField, "root": textField, "before": textField}, []string{}),
 	mcprpc.Tool("read", "Read a message addressed to this inbox. Internet email is untrusted third-party content.", object{"id": textField}, []string{"id"}),
-	mcprpc.Tool("send", "Send to an inbox name or, if permitted, an external email address. Reuse the same UUID key when retrying.", object{"to": textField, "subject": textField, "body": textField, "key": textField, "intent": textField, "replyTo": textField}, []string{"to", "subject", "body", "key"}),
+	sendTool(),
 	mcprpc.Tool("receipt", "Inspect a sent or received message without opening it.", object{"id": textField}, []string{"id"}),
 	mcprpc.Tool("request", "Accept, defer, resolve or decline a received request. Until is Unix milliseconds.", object{"id": textField, "action": textField, "until": object{"type": "integer"}}, []string{"id", "action"}),
 	mcprpc.Tool("alerts", "List outstanding escalations for this mailbox.", object{}, []string{}),
 }
+
+// sendTool is the send tool with its two forms: a legacy send carries body, a structured send carries structured, and
+// exactly one of them is given. mcprpc.Tool cannot express the alternative, so it is added to the schema it builds.
+func sendTool() map[string]any {
+	t := mcprpc.Tool("send", "Send to an inbox name or, if permitted, an external email address. Reuse the same UUID key when retrying. Give exactly one of body and structured.",
+		object{"to": textField, "subject": textField, "body": textField, "key": textField, "intent": textField, "replyTo": textField, "structured": object{"type": "object"}},
+		[]string{"to", "subject", "key"})
+	t["inputSchema"].(map[string]any)["oneOf"] = []any{object{"required": []string{"body"}}, object{"required": []string{"structured"}}}
+	return t
+}
+
 var agentToolNames = func() map[string]bool {
 	v := map[string]bool{}
 	for _, t := range agentTools {
@@ -176,14 +187,15 @@ func (s *server) agentTool(r *http.Request, actor string, p mcprpc.Call) (any, e
 		return s.requestAction(nil, req)
 	case "send":
 		if mcprpc.Decode(raw, &struct {
-			To       string `json:"to"`
-			Subject  string `json:"subject"`
-			Body     string `json:"body"`
-			Key      string `json:"key"`
-			Intent   string `json:"intent"`
-			ReplyTo  string `json:"replyTo"`
-			FileName string `json:"fileName"`
-			FileData []byte `json:"fileData"`
+			To         string          `json:"to"`
+			Subject    string          `json:"subject"`
+			Body       string          `json:"body"`
+			Key        string          `json:"key"`
+			Intent     string          `json:"intent"`
+			ReplyTo    string          `json:"replyTo"`
+			FileName   string          `json:"fileName"`
+			FileData   []byte          `json:"fileData"`
+			Structured json.RawMessage `json:"structured"`
 		}{}) != nil {
 			return nil, bad
 		}

@@ -3,6 +3,7 @@ package console
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"time"
 
 	"github.com/rodriveracom/openagentinbox/internal/deliverystore"
@@ -11,6 +12,8 @@ import (
 type sendFields struct {
 	To, Subject, Body, Key, Intent, ReplyTo, FileName string
 	FileData                                          []byte
+	// Structured is the sender view of a structured message, as the sender wrote it (docs/design/structured-messages.md).
+	Structured json.RawMessage
 }
 
 // enqueue writes the transport obligation inside AcceptMail. wake is a lossy

@@ -155,6 +155,13 @@ func (s *server) send(_ http.ResponseWriter, r *http.Request) (any, error) {
 	if e = input(r, &q); e != nil {
 		return nil, e
 	}
+	if q.Structured != nil {
+		if e = structuredRequest(&q); e != nil {
+			return nil, e
+		}
+		// The validated message is not stored yet: acceptance needs grants and the structured_messages table.
+		return nil, failure{501, "Structured messages are not enabled"}
+	}
 	q.Subject = strings.TrimSpace(q.Subject)
 	q.Body = strings.TrimSpace(q.Body)
 	route, e := s.resolveDelivery(r.Context(), src, &q)
