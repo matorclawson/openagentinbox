@@ -51,6 +51,9 @@ type Record struct {
 	Revision int64
 	// ReviewerSeat and DecidedBy are the sender's claims in a review-final and a ruling.
 	ReviewerSeat, DecidedBy string
+	// Repo and Path are the target the sender names; the daemon only compares them with a delegation, the sync service
+	// decides where a record is stored.
+	Repo, Path string
 	// Answers is set for the acknowledgement, a status with an answers member.
 	Answers *Answers
 }
@@ -182,6 +185,7 @@ func Parse(raw []byte) (*Record, error) {
 	rec := &Record{Kind: k, RecordRef: top["record_ref"].(string), Canonical: canon, Body: body}
 	str := func(n string) string { v, _ := top[n].(string); return v }
 	rec.SowID, rec.ReviewerSeat, rec.DecidedBy = str("sow_id"), str("reviewer_seat"), str("decided_by")
+	rec.Repo, rec.Path = str("repo"), str("path")
 	if n, ok := top["revision"].(json.Number); ok {
 		rec.Revision, _ = strconv.ParseInt(string(n), 10, 64)
 	}

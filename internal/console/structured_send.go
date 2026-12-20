@@ -21,6 +21,7 @@ const exporterSeat = "ledger-export"
 // kind. There is no default row, so every kind that needs a grant is refused until the owner adds one.
 const structuredSchema = `
 CREATE TABLE IF NOT EXISTS structured_grants(seat TEXT NOT NULL,kind TEXT NOT NULL,PRIMARY KEY(seat,kind)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS structured_delegations(seat TEXT NOT NULL,kind TEXT NOT NULL,subject TEXT NOT NULL,repo TEXT NOT NULL,path_prefix TEXT NOT NULL CHECK(path_prefix<>''),PRIMARY KEY(seat,kind,subject,repo,path_prefix)) WITHOUT ROWID;
 `
 
 // grantedKinds need a grant; status and design do not. An acknowledgement, a status with answers, needs the grant
@@ -77,6 +78,17 @@ func (p *structuredPlan) authorize(q rowQuerier) error {
 			return failure{400, "invalid_message: no grant for " + kind}
 		}
 	}
+	// A ruling's decided_by is the sender, or a decider the sender's delegation names for this repo and a path prefix of
+	// the target. Judged as the store stands now, with the grant, so a withdrawn delegation refuses a retry as well.
+	if p.rec.Kind == "ruling" && p.rec.DecidedBy != p.sender {
+		var n int
+		if err := q.QueryRow("SELECT count(*) FROM structured_delegations WHERE seat=? AND kind='ruling' AND subject=? AND repo=? AND substr(?,1,length(path_prefix))=path_prefix", p.sender, p.rec.DecidedBy, p.rec.Repo, p.rec.Path).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			return failure{400, "invalid_message: decided_by is the sender or a delegated decider for this target"}
+		}
+	}
 	return nil
 }
 
@@ -110,9 +122,6 @@ func structuredRequest(q *sendFields, raw []byte, sender, credential string) (*s
 	// Claims that name a seat are the sender's own, until the sender holds a grant to speak for another (not built yet).
 	if rec.Kind == "review-final" && rec.ReviewerSeat != sender {
 		return nil, failure{400, "invalid_message: reviewer_seat is the sender"}
-	}
-	if rec.Kind == "ruling" && rec.DecidedBy != sender {
-		return nil, failure{400, "invalid_message: decided_by is the sender"}
 	}
 	if rec.Answers != nil {
 		if err := checkAcknowledgement(rec, sender); err != nil {
