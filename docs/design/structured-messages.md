@@ -73,6 +73,24 @@ messages it describes; mail accepted after the snapshot is absent from both, and
 independently computed expected `body_sha256` and `request_digest` for known inputs equal the export's values on the
 first delivery, on a redelivery, and after a restore from a snapshot taken after acceptance.
 
+**Who sees a redelivery.** Its sender is the original sender, and the store's sender-side queries (the sent list, the
+sender's own export with all copies, the sender's counts) would otherwise show it. They exclude every message whose
+`structured_messages.redelivery` is 1, so a sender sees one message however many times it resent, while `ledger-export`
+receives, exports and counts each copy. The exclusion is one predicate shared by those queries, and a fixture lists a
+sender's sent view and export after three resends.
+
+**The answer and the fresh key, atomically.** One transaction, under the store's write lock, does all of: the
+authorization re-check; the lookup of the original by `(author_seat, record_ref)`; the insert of the copy; the insert of
+its `structured_messages` row; and the write of the fresh `key`'s `operations` row, whose `message_id` is the
+**original** `id`, not the copy's (the copy's own row is written first and the operations row then names the original).
+Any failure rolls all of it back: no copy, no row, no reserved key. A retry with the same fresh `key` therefore finds the
+operations row, returns the original `id` and stores nothing. Concurrency: sends under one fresh `key` store one copy, as
+the store already serializes one operation key; sends under distinct fresh keys each store one copy and each answer the
+original `id`; an original and a resend racing for one `record_ref` serialize, the first becoming the original and the
+second the copy. Fixtures, on both transports: retry under the same fresh key; an injected failure after the copy is
+inserted, with no copy, row or key left and a valid retry afterwards; N concurrent sends under one fresh key; N under
+distinct keys; an original racing a resend.
+
 ## Authorization and identity
 
 A structured record is a claim by an authenticated sender, never a verified fact. The daemon binds what it can and
