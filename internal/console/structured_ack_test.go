@@ -2,7 +2,9 @@ package console
 
 import (
 	"fmt"
+	"github.com/rodriveracom/openagentinbox/internal/deliverystore"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -173,4 +175,192 @@ func TestAcknowledgementIsExemptFromRedelivery(t *testing.T) {
 	other := strings.Replace(f.ackBody(1, nil), `"body":"ok"`, `"body":"changed"`, 1)
 	_, err = f.ack("writer", other)
 	wantCode(t, err, 409, "record_conflict")
+}
+
+func (f *ackFixture) heads() (n int) {
+	f.t.Helper()
+	return f.one("SELECT coalesce(sum(n),0)+count(*) FROM thread_heads")
+}
+
+// Both transports refuse and accept acknowledgements the same way: the exporter's secret is swapped in for the send.
+func TestAcknowledgementOnBothTransports(t *testing.T) {
+	f := newAckFixture(t)
+	good := f.ackBody(1, nil)
+	send := func(to, view string) string {
+		return `{"to":"` + to + `","subject":"ack","key":"` + uuid.NewString() + `","structured":` + view + `}`
+	}
+	writer := f.secret
+	as := func(secret string, fn func()) { f.secret = secret; defer func() { f.secret = writer }(); fn() }
+	// denial: no grant; then a forged sender that holds the grant
+	as(f.exporter, func() { f.both(send("writer", good), outcome{code: 400}) })
+	f.grantAck()
+	if _, err := f.s.db.Exec("INSERT INTO structured_grants VALUES('writer','acknowledgement')"); err != nil {
+		t.Fatal(err)
+	}
+	f.both(send("writer", good), outcome{code: 400})
+	as(f.exporter, func() {
+		f.both(send("ledger-export", good), outcome{code: 400})
+		f.both(send("writer", f.ackBody(1, func(v *[4]string) { v[3] = "ack/" + strings.Repeat("a", 64) + "/1" })), outcome{code: 400})
+	})
+	// acceptance and replay on each transport: the first send of each ref is stored, the repeat writes nothing
+	as(f.exporter, func() {
+		for n, send2 := range []func(string) outcome{f.http, f.mcp} {
+			fields := send("writer", f.ackBody(n+1, nil))
+			before := f.state()
+			if o := send2(fields); !o.ok {
+				t.Fatalf("transport %d: %+v", n, o)
+			}
+			stored := f.state()
+			if stored[0] != before[0]+1 || stored[1] != before[1]+1 {
+				t.Fatalf("transport %d stored %v -> %v", n, before, stored)
+			}
+			// the same ref, a fresh key, on both transports: nothing but the key is written
+			for i, again := range []func(string) outcome{f.http, f.mcp} {
+				fresh := send("writer", f.ackBody(n+1, nil))
+				if o := again(fresh); !o.ok {
+					t.Fatalf("replay %d/%d: %+v", n, i, o)
+				}
+				after := f.state()
+				if after[0] != stored[0] || after[1] != stored[1] || after[3] != stored[3] || after[4] != stored[4] || after[2] != stored[2]+1 {
+					t.Fatalf("replay %d/%d: %v -> %v", n, i, stored, after)
+				}
+				stored = after
+			}
+		}
+	})
+}
+
+// A failure anywhere in the accepting transaction takes the whole send back, on the first insertion, on a redelivery and
+// on the exempt acknowledgement repeat; the same key then succeeds. The failure is a trigger in the test database.
+func TestRollbackInjectionLeavesNothingBehind(t *testing.T) {
+	f := newAckFixture(t)
+	f.grantAck()
+	snapshot := func() [7]int {
+		s := f.state()
+		return [7]int{s[0], s[1], s[2], s[3], s[4], f.heads(), f.one("SELECT count(*) FROM thread_members")}
+	}
+	inject := func(sql string) {
+		if _, err := f.s.db.Exec(sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cases := []struct {
+		name, trigger string
+		fields        func(key string) string
+	}{
+		{"first insertion", `CREATE TRIGGER inject BEFORE INSERT ON structured_messages BEGIN SELECT RAISE(ABORT,'injected'); END`,
+			func(key string) string { return req(sowViewNamed("d9"), key) }},
+		{"redelivery", `CREATE TRIGGER inject BEFORE UPDATE ON operations BEGIN SELECT RAISE(ABORT,'injected'); END`,
+			func(key string) string { return req(goodView, key) }},
+		{"acknowledgement repeat", `CREATE TRIGGER inject BEFORE INSERT ON operations WHEN new.message_id=(SELECT m.id FROM messages m WHERE m.sender='ledger-export' LIMIT 1) BEGIN SELECT RAISE(ABORT,'injected'); END`,
+			func(key string) string {
+				return `{"to":"writer","subject":"ack","key":"` + key + `","structured":` + f.ackBody(1, nil) + `}`
+			}},
+	}
+	// the first acknowledgement exists before the repeat case
+	if _, err := f.ack("writer", f.ackBody(1, nil)); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cases {
+		key := uuid.NewString()
+		secret := f.secret
+		if c.name == "acknowledgement repeat" {
+			secret = f.exporter
+		}
+		before := snapshot()
+		inject(c.trigger)
+		if _, err := f.sendAs(secret, c.fields(key)); err == nil {
+			t.Fatalf("%s: the injected failure was not seen", c.name)
+		}
+		if after := snapshot(); after != before {
+			t.Fatalf("%s: %v -> %v", c.name, before, after)
+		}
+		inject("DROP TRIGGER inject")
+		if _, err := f.sendAs(secret, strings.Replace(c.fields(key), key, key, 1)); err != nil {
+			t.Fatalf("%s: the same key after the failure: %v", c.name, err)
+		}
+	}
+}
+
+func sowViewNamed(ref string) string {
+	return `{"kind":"design","schema_version":1,"record_ref":"` + ref + `","repo":"a/b","path":"p.md","body":"hello","design_status":"DRAFT"}`
+}
+
+// restored opens a backup of f's store as a new server with the same agents and secrets.
+func (f *ackFixture) restored(backup string) *ackFixture {
+	f.t.Helper()
+	st, err := deliverystore.Open(backup)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.t.Cleanup(func() { st.Close() })
+	s := &server{store: st, db: st.Writer(), operator: "operator"}
+	r := &ackFixture{structuredFixture: &structuredFixture{t: f.t, s: s, secret: f.secret}, exporter: f.exporter, id: f.id, digest: f.digest}
+	// the restore opens like the daemon does: the schemas are idempotent and the tables come from the snapshot
+	if _, err := s.db.Exec(schema + liveSchema + pairSchema + addressSchema + onboardingSchema + trackingSchema + emailSchema + structuredSchema); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := initThreads(s.db); err != nil {
+		f.t.Fatal(err)
+	}
+	return r
+}
+
+// The design's two restore cases. (1) The service's acknowledgement was accepted after the snapshot and is lost with the
+// restore; the sender resends, the record is there, so the resend is a redelivery, and the service sends the next n,
+// which is a new message. (2) The record itself was accepted after the snapshot; the resend is then a first insertion.
+func TestRestoreFromAnOlderSnapshotRecoversByResend(t *testing.T) {
+	f := newAckFixture(t) // d1 accepted
+	f.grantAck()
+	backup := filepath.Join(t.TempDir(), "older.db")
+	if err := f.s.store.Backup(backup); err != nil {
+		t.Fatal(err)
+	}
+	// after the snapshot: the exporter acknowledges d1 (n=1), and the writer sends d2
+	if _, err := f.ack("writer", f.ackBody(1, nil)); err != nil {
+		t.Fatal(err)
+	}
+	lost, err := f.send(req(sowViewNamed("d2"), uuid.NewString()))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r := f.restored(backup)
+	if n := r.one("SELECT count(*) FROM messages WHERE sender='ledger-export'"); n != 0 {
+		t.Fatalf("the restore holds the acknowledgement: %d", n)
+	}
+	if n := r.one("SELECT count(*) FROM messages WHERE id=?", lost); n != 0 {
+		t.Fatalf("the restore holds the later record")
+	}
+	// (1) the writer resends d1 with no acknowledgement: the answer is the original id, one redelivery copy is added
+	again, err := r.send(req(goodView, uuid.NewString()))
+	if err != nil || again != r.id {
+		t.Fatalf("resend of d1: %q %v, want %q", again, err, r.id)
+	}
+	if n := r.one("SELECT count(*) FROM structured_messages WHERE record_ref='d1' AND redelivery=1"); n != 1 {
+		t.Fatalf("redelivery copies of d1: %d", n)
+	}
+	// the service answers the redelivery with the next n; n=1 was lost, so even 1 again is a new message here
+	next, err := r.ack("writer", r.ackBody(2, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := r.one("SELECT count(*) FROM deliveries d JOIN messages m USING(seq) WHERE m.id=? AND d.seat='writer'", next); n != 1 {
+		t.Fatalf("the next acknowledgement did not reach the writer")
+	}
+	// (2) d2 was lost: the resend is a first insertion with a new id, not a redelivery
+	second, err := r.send(req(sowViewNamed("d2"), uuid.NewString()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := r.one("SELECT count(*) FROM structured_messages s JOIN messages m USING(seq) WHERE m.id=? AND s.redelivery=0", second); n != 1 {
+		t.Fatalf("the resend of the lost record is not a first insertion")
+	}
+	if n := r.one("SELECT count(*) FROM structured_messages WHERE record_ref='d2'"); n != 1 {
+		t.Fatalf("d2 rows: %d", n)
+	}
+	// the live (unrestored) store is unaffected by any of this
+	if n := f.one("SELECT count(*) FROM structured_messages WHERE redelivery=1"); n != 0 {
+		t.Fatalf("the original store changed: %d", n)
+	}
 }
