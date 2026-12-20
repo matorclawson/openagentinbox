@@ -296,3 +296,48 @@ func TestRepairRedeliveryHeads(t *testing.T) {
 		}
 	}
 }
+
+// The repair also holds when a copy sits in the same thread as its original, where the stale head has one row with a
+// count one too high (a state a send cannot make today, since a structured send takes no replyTo, so it is built here).
+func TestRepairRedeliveryHeadsInASharedThread(t *testing.T) {
+	f := newStructuredFixture(t)
+	first, err := f.send(req(goodView, uuid.NewString()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.send(req(goodView, uuid.NewString())); err != nil {
+		t.Fatal(err)
+	}
+	var copySeq int64
+	if err := f.s.db.QueryRow("SELECT seq FROM structured_messages WHERE redelivery=1").Scan(&copySeq); err != nil {
+		t.Fatal(err)
+	}
+	// move the copy into the original's thread and count it in the sender's head, as the old code would have
+	for _, q := range []string{
+		"DELETE FROM thread_heads WHERE box='writer' AND folder='sent'",
+		"UPDATE thread_members SET root='" + first + "' WHERE seq=" + fmt.Sprint(copySeq),
+		"INSERT INTO thread_heads SELECT 'writer','sent','" + first + "',max(seq),count(*) FROM thread_members WHERE root='" + first + "'",
+	} {
+		if _, err := f.s.db.Exec(q); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+	var n int
+	f.s.db.QueryRow("SELECT n FROM thread_heads WHERE box='writer' AND folder='sent' AND root=?", first).Scan(&n)
+	if n != 2 {
+		t.Fatalf("the fixture's stale head counts %d, want 2", n)
+	}
+	for i := 0; i < 2; i++ {
+		if err := repairRedeliveryHeads(f.s.db); err != nil {
+			t.Fatal(err)
+		}
+		var latest, seq int64
+		if err := f.s.db.QueryRow("SELECT n,latest FROM thread_heads WHERE box='writer' AND folder='sent' AND root=?", first).Scan(&n, &latest); err != nil {
+			t.Fatal(err)
+		}
+		f.s.db.QueryRow("SELECT seq FROM messages WHERE id=?", first).Scan(&seq)
+		if n != 1 || latest != seq {
+			t.Fatalf("run %d: n=%d latest=%d, want 1 and %d", i+1, n, latest, seq)
+		}
+	}
+}
