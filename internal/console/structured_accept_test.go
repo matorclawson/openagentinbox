@@ -358,3 +358,56 @@ func TestStructuredDeskSendKeepsTheDeskAuthorizationPath(t *testing.T) {
 		t.Fatalf("operator with a grant: %v", err)
 	}
 }
+
+// A revocation or a rotation that lands after the request authenticated and before the accepting transaction, on the
+// real send path of both transports, for a key that was accepted and for a fresh one: refused, no answer, no write.
+func TestStructuredRevocationAtTheAcceptBoundaryOnRealSends(t *testing.T) {
+	for _, change := range []struct {
+		name string
+		do   func(f *structuredFixture)
+		code int
+	}{
+		{"grant revoked", func(f *structuredFixture) { f.s.db.Exec("DELETE FROM structured_grants") }, 400},
+		{"credential rotated", func(f *structuredFixture) { f.s.db.Exec("UPDATE agents SET key=? WHERE name='writer'", hash(token())) }, 401},
+		{"credential revoked", func(f *structuredFixture) { f.s.db.Exec("UPDATE agents SET key=NULL WHERE name='writer'") }, 401},
+	} {
+		for _, transport := range []string{"http", "mcp"} {
+			for _, existing := range []bool{true, false} {
+				name := fmt.Sprintf("%s/%s/existing=%v", change.name, transport, existing)
+				t.Run(name, func(t *testing.T) {
+					f := newStructuredFixture(t)
+					f.grant("sow")
+					key := uuid.NewString()
+					if _, err := f.send(req(sowView(1, "r"), key)); err != nil {
+						t.Fatal(err)
+					}
+					if !existing {
+						key = uuid.NewString()
+					}
+					fields := req(sowView(1, "r"), key)
+					armed := true
+					f.s.beforeAccept = func() {
+						if armed {
+							armed = false
+							change.do(f)
+						}
+					}
+					before := f.state()
+					var got outcome
+					if transport == "http" {
+						got = f.http(fields)
+					} else {
+						got = f.mcp(fields)
+					}
+					// MCP reports a refusal as a tool error, so only its failure and the store are compared there.
+					if got.ok || (transport == "http" && got.code != change.code) {
+						t.Fatalf("%+v, want a refusal with %d", got, change.code)
+					}
+					if f.state() != before {
+						t.Fatal("a refused send changed the store")
+					}
+				})
+			}
+		}
+	}
+}

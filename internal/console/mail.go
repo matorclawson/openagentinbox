@@ -219,6 +219,9 @@ func (s *server) send(_ http.ResponseWriter, r *http.Request) (any, error) {
 		}
 		msg.Body = plan.rec.Canonical
 	}
+	if s.beforeAccept != nil {
+		s.beforeAccept()
+	}
 	var check func(*sql.Tx) error
 	if plan != nil {
 		// In the accepting transaction and before the send key is looked up, on every write path, so a retry after a

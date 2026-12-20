@@ -39,6 +39,9 @@ func (f failure) Error() string { return f.msg }
 
 type handler func(http.ResponseWriter, *http.Request) (any, error)
 type server struct {
+	// beforeAccept is set only by tests, to change the store after a request has authenticated and before the transaction
+	// that accepts it, which is where a revocation or a rotation can land.
+	beforeAccept                                                 func()
 	resolver                                                     dnsResolver
 	email                                                        *emailConfig
 	performance                                                  mailPerformance
