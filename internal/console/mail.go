@@ -7,6 +7,7 @@ import (
 	"errors"
 	"github.com/google/uuid"
 	"github.com/rodriveracom/openagentinbox/internal/deliverystore"
+	"github.com/rodriveracom/openagentinbox/internal/structured"
 	"io"
 	"net/http"
 
@@ -164,12 +165,12 @@ func (s *server) send(_ http.ResponseWriter, r *http.Request) (any, error) {
 	if e = input(r, &q); e != nil {
 		return nil, e
 	}
+	var plan *structuredPlan
 	if q.Structured != nil {
-		if e = structuredRequest(&q, raw); e != nil {
+		if plan, e = structuredRequest(&q, raw, src); e != nil {
 			return nil, e
 		}
-		// The validated message is not stored yet: acceptance needs grants and the structured_messages table.
-		return nil, failure{501, "Structured messages are not enabled"}
+		q.Body = plan.rec.Body
 	}
 	q.Subject = strings.TrimSpace(q.Subject)
 	q.Body = strings.TrimSpace(q.Body)
@@ -183,6 +184,11 @@ func (s *server) send(_ http.ResponseWriter, r *http.Request) (any, error) {
 
 	if route == nil && q.To != s.operator {
 		if e = s.store.Reader().QueryRowContext(r.Context(), "SELECT box FROM addresses WHERE address=?", q.To).Scan(&q.To); e != nil {
+			return nil, e
+		}
+	}
+	if plan != nil {
+		if e = structuredRecipient(q.To, route); e != nil {
 			return nil, e
 		}
 	}
@@ -201,7 +207,15 @@ func (s *server) send(_ http.ResponseWriter, r *http.Request) (any, error) {
 	if q.FileName != "" {
 		msg.ExternalPayloadDigest = attachmentDigest(q.FileName, q.FileData)
 	}
-	id, e := s.store.AcceptMail(r.Context(), "console/"+src+"/"+q.Key, msg, timestamp, func(tx *sql.Tx) error {
+	opKey := "console/" + src + "/" + q.Key
+	var requestDigest string
+	if plan != nil {
+		if requestDigest, e = structured.Digest(plan.rec, q.To); e != nil {
+			return nil, e
+		}
+		msg.Body = plan.rec.Canonical
+	}
+	id, e := s.store.AcceptMail(r.Context(), opKey, msg, timestamp, func(tx *sql.Tx) error {
 		// Checked as the message is stored, so a revocation cannot slip in between.
 		// A retry of an accepted message does not come here and keeps its answer.
 		if route == nil && q.To != s.operator {
@@ -214,6 +228,11 @@ func (s *server) send(_ http.ResponseWriter, r *http.Request) (any, error) {
 			}
 			if !active {
 				return failure{410, "Recipient access is revoked; the message was not delivered"}
+			}
+		}
+		if plan != nil {
+			if err := plan.store(tx, msg.ID, src, opKey, requestDigest); err != nil {
+				return err
 			}
 		}
 		if q.ReplyTo != "" {
@@ -255,6 +274,9 @@ func (s *server) send(_ http.ResponseWriter, r *http.Request) (any, error) {
 		}
 		s.performance.observe(true, q.To, time.Since(started))
 		s.live.signal()
+	}
+	if plan != nil && plan.original != "" {
+		id = plan.original
 	}
 	return object{"id": id}, e
 }

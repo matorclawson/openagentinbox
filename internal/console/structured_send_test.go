@@ -35,7 +35,7 @@ func newStructuredFixture(t *testing.T) *structuredFixture {
 			t.Fatal(err)
 		}
 	}
-	_, err = s.db.Exec(schema + liveSchema + pairSchema + addressSchema + onboardingSchema + trackingSchema + emailSchema)
+	_, err = s.db.Exec(schema + liveSchema + pairSchema + addressSchema + onboardingSchema + trackingSchema + emailSchema + structuredSchema)
 	check(err)
 	check(st.UpgradeConsole(context.Background()))
 	check(initThreads(s.db))
@@ -117,8 +117,13 @@ func (f *structuredFixture) mcp(fields string) outcome {
 			text, _ = c[0].(map[string]any)["text"].(string)
 		}
 		code := 400
-		if strings.Contains(text, "Structured messages are not enabled") {
-			code = 501
+		for _, c := range []struct {
+			text string
+			code int
+		}{{"record_conflict", 409}, {"stale_revision", 409}} {
+			if strings.Contains(text, c.text) {
+				code = c.code
+			}
 		}
 		return outcome{code: code}
 	}
@@ -146,11 +151,10 @@ func TestStructuredSendShapeOnBothTransports(t *testing.T) {
 	f := newStructuredFixture(t)
 	k := func() string { return `"key":"` + uuid.NewString() + `"` }
 	head := `"to":"ledger-export","subject":"S",`
-	notEnabled := outcome{code: 501}
 	invalid := outcome{code: 400}
 
-	// A valid structured send passes every check and stops at the disabled acceptance, writing nothing.
-	f.both(`{`+head+k()+`,"structured":`+goodView+`}`, notEnabled)
+	// A valid structured send of a kind that needs no grant is accepted on both transports.
+	f.both(`{`+head+k()+`,"structured":`+goodView+`}`, outcome{ok: true})
 	// Exactly one of body and structured, and no intent with structured.
 	f.both(`{`+head+k()+`,"body":"x","structured":`+goodView+`}`, invalid)
 	f.both(`{`+head+k()+`,"intent":"request","structured":`+goodView+`}`, invalid)
@@ -162,7 +166,7 @@ func TestStructuredSendShapeOnBothTransports(t *testing.T) {
 	f.both(`{`+head+k()+`,"intent":null,"structured":`+goodView+`}`, invalid)
 	f.both(`{`+head+k()+`,"replyTo":"`+uuid.NewString()+`","structured":`+goodView+`}`, invalid)
 	// An empty replyTo says nothing and is allowed, as in a legacy send.
-	f.both(`{`+head+k()+`,"replyTo":"","structured":`+goodView+`}`, notEnabled)
+	f.both(`{`+head+k()+`,"replyTo":"","structured":`+goodView+`}`, outcome{ok: true})
 	f.both(`{`+head+k()+`,"structured":{}}`, invalid)
 	f.both(`{`+head+k()+`,"structured":[]}`, invalid)
 	f.both(`{`+head+k()+`,"structured":"`+strings.ReplaceAll(goodView, `"`, `\"`)+`"}`, invalid)

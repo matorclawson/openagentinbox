@@ -2,6 +2,9 @@ package console
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -9,31 +12,144 @@ import (
 	"github.com/rodriveracom/openagentinbox/internal/structured"
 )
 
+// exporterSeat receives every structured message (docs/design/structured-messages.md, "Recipients").
+const exporterSeat = "ledger-export"
+
+// structuredSchema holds the grants and the stored metadata of structured messages. A grant is a row: a seat may send a
+// kind. There is no default row, so every kind that needs a grant is refused until the owner adds one.
+const structuredSchema = `
+CREATE TABLE IF NOT EXISTS structured_grants(seat TEXT NOT NULL,kind TEXT NOT NULL,PRIMARY KEY(seat,kind)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS structured_messages(
+  seq INTEGER PRIMARY KEY REFERENCES messages(seq) ON DELETE CASCADE,
+  author_seat TEXT NOT NULL,kind TEXT NOT NULL,schema_version INTEGER NOT NULL,record_ref TEXT NOT NULL,
+  sow_id TEXT,revision INTEGER,body_sha256 TEXT NOT NULL,request_digest TEXT NOT NULL,
+  redelivery INTEGER NOT NULL DEFAULT 0,original_seq INTEGER);
+CREATE UNIQUE INDEX IF NOT EXISTS structured_record ON structured_messages(author_seat,record_ref) WHERE redelivery=0;
+CREATE INDEX IF NOT EXISTS structured_sow ON structured_messages(author_seat,sow_id,revision) WHERE sow_id IS NOT NULL AND redelivery=0;
+`
+
+// grantedKinds need a grant; status and design do not (the acknowledgement, a status with answers, is not accepted yet).
+var grantedKinds = map[string]bool{"sow": true, "ruling": true, "review-final": true, "receipt": true}
+
+// structuredPlan is a validated structured send, ready to be stored.
+type structuredPlan struct {
+	rec      *structured.Record
+	bodySum  string
+	original string // set by the store step: the id the sender is answered with when this send is a redelivery
+}
+
 // structuredRequest applies the request-shape rules of a structured send: exactly one of body and structured, no intent,
 // and a sender view that passes the validator. It checks the sender's own bytes, in the one place HTTP and MCP share.
-func structuredRequest(q *sendFields, raw []byte) error {
+func structuredRequest(q *sendFields, raw []byte, sender string) (*structuredPlan, error) {
 	// Presence, not value: an empty or null body or intent is still a member the sender wrote. The HTTP decoder matches
 	// member names without regard to case, so the check does too.
 	var members map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &members); err != nil {
-		return failure{400, "Invalid JSON fields"}
+		return nil, failure{400, "Invalid JSON fields"}
 	}
 	for name := range members {
 		if strings.EqualFold(name, "body") || strings.EqualFold(name, "intent") {
-			return failure{400, "invalid_message: a structured send takes no body and no intent"}
+			return nil, failure{400, "invalid_message: a structured send takes no body and no intent"}
 		}
 		if strings.EqualFold(name, "replyTo") && q.ReplyTo != "" {
-			return failure{400, "invalid_message: replyTo is for an acknowledgement, which is not enabled"}
+			return nil, failure{400, "invalid_message: replyTo is for an acknowledgement, which is not enabled"}
 		}
 	}
 	if len(bytes.TrimSpace(q.Structured)) == 0 || bytes.Equal(bytes.TrimSpace(q.Structured), []byte("null")) {
-		return failure{400, "invalid_message: structured is empty"}
+		return nil, failure{400, "invalid_message: structured is empty"}
 	}
-	if _, err := structured.Parse(q.Structured); err != nil {
+	rec, err := structured.Parse(q.Structured)
+	if err != nil {
 		if errors.Is(err, structured.ErrInvalid) {
-			return failure{400, err.Error()}
+			return nil, failure{400, err.Error()}
 		}
-		return err
+		return nil, err
+	}
+	// Claims that name a seat are the sender's own, until the sender holds a grant to speak for another (not built yet).
+	if rec.Kind == "review-final" && rec.ReviewerSeat != sender {
+		return nil, failure{400, "invalid_message: reviewer_seat is the sender"}
+	}
+	if rec.Kind == "ruling" && rec.DecidedBy != sender {
+		return nil, failure{400, "invalid_message: decided_by is the sender"}
+	}
+	if rec.Answers != nil {
+		return nil, failure{400, "invalid_message: acknowledgements are not enabled"}
+	}
+	sum := sha256.Sum256([]byte(rec.Body))
+	return &structuredPlan{rec: rec, bodySum: hex.EncodeToString(sum[:])}, nil
+}
+
+// structuredRecipient is the recipient rule: after alias resolution the one recipient is the exporter, and a structured
+// message never goes to an email route.
+func structuredRecipient(to string, route *deliveryRoute) error {
+	if route != nil || to != exporterSeat {
+		return failure{400, "invalid_message: a structured message goes to " + exporterSeat}
 	}
 	return nil
+}
+
+// store records the message's metadata inside the transaction that accepts it. It runs after the store has inserted the
+// message and before the transaction commits, so the grant and the credential are judged as they stand now, and a
+// refusal rolls back the message and its send key together.
+func (p *structuredPlan) store(tx *sql.Tx, msgID, sender, opKey, requestDigest string) error {
+	var live int
+	if err := tx.QueryRow("SELECT count(*) FROM agents WHERE name=? AND key IS NOT NULL", sender).Scan(&live); err != nil {
+		return err
+	}
+	if live == 0 {
+		return failure{401, "Invalid agent credential"}
+	}
+	rec := p.rec
+	if grantedKinds[rec.Kind] {
+		var granted int
+		if err := tx.QueryRow("SELECT count(*) FROM structured_grants WHERE seat=? AND kind=?", sender, rec.Kind).Scan(&granted); err != nil {
+			return err
+		}
+		if granted == 0 {
+			return failure{400, "invalid_message: no grant for " + rec.Kind}
+		}
+	}
+	var seq int64
+	if err := tx.QueryRow("SELECT seq FROM messages WHERE id=?", msgID).Scan(&seq); err != nil {
+		return err
+	}
+	var firstSeq int64
+	var firstDigest, firstID string
+	err := tx.QueryRow("SELECT s.seq,s.request_digest,m.id FROM structured_messages s JOIN messages m USING(seq) WHERE s.author_seat=? AND s.record_ref=? AND s.redelivery=0", sender, rec.RecordRef).Scan(&firstSeq, &firstDigest, &firstID)
+	insert := func(redelivery int, original any) error {
+		var sowID, revision any
+		if rec.Kind == "sow" {
+			sowID, revision = rec.SowID, rec.Revision
+		}
+		_, err := tx.Exec(`INSERT INTO structured_messages(seq,author_seat,kind,schema_version,record_ref,sow_id,revision,body_sha256,request_digest,redelivery,original_seq) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+			seq, sender, rec.Kind, 1, rec.RecordRef, sowID, revision, p.bodySum, requestDigest, redelivery, original)
+		return err
+	}
+	switch {
+	case err == nil && firstDigest == requestDigest:
+		// An exact resend under a fresh key: the copy stays for the exporter, and the sender is answered with the original,
+		// both for this send and for any retry of this key.
+		if err := insert(1, firstSeq); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("UPDATE operations SET message_id=? WHERE op_key=?", firstID, opKey); err != nil {
+			return err
+		}
+		p.original = firstID
+		return nil
+	case err == nil:
+		return failure{409, "record_conflict"}
+	case !errors.Is(err, sql.ErrNoRows):
+		return err
+	}
+	if rec.Kind == "sow" {
+		var highest sql.NullInt64
+		if err := tx.QueryRow("SELECT max(revision) FROM structured_messages WHERE author_seat=? AND sow_id=? AND redelivery=0", sender, rec.SowID).Scan(&highest); err != nil {
+			return err
+		}
+		if highest.Valid && rec.Revision <= highest.Int64 {
+			return failure{409, "stale_revision"}
+		}
+	}
+	return insert(0, nil)
 }

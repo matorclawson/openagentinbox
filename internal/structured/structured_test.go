@@ -25,6 +25,15 @@ func TestParseAccepts(t *testing.T) {
 	}
 }
 
+func TestSowRecordRefMustBeSowIDAndRevision(t *testing.T) {
+	refused(t, "wrong revision in the reference", strings.Replace(goodSOW, `"revision":174`, `"revision":175`, 1))
+	refused(t, "wrong sow id in the reference", strings.Replace(goodSOW, `"sow_id":"openagentinbox-sow-03"`, `"sow_id":"openagentinbox-sow-04"`, 1))
+	r, err := Parse([]byte(goodSOW))
+	if err != nil || r.SowID != "openagentinbox-sow-03" || r.Revision != 174 || r.Body != "hello" {
+		t.Fatalf("%+v %v", r, err)
+	}
+}
+
 func TestCanonicalIgnoresOrderAndSpace(t *testing.T) {
 	a, _ := Parse([]byte(goodSOW))
 	b, err := Parse([]byte(`{ "status":"OPEN", "revision":174, "sow_id":"openagentinbox-sow-03", "body":"hello", "path":"projects/openagentinbox/x.md",

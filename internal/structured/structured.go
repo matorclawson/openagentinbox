@@ -44,7 +44,19 @@ type Record struct {
 	RecordRef string
 	// Canonical is the RFC 8785 form of the sender view.
 	Canonical []byte
+	// Body is the human text, the sender view's body member after decoding.
+	Body string
+	// SowID and Revision are set for a sow.
+	SowID    string
+	Revision int64
+	// ReviewerSeat and DecidedBy are the sender's claims in a review-final and a ruling.
+	ReviewerSeat, DecidedBy string
+	// Answers is set for the acknowledgement, a status with an answers member.
+	Answers *Answers
 }
+
+// Answers names the record an acknowledgement answers.
+type Answers struct{ AuthorSeat, RecordRef, RequestDigest string }
 
 type kind int
 
@@ -167,7 +179,19 @@ func Parse(raw []byte) (*Record, error) {
 	if err := checkViewSize(canon); err != nil {
 		return nil, err
 	}
-	return &Record{Kind: k, RecordRef: top["record_ref"].(string), Canonical: canon}, nil
+	rec := &Record{Kind: k, RecordRef: top["record_ref"].(string), Canonical: canon, Body: body}
+	str := func(n string) string { v, _ := top[n].(string); return v }
+	rec.SowID, rec.ReviewerSeat, rec.DecidedBy = str("sow_id"), str("reviewer_seat"), str("decided_by")
+	if n, ok := top["revision"].(json.Number); ok {
+		rec.Revision, _ = strconv.ParseInt(string(n), 10, 64)
+	}
+	if k == "sow" && rec.RecordRef != rec.SowID+"#"+strconv.FormatInt(rec.Revision, 10) {
+		return nil, bad("record_ref of a sow must be sow_id#revision")
+	}
+	if a, ok := top["answers"].(map[string]any); ok {
+		rec.Answers = &Answers{a["author_seat"].(string), a["record_ref"].(string), a["request_digest"].(string)}
+	}
+	return rec, nil
 }
 
 // Digest is the request digest: SHA-256 of the RFC 8785 form of the sender view with the resolved recipient added.

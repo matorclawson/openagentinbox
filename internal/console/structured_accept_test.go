@@ -1,0 +1,276 @@
+package console
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/google/uuid"
+)
+
+func (f *structuredFixture) send(fields string) (string, error) {
+	f.t.Helper()
+	r := httptest.NewRequest("POST", "/api/agent/send", strings.NewReader(fields))
+	r.Header.Set("Authorization", "Bearer "+f.secret)
+	r.Header.Set("Content-Type", "application/json")
+	res, err := f.s.send(httptest.NewRecorder(), r)
+	if err != nil {
+		return "", err
+	}
+	return res.(object)["id"].(string), nil
+}
+
+func (f *structuredFixture) one(query string, args ...any) (n int) {
+	f.t.Helper()
+	if err := f.s.db.QueryRow(query, args...).Scan(&n); err != nil {
+		f.t.Fatal(err)
+	}
+	return n
+}
+
+func (f *structuredFixture) grant(kind string) {
+	f.t.Helper()
+	if _, err := f.s.db.Exec("INSERT OR IGNORE INTO structured_grants VALUES('writer',?)", kind); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func req(view, key string) string {
+	return `{"to":"ledger-export","subject":"S","key":"` + key + `","structured":` + view + `}`
+}
+
+func sowView(rev int, body string) string {
+	return fmt.Sprintf(`{"kind":"sow","schema_version":1,"record_ref":"s1#%d","repo":"a/b","path":"p.md","body":%q,"sow_id":"s1","revision":%d,"status":"OPEN"}`, rev, body, rev)
+}
+
+func wantCode(t *testing.T, err error, code int, text string) {
+	t.Helper()
+	fl, ok := err.(failure)
+	if !ok || fl.code != code || !strings.Contains(fl.msg, text) {
+		t.Fatalf("got %v, want %d %q", err, code, text)
+	}
+}
+
+func TestStructuredAcceptStoresIndependentlyComputedMetadata(t *testing.T) {
+	f := newStructuredFixture(t)
+	id, err := f.send(req(goodView, uuid.NewString()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	canon := `{"body":"hello","design_status":"DRAFT","kind":"design","path":"p.md","recipient":"ledger-export","record_ref":"d1","repo":"a/b","schema_version":1}`
+	d := sha256.Sum256([]byte(canon))
+	b := sha256.Sum256([]byte("hello"))
+	var author, kind, ref, sum, dig string
+	var redelivery int
+	err = f.s.db.QueryRow(`SELECT s.author_seat,s.kind,s.record_ref,s.body_sha256,s.request_digest,s.redelivery FROM structured_messages s JOIN messages m USING(seq) WHERE m.id=?`, id).Scan(&author, &kind, &ref, &sum, &dig, &redelivery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if author != "writer" || kind != "design" || ref != "d1" || redelivery != 0 || sum != hex.EncodeToString(b[:]) || dig != hex.EncodeToString(d[:]) {
+		t.Fatalf("stored %q %q %q %q %q %d", author, kind, ref, sum, dig, redelivery)
+	}
+	// The stored body is the canonical sender view, delivered to the exporter only.
+	var body string
+	if err := f.s.db.QueryRow("SELECT body FROM messages WHERE id=?", id).Scan(&body); err != nil || !strings.HasPrefix(body, `{"body":"hello","design_status"`) {
+		t.Fatalf("stored body %q %v", body, err)
+	}
+	if n := f.one("SELECT count(*) FROM deliveries d JOIN messages m USING(seq) WHERE m.id=? AND d.seat='ledger-export'", id); n != 1 {
+		t.Fatalf("deliveries to the exporter: %d", n)
+	}
+}
+
+func TestStructuredGrantsAreDefaultDenyAndDoNotPoison(t *testing.T) {
+	f := newStructuredFixture(t)
+	key := uuid.NewString()
+	before := f.state()
+	_, err := f.send(req(sowView(1, "x"), key))
+	wantCode(t, err, 400, "no grant for sow")
+	if f.state() != before || f.one("SELECT count(*) FROM structured_messages") != 0 {
+		t.Fatal("a refused send left something behind")
+	}
+	// The denial reserved neither the key nor the reference: the same send succeeds once granted.
+	f.grant("sow")
+	if _, err := f.send(req(sowView(1, "x"), key)); err != nil {
+		t.Fatalf("after the grant: %v", err)
+	}
+	// A grant for one kind does not open another.
+	_, err = f.send(req(`{"kind":"ruling","schema_version":1,"record_ref":"r1","repo":"a/b","path":"p.md","body":"x","decided_by":"writer"}`, uuid.NewString()))
+	wantCode(t, err, 400, "no grant for ruling")
+	// Status and design need no grant.
+	if _, err := f.send(req(`{"kind":"status","schema_version":1,"record_ref":"st1","repo":"a/b","path":"p.md","body":"x","state":"IDLE"}`, uuid.NewString())); err != nil {
+		t.Fatalf("status: %v", err)
+	}
+}
+
+func TestStructuredRecipientRule(t *testing.T) {
+	f := newStructuredFixture(t)
+	before := f.state()
+	for _, to := range []string{"writer", "operator"} {
+		_, err := f.send(`{"to":"` + to + `","subject":"S","key":"` + uuid.NewString() + `","structured":` + goodView + `}`)
+		wantCode(t, err, 400, "goes to ledger-export")
+	}
+	if f.state() != before {
+		t.Fatal("a refused send changed the store")
+	}
+}
+
+func TestStructuredSenderBoundClaims(t *testing.T) {
+	f := newStructuredFixture(t)
+	f.grant("ruling")
+	f.grant("review-final")
+	h := strings.Repeat("a", 40)
+	d := strings.Repeat("b", 64)
+	review := func(seat string) string {
+		return `{"kind":"review-final","schema_version":1,"record_ref":"v1","repo":"a/b","path":"p","body":"x","pr":1,"head":"` + h + `","tree":"` + h + `","verdict":"APPROVE","high":0,"medium":0,"low":0,"reviewer_seat":"` + seat + `","vendor":"v","receipt_sha256":"` + d + `"}`
+	}
+	_, err := f.send(req(review("someone-else"), uuid.NewString()))
+	wantCode(t, err, 400, "reviewer_seat is the sender")
+	if _, err := f.send(req(review("writer"), uuid.NewString())); err != nil {
+		t.Fatalf("own review: %v", err)
+	}
+	_, err = f.send(req(`{"kind":"ruling","schema_version":1,"record_ref":"r1","repo":"a/b","path":"p","body":"x","decided_by":"architect"}`, uuid.NewString()))
+	wantCode(t, err, 400, "decided_by is the sender")
+}
+
+func TestStructuredReplayRedeliveryAndConflict(t *testing.T) {
+	f := newStructuredFixture(t)
+	key := uuid.NewString()
+	first, err := f.send(req(goodView, key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The same key is a network retry: the stored answer, nothing new.
+	again, err := f.send(req(goodView, key))
+	if err != nil || again != first || f.one("SELECT count(*) FROM messages") != 1 {
+		t.Fatalf("same-key retry: %q %v, messages %d", again, err, f.one("SELECT count(*) FROM messages"))
+	}
+	// A fresh key with the same record and digest is a recovery resend: answered with the original id, one copy stored.
+	fresh := uuid.NewString()
+	got, err := f.send(req(goodView, fresh))
+	if err != nil || got != first {
+		t.Fatalf("fresh-key resend answered %q (%v), want the original %q", got, err, first)
+	}
+	if n := f.one("SELECT count(*) FROM messages"); n != 2 {
+		t.Fatalf("messages after a resend: %d", n)
+	}
+	if n := f.one("SELECT count(*) FROM structured_messages WHERE redelivery=1 AND original_seq=(SELECT seq FROM messages WHERE id=?)", first); n != 1 {
+		t.Fatalf("redelivery rows: %d", n)
+	}
+	if n := f.one("SELECT count(*) FROM deliveries WHERE seat='ledger-export'"); n != 2 {
+		t.Fatalf("the exporter holds %d deliveries, want 2", n)
+	}
+	// Retrying the fresh key returns the original again and stores nothing.
+	got, err = f.send(req(goodView, fresh))
+	if err != nil || got != first || f.one("SELECT count(*) FROM messages") != 2 {
+		t.Fatalf("fresh-key retry: %q %v", got, err)
+	}
+	// A changed request under the same record_ref conflicts, and leaves no copy and no key behind.
+	before := f.state()
+	_, err = f.send(req(strings.Replace(goodView, `"hello"`, `"changed"`, 1), uuid.NewString()))
+	wantCode(t, err, 409, "record_conflict")
+	if f.state() != before {
+		t.Fatal("a conflict changed the store")
+	}
+}
+
+func TestStructuredSOWRevisions(t *testing.T) {
+	f := newStructuredFixture(t)
+	f.grant("sow")
+	for _, rev := range []int{1, 3} {
+		if _, err := f.send(req(sowView(rev, "r"), uuid.NewString())); err != nil {
+			t.Fatalf("revision %d: %v", rev, err)
+		}
+	}
+	before := f.state()
+	// Revision 2 was never sent under this sow_id, but 3 was, so it is stale.
+	_, err := f.send(req(sowView(2, "r"), uuid.NewString()))
+	wantCode(t, err, 409, "stale_revision")
+	if f.state() != before {
+		t.Fatal("a stale revision changed the store")
+	}
+	// The same reference with changed content conflicts.
+	_, err = f.send(req(sowView(1, "different"), uuid.NewString()))
+	wantCode(t, err, 409, "record_conflict")
+	// An exact resend of an older revision stays valid after a newer one: it is a redelivery, not a stale revision.
+	if _, err := f.send(req(sowView(1, "r"), uuid.NewString())); err != nil {
+		t.Fatalf("exact resend of an older revision: %v", err)
+	}
+	if n := f.one("SELECT count(*) FROM structured_messages WHERE redelivery=1"); n != 1 {
+		t.Fatalf("redeliveries: %d", n)
+	}
+	// Another sow_id keeps its own count, starting again at 1.
+	other := strings.NewReplacer("s1", "s2").Replace(sowView(1, "r"))
+	if _, err := f.send(req(other, uuid.NewString())); err != nil {
+		t.Fatalf("another sow starts at 1: %v", err)
+	}
+}
+
+func TestStructuredRevokedGrantBlocksAResendBeforeTheLookup(t *testing.T) {
+	f := newStructuredFixture(t)
+	f.grant("sow")
+	if _, err := f.send(req(sowView(1, "r"), uuid.NewString())); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.db.Exec("DELETE FROM structured_grants"); err != nil {
+		t.Fatal(err)
+	}
+	before := f.state()
+	_, err := f.send(req(sowView(1, "r"), uuid.NewString()))
+	wantCode(t, err, 400, "no grant for sow")
+	if f.state() != before {
+		t.Fatal("a refused resend stored a copy")
+	}
+}
+
+func TestStructuredConcurrentSends(t *testing.T) {
+	f := newStructuredFixture(t)
+	if _, err := f.send(req(goodView, uuid.NewString())); err != nil {
+		t.Fatal(err)
+	}
+	run := func(n int, key func() string) {
+		var wg sync.WaitGroup
+		errs := make(chan error, n)
+		for i := 0; i < n; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_, err := f.send(req(goodView, key()))
+				errs <- err
+			}()
+		}
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			if err != nil {
+				t.Errorf("concurrent send: %v", err)
+			}
+		}
+	}
+	shared := uuid.NewString()
+	run(8, func() string { return shared })
+	if n := f.one("SELECT count(*) FROM messages"); n != 2 {
+		t.Fatalf("eight sends under one fresh key stored %d messages, want the original and one copy", n)
+	}
+	run(8, uuid.NewString)
+	if n := f.one("SELECT count(*) FROM messages"); n != 10 {
+		t.Fatalf("eight sends under distinct keys stored %d messages, want 10", n)
+	}
+	if n := f.one("SELECT count(*) FROM structured_messages WHERE redelivery=0"); n != 1 {
+		t.Fatalf("%d originals", n)
+	}
+}
+
+// A refused MCP send leaves nothing behind either, with the same answer as HTTP.
+func TestStructuredRefusalsMatchOnMCP(t *testing.T) {
+	f := newStructuredFixture(t)
+	before := f.state()
+	h := f.http(req(sowView(1, "x"), uuid.NewString()))
+	m := f.mcp(req(sowView(1, "x"), uuid.NewString()))
+	if h != (outcome{code: 400}) || m != h || f.state() != before {
+		t.Fatalf("http %+v, mcp %+v", h, m)
+	}
+}
