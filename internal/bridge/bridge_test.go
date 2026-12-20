@@ -773,3 +773,49 @@ func TestLimitBufReportsFullLength(t *testing.T) {
 		t.Fatalf("over=%v kept=%q", l.over, l.b.String())
 	}
 }
+
+// A file that is valid JSON but impossible for its state must fail closed, not panic the runner.
+func TestSemanticallyCorruptItemFailsClosed(t *testing.T) {
+	cases := map[string]func(m map[string]any){
+		"ready without reply": func(m map[string]any) { m["state"] = "ready"; delete(m, "reply"); m["key"] = "k" },
+		"ready without key": func(m map[string]any) {
+			m["state"] = "ready"
+			m["reply"] = map[string]any{"reply_to": "x"}
+			delete(m, "key")
+		},
+		"posted without daemon": func(m map[string]any) { m["state"] = "posted"; m["reply"] = map[string]any{}; m["key"] = "k" },
+		"posted without reply":  func(m map[string]any) { m["state"] = "posted"; m["key"] = "k"; m["daemon_id"] = "d" },
+		"staged with a reply":   func(m map[string]any) { m["reply"] = map[string]any{} },
+		"dead with daemon id":   func(m map[string]any) { m["state"] = "dead"; m["reason"] = "r"; m["daemon_id"] = "d" },
+		"dead without reason":   func(m map[string]any) { m["state"] = "dead" },
+		"unknown state":         func(m map[string]any) { m["state"] = "done" },
+		"empty state":           func(m map[string]any) { m["state"] = "" },
+		"negative attempts":     func(m map[string]any) { m["attempts"] = -1 },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t, "echo")
+			id := r.src.add("T1", "sparring")
+			if _, err := r.b.Scan(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			p := filepath.Join(r.dir, "items", id+".json")
+			raw, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var m map[string]any
+			if err := json.Unmarshal(raw, &m); err != nil {
+				t.Fatal(err)
+			}
+			mutate(m)
+			out, _ := json.Marshal(m)
+			if err := os.WriteFile(p, out, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.b.Pass(context.Background()); err == nil || r.post.attempt != 0 {
+				t.Fatalf("accepted: err=%v posts=%d", err, r.post.attempt)
+			}
+		})
+	}
+}

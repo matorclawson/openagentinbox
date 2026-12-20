@@ -174,7 +174,42 @@ func (l *Ledger) Get(id string) (*Item, error) {
 	if err := json.Unmarshal(b, &it); err != nil || it.MessageID != id {
 		return nil, fmt.Errorf("corrupt ledger item %s", id)
 	}
+	if err := it.validate(); err != nil {
+		return nil, fmt.Errorf("corrupt ledger item %s: %w", id, err)
+	}
 	return &it, nil
+}
+
+// validate checks what each state requires, so a hand-edited or damaged file fails closed instead of reaching a nil
+// reply in the runner.
+func (it *Item) validate() error {
+	if it.Attempts < 0 {
+		return errors.New("negative attempts")
+	}
+	switch it.State {
+	case Staged:
+		if it.Reply != nil || it.DaemonID != "" {
+			return errors.New("staged item carries a reply or daemon id")
+		}
+	case Ready:
+		if it.Reply == nil || it.Key == "" || it.DaemonID != "" {
+			return errors.New("ready item needs a reply and a key and no daemon id")
+		}
+	case Posted:
+		if it.Reply == nil || it.Key == "" || it.DaemonID == "" {
+			return errors.New("posted item needs a reply, a key and a daemon id")
+		}
+	case Dead:
+		if it.Reason == "" && it.LastError == "" {
+			return errors.New("dead item needs a reason")
+		}
+		if it.DaemonID != "" {
+			return errors.New("dead item has a daemon id")
+		}
+	default:
+		return fmt.Errorf("unknown state %q", it.State)
+	}
+	return nil
 }
 
 // Stage saves a received message once; a message already staged is left exactly as it is.
