@@ -81,8 +81,16 @@ func TestConcurrentConflictingContentIsSerialized(t *testing.T) {
 		if n := f.one("SELECT count(*) FROM structured_messages WHERE record_ref=?", ref); n != copies {
 			t.Errorf("round %d: %d structured rows, want %d", round, n, copies)
 		}
-		if n := f.one("SELECT count(*) FROM messages"); n != copies {
-			t.Errorf("round %d: %d messages, want %d", round, n, copies)
+		for _, table := range []string{"messages", "deliveries", "operations", "thread_members"} {
+			if n := f.one("SELECT count(*) FROM " + table); n != copies {
+				t.Errorf("round %d: %d rows in %s, want %d (a refused send must leave no partial write)", round, n, table, copies)
+			}
+		}
+		if n := f.one("SELECT count(*) FROM mail_receipts"); n != 0 {
+			t.Errorf("round %d: %d receipts", round, n)
+		}
+		if n := f.one("SELECT coalesce(sum(n),0) FROM thread_heads WHERE box='ledger-export' AND folder='inbox'"); n != copies {
+			t.Errorf("round %d: exporter inbox heads count %d, want %d", round, n, copies)
 		}
 		if n := f.one("SELECT count(*) FROM structured_messages WHERE record_ref=? AND redelivery=1 AND request_digest<>(SELECT request_digest FROM structured_messages WHERE record_ref=? AND redelivery=0)", ref, ref); n != 0 {
 			t.Errorf("round %d: %d copies differ from the original", round, n)
@@ -138,8 +146,16 @@ func TestConcurrentSOWRevisionsAreOrdered(t *testing.T) {
 		if stored != len(accepted) {
 			t.Errorf("round %d: %d stored, %d accepted", round, stored, len(accepted))
 		}
-		if n := f.one("SELECT count(*) FROM messages"); n != stored {
-			t.Errorf("round %d: %d messages for %d stored revisions (a refusal wrote something)", round, n, stored)
+		for _, table := range []string{"messages", "deliveries", "operations", "thread_members"} {
+			if n := f.one("SELECT count(*) FROM " + table); n != stored {
+				t.Errorf("round %d: %d rows in %s for %d stored revisions (a refusal wrote something)", round, n, table, stored)
+			}
+		}
+		if n := f.one("SELECT count(*) FROM mail_receipts"); n != 0 {
+			t.Errorf("round %d: %d receipts", round, n)
+		}
+		if n := f.one("SELECT coalesce(sum(n),0) FROM thread_heads WHERE box='writer' AND folder='sent'"); n != stored {
+			t.Errorf("round %d: sender sent heads count %d, want %d", round, n, stored)
 		}
 	}
 }
