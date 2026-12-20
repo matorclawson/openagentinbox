@@ -3,6 +3,7 @@ package deliverystore
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"sync"
 	"time"
 )
@@ -113,6 +114,12 @@ func (s *Store) commitMail(batch []*mailWrite) error {
 		}
 		if w.err == nil && w.inserted && w.record != nil {
 			w.err = w.record(tx)
+			var ex *Existing
+			if errors.As(w.err, &ex) {
+				if w.err = answerExisting(w.ctx, tx, "mail_item", w.key, w.msg, w.at, ex.ID); w.err == nil {
+					w.id, w.inserted = ex.ID, false
+				}
+			}
 		}
 		if w.err != nil {
 			w.id = ""

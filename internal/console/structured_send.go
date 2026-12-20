@@ -7,8 +7,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"strings"
 
+	"github.com/rodriveracom/openagentinbox/internal/deliverystore"
 	"github.com/rodriveracom/openagentinbox/internal/structured"
 )
 
@@ -21,8 +23,22 @@ const structuredSchema = `
 CREATE TABLE IF NOT EXISTS structured_grants(seat TEXT NOT NULL,kind TEXT NOT NULL,PRIMARY KEY(seat,kind)) WITHOUT ROWID;
 `
 
-// grantedKinds need a grant; status and design do not (the acknowledgement, a status with answers, is not accepted yet).
+// grantedKinds need a grant; status and design do not. An acknowledgement, a status with answers, needs the grant
+// named ackGrant, and only the exporter may send one.
 var grantedKinds = map[string]bool{"sow": true, "ruling": true, "review-final": true, "receipt": true}
+
+const ackGrant = "acknowledgement"
+
+// grantKind is the grant a record needs, or "" for none.
+func grantKind(rec *structured.Record) string {
+	if rec.Answers != nil {
+		return ackGrant
+	}
+	if grantedKinds[rec.Kind] {
+		return rec.Kind
+	}
+	return ""
+}
 
 // structuredPlan is a validated structured send, ready to be stored.
 type structuredPlan struct {
@@ -52,13 +68,13 @@ func (p *structuredPlan) authorize(q rowQuerier) error {
 			return failure{401, "Invalid agent credential"}
 		}
 	}
-	if grantedKinds[p.rec.Kind] {
+	if kind := grantKind(p.rec); kind != "" {
 		var n int
-		if err := q.QueryRow("SELECT count(*) FROM structured_grants WHERE seat=? AND kind=?", p.sender, p.rec.Kind).Scan(&n); err != nil {
+		if err := q.QueryRow("SELECT count(*) FROM structured_grants WHERE seat=? AND kind=?", p.sender, kind).Scan(&n); err != nil {
 			return err
 		}
 		if n == 0 {
-			return failure{400, "invalid_message: no grant for " + p.rec.Kind}
+			return failure{400, "invalid_message: no grant for " + kind}
 		}
 	}
 	return nil
@@ -78,7 +94,7 @@ func structuredRequest(q *sendFields, raw []byte, sender, credential string) (*s
 			return nil, failure{400, "invalid_message: a structured send takes no body and no intent"}
 		}
 		if strings.EqualFold(name, "replyTo") && q.ReplyTo != "" {
-			return nil, failure{400, "invalid_message: replyTo is for an acknowledgement, which is not enabled"}
+			return nil, failure{400, "invalid_message: a structured send takes no replyTo"}
 		}
 	}
 	if len(bytes.TrimSpace(q.Structured)) == 0 || bytes.Equal(bytes.TrimSpace(q.Structured), []byte("null")) {
@@ -99,17 +115,50 @@ func structuredRequest(q *sendFields, raw []byte, sender, credential string) (*s
 		return nil, failure{400, "invalid_message: decided_by is the sender"}
 	}
 	if rec.Answers != nil {
-		return nil, failure{400, "invalid_message: acknowledgements are not enabled"}
+		if err := checkAcknowledgement(rec, sender); err != nil {
+			return nil, err
+		}
 	}
 	sum := sha256.Sum256([]byte(rec.Body))
 	return &structuredPlan{rec: rec, bodySum: hex.EncodeToString(sum[:]), sender: sender, credential: credential}, nil
 }
 
-// structuredRecipient is the recipient rule: after alias resolution the one recipient is the exporter, and a structured
-// message never goes to an email route.
-func structuredRecipient(to string, route *deliveryRoute) error {
-	if route != nil || to != exporterSeat {
-		return failure{400, "invalid_message: a structured message goes to " + exporterSeat}
+var ackRefRE = regexp.MustCompile(`^ack/([0-9a-f]{64})/([1-9][0-9]{0,8})$`)
+
+// checkAcknowledgement is the rule for a status with answers: only the exporter sends one, to the author it names, with
+// the record_ref ack/<identity>/<n> where identity is the identity of the record it answers. The author is the
+// sender-bound field of the acknowledged record, so an acknowledgement cannot answer for the exporter itself.
+func checkAcknowledgement(rec *structured.Record, sender string) error {
+	if sender != exporterSeat {
+		return failure{400, "invalid_message: only " + exporterSeat + " sends an acknowledgement"}
+	}
+	a := rec.Answers
+	if a.AuthorSeat == exporterSeat {
+		return failure{400, "invalid_message: an acknowledgement answers another seat"}
+	}
+	m := ackRefRE.FindStringSubmatch(rec.RecordRef)
+	if m == nil {
+		return failure{400, "invalid_message: record_ref of an acknowledgement is ack/<identity>/<n>"}
+	}
+	identity, err := structured.Identity(a.AuthorSeat, a.RecordRef, a.RequestDigest)
+	if err != nil {
+		return err
+	}
+	if m[1] != identity {
+		return failure{400, "invalid_message: the identity in record_ref is not the identity of the record answered"}
+	}
+	return nil
+}
+
+// structuredRecipient is the recipient rule: after alias resolution the one recipient is the exporter (the author an
+// acknowledgement names, for that), and a structured message never goes to an email route.
+func structuredRecipient(to string, route *deliveryRoute, rec *structured.Record) error {
+	want := exporterSeat
+	if rec.Answers != nil {
+		want = rec.Answers.AuthorSeat
+	}
+	if route != nil || to != want {
+		return failure{400, "invalid_message: this structured message goes to " + want}
 	}
 	return nil
 }
@@ -139,6 +188,10 @@ func (p *structuredPlan) store(tx *sql.Tx, msgID, sender, opKey, requestDigest s
 		return err
 	}
 	switch {
+	case err == nil && firstDigest == requestDigest && rec.Answers != nil:
+		// An exact repeat of an acknowledgement is not redelivered: nothing is stored, and the key answers the original.
+		p.original = firstID
+		return &deliverystore.Existing{ID: firstID}
 	case err == nil && firstDigest == requestDigest:
 		// An exact resend under a fresh key: the copy stays for the exporter, and the sender is answered with the original,
 		// both for this send and for any retry of this key.

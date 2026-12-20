@@ -391,6 +391,9 @@ func (s *Store) acceptChecked(ctx context.Context, opKey string, m Message, now 
 			return "", err
 		}
 	}
+	if _, err = tx.ExecContext(ctx, "SAVEPOINT accepted"); err != nil {
+		return "", err
+	}
 	id, inserted, err := s.acceptTx(ctx, tx, opKey, m, now, nil)
 	if err != nil {
 		return "", err
@@ -400,7 +403,17 @@ func (s *Store) acceptChecked(ctx context.Context, opKey string, m Message, now 
 	}
 	if record != nil {
 		if err = record(tx); err != nil {
-			return "", err
+			var ex *Existing
+			if !errors.As(err, &ex) {
+				return "", err
+			}
+			if err = answerExisting(ctx, tx, "accepted", opKey, m, now, ex.ID); err != nil {
+				return "", err
+			}
+			if err = tx.Commit(); err != nil {
+				return "", err
+			}
+			return ex.ID, nil
 		}
 	}
 	if err = tx.Commit(); err != nil {
@@ -801,3 +814,18 @@ CREATE INDEX IF NOT EXISTS structured_sow ON structured_messages(author_seat,sow
 
 // notRedelivery excludes a redelivery copy from a sender's own views (sent list, sent status, own export, counts).
 const notRedelivery = ` AND NOT EXISTS(SELECT 1 FROM structured_messages xr WHERE xr.seq=m.seq AND xr.redelivery=1)`
+
+// Existing is returned by a record callback to say: this message is an exact repeat of one already stored, so write
+// nothing for it and answer with the stored id. The accepting transaction takes back the message and its deliveries
+// and keeps only the send key, bound to ID, so a retry of the key gets the same answer.
+type Existing struct{ ID string }
+
+func (e *Existing) Error() string { return "message already stored as " + e.ID }
+
+func answerExisting(ctx context.Context, tx *sql.Tx, savepoint, opKey string, m Message, now time.Time, id string) error {
+	if _, err := tx.ExecContext(ctx, "ROLLBACK TO "+savepoint); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO operations (op_key, digest, message_id, created_at) VALUES (?,?,?,?)`, opKey, digest(m), id, now.UnixMilli())
+	return err
+}

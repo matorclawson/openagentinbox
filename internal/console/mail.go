@@ -192,7 +192,7 @@ func (s *server) send(_ http.ResponseWriter, r *http.Request) (any, error) {
 		}
 	}
 	if plan != nil {
-		if e = structuredRecipient(q.To, route); e != nil {
+		if e = structuredRecipient(q.To, route, plan.rec); e != nil {
 			return nil, e
 		}
 	}

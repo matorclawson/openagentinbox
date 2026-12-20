@@ -516,3 +516,14 @@ func noLoneSurrogates(raw []byte) error {
 	}
 	return nil
 }
+
+// Identity is the identity of a record: the SHA-256 of the RFC 8785 form of {author_seat, record_ref, request_digest}.
+// An acknowledgement's record_ref is "ack/" + Identity + "/" + n.
+func Identity(authorSeat, recordRef, requestDigest string) (string, error) {
+	c, err := canonical(map[string]any{"author_seat": authorSeat, "record_ref": recordRef, "request_digest": requestDigest})
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(c)
+	return hex.EncodeToString(sum[:]), nil
+}

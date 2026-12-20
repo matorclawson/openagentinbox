@@ -161,3 +161,52 @@ func TestCheckRunsBeforeTheKeyLookupOnEveryPath(t *testing.T) {
 		t.Fatalf("messages %d operations %d, want 2 and 2", count("messages"), count("operations"))
 	}
 }
+
+// A record callback that answers Existing makes the send write nothing and keeps only the send key, bound to the stored
+// id, on the single path and in a batch; a retry of that key gets the same answer.
+func TestExistingAnswersWithTheStoredIDAndWritesNothingElse(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "store.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	msg := func(id string) Message {
+		return Message{ID: id, Sender: "a", Recipients: []string{"b"}, Body: []byte("test")}
+	}
+	if _, err := s.AcceptMail(ctx, "orig", msg("orig"), time.Now(), nil); err != nil {
+		t.Fatal(err)
+	}
+	count := func(table string) (n int) {
+		t.Helper()
+		if err := s.db.QueryRow("SELECT count(*) FROM " + table).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	same := func(*sql.Tx) error { return &Existing{ID: "orig"} }
+	got, err := s.AcceptMailChecked(ctx, "single", msg("m1"), time.Now(), nil, same)
+	if err != nil || got != "orig" {
+		t.Fatalf("single path: %q %v", got, err)
+	}
+	// the batch path, with a neighbour that commits
+	neighbour := &mailWrite{ctx: ctx, key: "n", at: time.Now(), msg: msg("neighbour")}
+	repeat := &mailWrite{ctx: ctx, key: "batched", at: time.Now(), msg: msg("m2"), record: same}
+	if err := s.commitMail([]*mailWrite{neighbour, repeat}); err != nil {
+		t.Fatal(err)
+	}
+	if neighbour.err != nil || repeat.err != nil || repeat.id != "orig" || repeat.inserted {
+		t.Fatalf("batch: %+v %+v", neighbour, repeat)
+	}
+	if count("messages") != 2 || count("deliveries") != 2 || count("operations") != 4 {
+		t.Fatalf("messages %d deliveries %d operations %d, want 2 2 4", count("messages"), count("deliveries"), count("operations"))
+	}
+	for _, key := range []string{"single", "batched"} {
+		if got, err := s.AcceptMail(ctx, key, msg("x-"+key), time.Now(), nil); err != nil || got != "orig" {
+			t.Fatalf("retry of %s: %q %v", key, got, err)
+		}
+	}
+	if count("messages") != 2 {
+		t.Fatal("a retry wrote a message")
+	}
+}
