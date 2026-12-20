@@ -23,6 +23,23 @@ else. Untyped mail is a `note`.
 - A failing schema is refused at the one handler shared by HTTP and MCP, with the closed code `invalid_message`; a
   different body under an existing key is refused with `record_conflict`.
 
+## Transport shape
+
+Today `POST /api/agent/send` and the MCP `send` tool take `to`, `subject`, `body`, `key`, `intent` and `replyTo`, and
+both reach the one handler, `send` in `internal/console/mail.go`. A structured message adds one optional field,
+`structured`, an object holding the sender view of the schema, to both.
+
+- With `structured`, `body` and `intent` must be absent (a request with either is refused as `invalid_message`); the
+  stored body is the canonical sender view, and the text a reader sees is its `body` member. `subject`, `to` and `key`
+  keep their rules, and `replyTo` is allowed only for an acknowledgement.
+- Without `structured`, nothing changes. Mail with no `structured` is a `note`, as before, and a note whose body happens
+  to be JSON is still only a note; nothing is inferred from the text.
+- The `structured` object is parsed from the request's own bytes, so duplicate members, invalid UTF-8 and the limits
+  are checked on what the sender sent, in the one place both transports share.
+- The MCP tool schema gains the same optional property, and `tools/list` shows it.
+- The export reads `kind`, `schema_version`, `record_ref`, `body_sha256` and `request_digest` from the stored canonical
+  view and the delivery row; a stored note shows nulls and `kind: "note"`.
+
 ## Authorization and identity
 
 A structured record is a claim by an authenticated sender, never a verified fact. The daemon binds what it can and
