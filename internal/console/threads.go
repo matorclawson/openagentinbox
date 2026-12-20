@@ -91,6 +91,12 @@ func historicalMailEdges(tx *sql.Tx) error {
 	}
 	return rows.Err()
 }
+
+// initThreads builds the thread tables once, from the messages as they stand. Deployment assumption: the sender's sent
+// heads never count a structured redelivery copy, and no store made before the redelivery change holds one (the table
+// arrives with it, and a copy is made only by a fresh-key resend of a structured message), so no repair of existing
+// heads is written. A store that somehow holds copies and already has thread tables would need its sent heads rebuilt
+// from this statement.
 func initThreads(db *sql.DB) error {
 	tx, e := db.Begin()
 	if e != nil {

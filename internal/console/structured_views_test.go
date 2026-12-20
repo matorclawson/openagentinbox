@@ -213,8 +213,12 @@ func TestSenderThreadViewsNeverShowARedeliveryCopy(t *testing.T) {
 	if code, body := f.routed("/api/agent/threads/"+root+"?outline=months", f.secret); code != 200 || !strings.Contains(body, `"items":[]`) {
 		t.Fatalf("sender outline counts the copy: %s", body)
 	}
+	// search by id: the sender finds the original and not the copy; the exporter finds the copy (the positive control)
 	if _, body := f.routed("/api/agent/threads?folder=sent&q="+copyID, f.secret); strings.Contains(body, copyID) {
 		t.Fatalf("search finds the copy: %s", body)
+	}
+	if code, body := f.routed("/api/agent/threads?folder=inbox&q="+copyID, exporter); code != 200 || !strings.Contains(body, copyID) {
+		t.Fatalf("the exporter's search does not find the copy: %d %s", code, body)
 	}
 	if code, body := f.routed("/api/agent/threads/"+root+"?folder=inbox", exporter); code != 200 || !strings.Contains(body, copyID) {
 		t.Fatalf("the exporter cannot read the copy: %d %s", code, body)
