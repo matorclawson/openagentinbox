@@ -399,6 +399,9 @@ impl Ledger {
 
     /// Replaces `path`: a private temporary file in the same directory, synced, renamed, and the directory synced.
     fn write(&self, path: &Path, content: &[u8]) -> Result<()> {
+        // the invariant for every state file: it is replaced only when absent or a regular file, so a link, a
+        // directory or a device put there is never overwritten by a rename
+        refuse_irregular(path)?;
         let dir = files::parent(path);
         let tmp = files::Temporary::write(&dir, ".tmp-", content, true)?;
         fs::rename(&tmp.path, path)?;
@@ -448,6 +451,21 @@ fn now() -> String {
 mod tests {
     use super::*;
 
+    /// Opens again after a drop. A transport spawned by another test thread holds a copy of the lock's file between
+    /// fork and exec, so the lock can outlive the drop by a moment; a real restart is a new process and has no such
+    /// window.
+    fn reopen(d: &Path, id: Identity, top: i64) -> Result<Ledger> {
+        for _ in 0..200 {
+            match Ledger::open(d, id.clone(), top) {
+                Err(e) if is(&e, Refusal::Locked) => {
+                    std::thread::sleep(std::time::Duration::from_millis(10))
+                }
+                r => return r,
+            }
+        }
+        Ledger::open(d, id, top)
+    }
+
     fn id() -> Identity {
         Identity {
             origin: "http://127.0.0.1:1".into(),
@@ -482,7 +500,7 @@ mod tests {
     #[test]
     fn stages_once_and_lists_in_arrival_order() {
         let d = dir("stage");
-        let mut l = Ledger::open(&d, id(), 0).unwrap();
+        let mut l = reopen(&d, id(), 0).unwrap();
         assert!(l.stage(item(2)).unwrap());
         assert!(l.stage(item(1)).unwrap());
         assert!(
@@ -497,7 +515,7 @@ mod tests {
     #[test]
     fn item_round_trips_with_a_reply() {
         let d = dir("roundtrip");
-        let mut l = Ledger::open(&d, id(), 0).unwrap();
+        let mut l = reopen(&d, id(), 0).unwrap();
         let mut it = item(1);
         it.state = READY.into();
         it.key = "k".into();
@@ -514,38 +532,29 @@ mod tests {
     #[test]
     fn a_second_owner_and_another_identity_are_refused() {
         let d = dir("owner");
-        let l = Ledger::open(&d, id(), 0).unwrap();
-        assert!(is(
-            &Ledger::open(&d, id(), 0).err().unwrap(),
-            Refusal::Locked
-        ));
+        let l = reopen(&d, id(), 0).unwrap();
+        assert!(is(&reopen(&d, id(), 0).err().unwrap(), Refusal::Locked));
         drop(l);
         let mut other = id();
         other.mailbox_id = "m2".into();
-        assert!(is(
-            &Ledger::open(&d, other, 0).err().unwrap(),
-            Refusal::Identity
-        ));
+        assert!(is(&reopen(&d, other, 0).err().unwrap(), Refusal::Identity));
         let mut other = id();
         other.origin = "https://elsewhere.example".into();
-        assert!(is(
-            &Ledger::open(&d, other, 0).err().unwrap(),
-            Refusal::Identity
-        ));
-        Ledger::open(&d, id(), 0).unwrap();
+        assert!(is(&reopen(&d, other, 0).err().unwrap(), Refusal::Identity));
+        reopen(&d, id(), 0).unwrap();
     }
 
     #[test]
     fn a_new_ledger_starts_at_the_top_and_the_boundary_never_lowers() {
         let d = dir("boundary");
-        let mut l = Ledger::open(&d, id(), 7).unwrap();
+        let mut l = reopen(&d, id(), 7).unwrap();
         assert_eq!(l.boundary(), 7);
         l.set_boundary(3).unwrap();
         assert_eq!(l.boundary(), 7);
         l.set_boundary(9).unwrap();
         drop(l);
         assert_eq!(
-            Ledger::open(&d, id(), 100).unwrap().boundary(),
+            reopen(&d, id(), 100).unwrap().boundary(),
             9,
             "an existing ledger keeps its own"
         );
@@ -554,14 +563,14 @@ mod tests {
     #[test]
     fn a_failed_boundary_save_restores_the_old_value_and_a_retry_saves() {
         let d = dir("failmeta");
-        let mut l = Ledger::open(&d, id(), 0).unwrap();
+        let mut l = reopen(&d, id(), 0).unwrap();
         l.fail_meta = Some(Box::new(|_| true));
         assert!(l.set_boundary(3).is_err());
         assert_eq!(l.boundary(), 0);
         l.fail_meta = None;
         l.set_boundary(3).unwrap();
         drop(l);
-        assert_eq!(Ledger::open(&d, id(), 0).unwrap().boundary(), 3);
+        assert_eq!(reopen(&d, id(), 0).unwrap().boundary(), 3);
     }
 
     #[test]
@@ -639,7 +648,7 @@ mod tests {
         ];
         for (name, mutate) in cases {
             let d = dir("semantic");
-            let l = Ledger::open(&d, id(), 0).unwrap();
+            let l = reopen(&d, id(), 0).unwrap();
             let mut it = item(1);
             mutate(&mut it);
             fs::write(l.path("m1"), it.encode()).unwrap(); // around save(): a damaged file
@@ -647,7 +656,7 @@ mod tests {
             assert!(l.list().is_err(), "{name} was listed");
         }
         let d = dir("broken");
-        let l = Ledger::open(&d, id(), 0).unwrap();
+        let l = reopen(&d, id(), 0).unwrap();
         fs::write(l.path("m1"), "{broken").unwrap();
         assert!(l.get("m1").is_err());
         fs::write(l.path("m1"), item(2).encode()).unwrap();
@@ -661,7 +670,7 @@ mod tests {
     #[test]
     fn missing_metadata_with_items_fails_closed_and_an_empty_directory_starts_again() {
         let d = dir("nometa");
-        let mut l = Ledger::open(&d, id(), 0).unwrap();
+        let mut l = reopen(&d, id(), 0).unwrap();
         l.stage(item(1)).unwrap();
         drop(l);
         fs::remove_file(d.join("meta.json")).unwrap();
@@ -669,25 +678,25 @@ mod tests {
         other.mailbox_id = "another".into();
         for who in [id(), other] {
             assert!(is(
-                &Ledger::open(&d, who, 99).err().unwrap(),
+                &reopen(&d, who, 99).err().unwrap(),
                 Refusal::MetaMissing
             ));
         }
         assert!(!d.join("meta.json").exists(), "the metadata was recreated");
         let d = dir("interrupted");
         fs::create_dir_all(d.join("items")).unwrap();
-        assert_eq!(Ledger::open(&d, id(), 7).unwrap().boundary(), 7);
+        assert_eq!(reopen(&d, id(), 7).unwrap().boundary(), 7);
     }
 
     #[test]
     fn a_directory_sync_failure_after_the_rename_leaves_the_new_file() {
         let d = dir("syncfail");
-        let mut l = Ledger::open(&d, id(), 0).unwrap();
+        let mut l = reopen(&d, id(), 0).unwrap();
         l.sync_dir = |_| Err(std::io::Error::other("injected directory sync failure"));
         assert!(l.stage(item(1)).is_err(), "the failure is reported");
         l.sync_dir = real_sync;
         drop(l);
-        let mut l = Ledger::open(&d, id(), 0).unwrap();
+        let mut l = reopen(&d, id(), 0).unwrap();
         assert_eq!(
             l.get("m1").unwrap().unwrap().state,
             STAGED,
@@ -700,7 +709,7 @@ mod tests {
     fn the_state_directory_is_private() {
         use std::os::unix::fs::PermissionsExt;
         let d = dir("mode");
-        let mut l = Ledger::open(&d, id(), 0).unwrap();
+        let mut l = reopen(&d, id(), 0).unwrap();
         l.stage(item(1)).unwrap();
         assert_eq!(
             fs::metadata(&d).unwrap().permissions().mode() & 0o777,
@@ -715,7 +724,7 @@ mod tests {
     #[test]
     fn duplicate_or_mixed_case_metadata_fields_are_refused() {
         let d = dir("dupmeta");
-        drop(Ledger::open(&d, id(), 5).unwrap());
+        drop(reopen(&d, id(), 5).unwrap());
         let ident =
             r#""identity":{"origin":"http://127.0.0.1:1","seat":"worker","mailbox_id":"m1"}"#;
         for (name, text) in [
@@ -726,10 +735,10 @@ mod tests {
             ("mailbox twice", r#"{"identity":{"origin":"http://127.0.0.1:1","seat":"worker","mailbox_id":"m1","Mailbox_ID":"m2"},"boundary":5}"#.to_string()),
         ] {
             fs::write(d.join("meta.json"), text).unwrap();
-            assert!(Ledger::open(&d, id(), 0).is_err(), "{name} was accepted");
+            assert!(reopen(&d, id(), 0).is_err(), "{name} was accepted");
         }
         fs::write(d.join("meta.json"), format!("{{{ident},\"boundary\":5}}")).unwrap();
-        assert_eq!(Ledger::open(&d, id(), 0).unwrap().boundary(), 5);
+        assert_eq!(reopen(&d, id(), 0).unwrap().boundary(), 5);
     }
 
     #[test]
@@ -737,18 +746,18 @@ mod tests {
         use std::os::unix::fs::symlink;
         // a dangling link where an item would be, with no metadata
         let d = dir("linkitem");
-        let l = Ledger::open(&d, id(), 0).unwrap();
+        let l = reopen(&d, id(), 0).unwrap();
         drop(l);
         fs::remove_file(d.join("meta.json")).unwrap();
         symlink(d.join("nowhere"), d.join("items").join("m1.json")).unwrap();
         assert!(is(
-            &Ledger::open(&d, id(), 9).err().unwrap(),
+            &reopen(&d, id(), 9).err().unwrap(),
             Refusal::MetaMissing
         ));
         assert!(!d.join("meta.json").exists(), "the metadata was recreated");
         // a dangling link where an item is read or staged
         let d = dir("linkread");
-        let mut l = Ledger::open(&d, id(), 0).unwrap();
+        let mut l = reopen(&d, id(), 0).unwrap();
         symlink(d.join("nowhere"), l.path("m1")).unwrap();
         assert!(l.get("m1").is_err());
         assert!(
@@ -764,7 +773,7 @@ mod tests {
         let d = dir("linkmeta");
         fs::create_dir_all(d.join("items")).unwrap();
         symlink(d.join("nowhere"), d.join("meta.json")).unwrap();
-        assert!(Ledger::open(&d, id(), 0).is_err());
+        assert!(reopen(&d, id(), 0).is_err());
         assert!(fs::symlink_metadata(d.join("meta.json"))
             .unwrap()
             .file_type()
@@ -774,12 +783,39 @@ mod tests {
     #[test]
     fn a_metadata_sync_failure_after_the_rename_restarts_from_the_surviving_file() {
         let d = dir("metasync");
-        let mut l = Ledger::open(&d, id(), 0).unwrap();
+        let mut l = reopen(&d, id(), 0).unwrap();
         l.sync_dir = |_| Err(std::io::Error::other("injected directory sync failure"));
         assert!(l.set_boundary(4).is_err(), "the failure is reported");
         assert_eq!(l.boundary(), 0, "the old value is put back in memory");
         drop(l);
         // the new file is on disk, so a restart continues from it; it never skips what was staged before
-        assert_eq!(Ledger::open(&d, id(), 0).unwrap().boundary(), 4);
+        assert_eq!(reopen(&d, id(), 0).unwrap().boundary(), 4);
+    }
+
+    #[test]
+    fn a_direct_save_or_boundary_update_never_replaces_an_irregular_destination() {
+        use std::os::unix::fs::symlink;
+        let d = dir("directsave");
+        let mut l = reopen(&d, id(), 0).unwrap();
+        symlink(d.join("nowhere"), l.path("m1")).unwrap();
+        let mut it = item(1);
+        it.state = STAGED.into();
+        assert!(l.save(&mut it).is_err());
+        assert!(
+            fs::symlink_metadata(l.path("m1"))
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "the link was replaced"
+        );
+        // the metadata path becomes a link after open
+        fs::remove_file(d.join("meta.json")).unwrap();
+        symlink(d.join("nowhere"), d.join("meta.json")).unwrap();
+        assert!(l.set_boundary(5).is_err());
+        assert_eq!(l.boundary(), 0, "the old value stays in memory");
+        assert!(fs::symlink_metadata(d.join("meta.json"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
     }
 }
