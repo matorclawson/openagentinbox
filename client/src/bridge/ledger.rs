@@ -816,4 +816,18 @@ mod tests {
         assert!(!d.join("meta.json").exists(), "metadata was recreated");
     }
 
+
+    #[test]
+    fn review_direct_save_refuses_irregular_destination() {
+        use std::os::unix::fs::symlink;
+        let d = dir("review-save-link");
+        let mut ledger = Ledger::open(&d, id(), 0).unwrap();
+        let path = ledger.path("m1");
+        symlink("missing-target", &path).unwrap();
+        let mut entry = item(1);
+        entry.state = STAGED.into();
+        assert!(ledger.save(&mut entry).is_err(), "direct save replaced a state link");
+        assert!(fs::symlink_metadata(&path).unwrap().file_type().is_symlink());
+    }
+
 }
