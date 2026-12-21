@@ -38,3 +38,14 @@ keep draining; corrupt and semantically corrupt items fail closed; missing metad
 first initialization starts again; directory-sync failure after rename restarts from the surviving file; second owner of a
 state directory refused; wrong origin refused. Real-daemon drills: the asserting scripts in
 `/Volumes/ZeoWorkCS/zeo/tmp/oai-drill/bridge-d2`, `d4`, `d7` run unchanged against the Rust binary.
+
+## Decisions from review (21 Dec)
+
+- State directory threat model: private (0700), owned by the bridge's user, locked. Checks that refuse a link or a duplicate
+  field guard against damage and mistakes. A same-user process that changes a path between check and rename is out of scope:
+  that user can edit the state files directly.
+- Compatibility is by field name, not by byte (compact JSON in Rust). Duplicate metadata fields: Rust refuses them, the Go
+  reference lets the later value win, no writer produces them.
+- Shutdown: `transport::run` takes a `Cancel` flag; on cancel, timeout or any error the process group is killed and the child
+  reaped before the readers are waited for. The runner sets the flag from the signal handler.
+- The transport must read its whole stdin: a failed write of the envelope fails the attempt (Go ignores it).

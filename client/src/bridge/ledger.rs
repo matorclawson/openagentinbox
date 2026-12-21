@@ -399,7 +399,11 @@ impl Ledger {
 
     /// Replaces `path`: a private temporary file in the same directory, synced, renamed, and the directory synced.
     fn write(&self, path: &Path, content: &[u8]) -> Result<()> {
-        // the invariant for every state file: it is replaced only when absent or a regular file, so a link, a
+        // Threat assumption: the state directory is private (0700, the bridge's own user) and locked by this process.
+        // The check and the rename are separate steps; a path changed between them by another process of the same user is
+        // outside what this guards (that user can edit the state files directly). The check refuses damage and mistakes,
+        // it is not a defence against a concurrent attacker.
+        // The invariant for every state file: it is replaced only when absent or a regular file, so a link, a
         // directory or a device put there is never overwritten by a rename
         refuse_irregular(path)?;
         let dir = files::parent(path);

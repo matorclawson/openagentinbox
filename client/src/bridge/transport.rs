@@ -63,8 +63,58 @@ fn drain(mut r: impl Read, max: usize) -> (Vec<u8>, bool) {
     }
 }
 
-/// Runs `argv` and returns its stdout when it exited 0 within the limits.
-pub fn run(argv: &[String], workdir: &Path, input: &[u8], timeout: Duration) -> Result<Vec<u8>> {
+/// Set when the bridge is asked to stop: a running transport is killed with its group and the run ends.
+pub type Cancel = std::sync::atomic::AtomicBool;
+
+/// The process group of a started transport. However the run ends (normally, at the timeout, on cancellation, on an
+/// error, even a panic) the group is killed and the child reaped before the readers are waited for.
+struct Group {
+    child: std::process::Child,
+    reaped: bool,
+}
+
+impl Group {
+    fn kill(&self) {
+        unsafe {
+            libc::killpg(self.child.id() as i32, libc::SIGKILL);
+        }
+    }
+}
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        self.kill();
+        if !self.reaped {
+            let _ = self.child.wait();
+        }
+    }
+}
+
+type Poll<'a> = &'a mut dyn FnMut(
+    &mut std::process::Child,
+) -> std::io::Result<Option<std::process::ExitStatus>>;
+
+/// Runs `argv` and returns its stdout when it exited 0 within the limits. The command must read all of its input: a
+/// failure to write the envelope fails the attempt (the Go reference ignores it).
+pub fn run(
+    argv: &[String],
+    workdir: &Path,
+    input: &[u8],
+    timeout: Duration,
+    cancel: &Cancel,
+) -> Result<Vec<u8>> {
+    run_with(argv, workdir, input, timeout, cancel, &mut |c| c.try_wait())
+}
+
+fn run_with(
+    argv: &[String],
+    workdir: &Path,
+    input: &[u8],
+    timeout: Duration,
+    cancel: &Cancel,
+    poll: Poll,
+) -> Result<Vec<u8>> {
+    use std::sync::atomic::Ordering;
     let Some((program, args)) = argv.split_first() else {
         return Err("no transport command".into());
     };
@@ -80,37 +130,38 @@ pub fn run(argv: &[String], workdir: &Path, input: &[u8], timeout: Duration) -> 
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    let pgid = child.id() as i32;
-    let kill_group = || unsafe {
-        libc::killpg(pgid, libc::SIGKILL);
+    let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+    let mut group = Group {
+        child,
+        reaped: false,
     };
     let (mut stdin, stdout, stderr) = (
-        child.stdin.take().ok_or("no stdin pipe")?,
-        child.stdout.take().ok_or("no stdout pipe")?,
-        child.stderr.take().ok_or("no stderr pipe")?,
+        stdin.ok_or("no stdin pipe")?,
+        stdout.ok_or("no stdout pipe")?,
+        stderr.ok_or("no stderr pipe")?,
     );
     let input = input.to_vec();
-    let writer = std::thread::spawn(move || {
-        let _ = stdin.write_all(&input); // a child that does not read it is its own business
-    });
+    let writer = std::thread::spawn(move || stdin.write_all(&input).and_then(|_| stdin.flush()));
     let out = std::thread::spawn(move || drain(stdout, MAX_OUTPUT_BYTES));
     let err = std::thread::spawn(move || drain(stderr, MAX_STDERR_BYTES));
     let deadline = Instant::now() + timeout;
+    // Every way out of this loop other than a normal exit leaves through `group`'s Drop, which kills the group and
+    // reaps the child; the readers then see their pipes close and the threads end by themselves.
     let status = loop {
-        if let Some(s) = child.try_wait()? {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("transport cancelled".into());
+        }
+        if let Some(s) = poll(&mut group.child)? {
+            group.reaped = true;
             break s;
         }
         if Instant::now() >= deadline {
-            kill_group();
-            let _ = child.wait();
-            // the readers end when the group's pipes close
-            let _ = (writer.join(), out.join(), err.join());
             return Err(format!("transport timed out after {timeout:?}").into());
         }
         std::thread::sleep(Duration::from_millis(5));
     };
-    kill_group(); // anything the command left behind
-    let _ = writer.join();
+    group.kill(); // anything the command left behind
+    let wrote = writer.join().map_err(|_| "stdin writer failed")?;
     let (stdout, over) = out.join().map_err(|_| "stdout reader failed")?;
     let (stderr, _) = err.join().map_err(|_| "stderr reader failed")?;
     if !status.success() {
@@ -120,6 +171,7 @@ pub fn run(argv: &[String], workdir: &Path, input: &[u8], timeout: Duration) -> 
     if over {
         return Err(format!("transport printed more than {MAX_OUTPUT_BYTES} bytes").into());
     }
+    wrote.map_err(|e| format!("transport did not read its whole input: {e}"))?;
     Ok(stdout)
 }
 
@@ -240,6 +292,17 @@ mod tests {
         d
     }
     const T: Duration = Duration::from_secs(10);
+    fn never() -> Cancel {
+        Cancel::new(false)
+    }
+    fn run(argv: &[String], workdir: &Path, input: &[u8], timeout: Duration) -> Result<Vec<u8>> {
+        super::run(argv, workdir, input, timeout, &never())
+    }
+    fn alive(path: &Path) -> bool {
+        // a marker the child touches a moment after the run ended proves it outlived the run
+        std::thread::sleep(Duration::from_millis(1500));
+        path.exists()
+    }
 
     #[test]
     fn the_input_arrives_on_stdin_and_stdout_is_returned() {
@@ -418,5 +481,79 @@ mod tests {
             ]
         );
         assert!(t.contains("\"attempt\":2") && t.contains("\"event\":\"message\""));
+    }
+
+    #[test]
+    fn a_cancellation_kills_the_group_and_ends_the_run_at_once() {
+        let marker = work().join("cancel-alive");
+        let _ = std::fs::remove_file(&marker);
+        let cancel = std::sync::Arc::new(never());
+        let flag = cancel.clone();
+        let stopper = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            flag.store(true, std::sync::atomic::Ordering::Relaxed);
+        });
+        let script = format!("(sleep 1; touch {}) & sleep 60", marker.display());
+        let start = Instant::now();
+        let e = super::run(&sh(&script), &work(), b"", Duration::from_secs(60), &cancel)
+            .unwrap_err()
+            .to_string();
+        stopper.join().unwrap();
+        assert!(e.contains("cancelled"), "{e}");
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "the run waited for the child"
+        );
+        assert!(
+            !alive(&marker),
+            "a child of the transport outlived the cancellation"
+        );
+    }
+
+    #[test]
+    fn an_error_while_waiting_still_kills_the_group_and_reaps_the_child() {
+        let marker = work().join("error-alive");
+        let _ = std::fs::remove_file(&marker);
+        let script = format!("(sleep 1; touch {}) & sleep 60", marker.display());
+        let mut polls = 0;
+        let start = Instant::now();
+        let e = run_with(
+            &sh(&script),
+            &work(),
+            b"",
+            Duration::from_secs(60),
+            &never(),
+            &mut |_| {
+                polls += 1;
+                if polls > 3 {
+                    Err(std::io::Error::other("injected wait failure"))
+                } else {
+                    Ok(None)
+                }
+            },
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("injected wait failure"), "{e}");
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(
+            !alive(&marker),
+            "a child of the transport outlived the failed wait"
+        );
+    }
+
+    #[test]
+    fn a_command_that_does_not_read_its_input_fails_the_attempt() {
+        // exits 0 and prints a reply without reading a body larger than the pipe buffer
+        let big = vec![b'x'; 1 << 20];
+        let e = run(&sh("printf '{}'; exit 0"), &work(), &big, T)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("did not read its whole input"), "{e}");
+        // one that reads everything succeeds
+        assert_eq!(
+            run(&sh("cat >/dev/null; printf '{}'"), &work(), &big, T).unwrap(),
+            b"{}"
+        );
     }
 }
