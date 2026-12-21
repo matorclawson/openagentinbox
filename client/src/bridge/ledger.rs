@@ -830,4 +830,18 @@ mod tests {
         assert!(fs::symlink_metadata(&path).unwrap().file_type().is_symlink());
     }
 
+
+    #[test]
+    fn review_boundary_update_refuses_irregular_metadata_path() {
+        use std::os::unix::fs::symlink;
+        let d = dir("review-boundary-link");
+        let mut ledger = Ledger::open(&d, id(), 0).unwrap();
+        let path = d.join("meta.json");
+        fs::remove_file(&path).unwrap();
+        symlink("missing-target", &path).unwrap();
+        assert!(ledger.set_boundary(5).is_err(), "boundary update replaced a metadata link");
+        assert_eq!(ledger.boundary(), 0, "failed update must retain the boundary");
+        assert!(fs::symlink_metadata(&path).unwrap().file_type().is_symlink());
+    }
+
 }
