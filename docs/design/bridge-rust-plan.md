@@ -24,8 +24,9 @@ group with `libc::killpg`. Anything beyond this is a dependency decision for the
 ## Compatibility and rollback
 
 The Go bridge never shipped, so there is no installed state to migrate. The state directory format (`meta.json`,
-`items/<message id>.json`, field names and states) is defined by `bridge.md` and kept byte-compatible, so a directory
-written by either implementation opens in the other; the Go branch stays as the reference and as the downgrade path until
+`items/<message id>.json`, field names and states) is defined by `bridge.md`; the Rust writer is compact JSON and the Go
+writer indented, so the files are compatible by field name and not by byte, and a directory written by either
+implementation opens in the other; the Go branch stays as the reference and as the downgrade path until
 the Rust bridge is accepted. A directory with items and no metadata fails closed (`ErrMetaMissing` in Go).
 
 ## Parity checklist (each is a named test in Rust)
@@ -60,3 +61,32 @@ state directory refused; wrong origin refused. Real-daemon drills: the asserting
 - Fatal scan errors: a round is `Bridge::cycle`. If the scan finds the mailbox behind the ledger or the credential refused,
   the round ends at once with that error; nothing already staged runs a transport or posts a reply against a server the
   bridge now knows is wrong. The Go reference loop scans and passes unconditionally and does not have this rule.
+
+## Switching implementations: what is proven and what is not (21 Dec 2026)
+
+Evidence is maintainer evidence on the Mac mini against the Go daemon, with the pins printed in each receipt. None of it is
+an independent gate.
+
+| Switch | Evidence |
+|---|---|
+| Open, list, validate, stage again, save: Go-written directory in Rust, Rust-written in Go | unit tests with real drill directories as fixtures (`client/testdata/go-written-state`, `internal/bridge/testdata/rust-written-state`) |
+| Item `ready` (reply and key saved, post unconfirmed because the daemon accepted it and the answer was lost): Go then Rust, Rust then Go, Go then Rust then Go, Rust then Go then Rust | real daemon behind a proxy that drops the answer after the commit: same key and body on every attempt, one daemon id recorded, one reply, the transport ran once (`sw-2`, 46 checks) |
+| Identity mismatch (origin, seat, mailbox id altered one at a time), both directions | refused, exit 1, directory byte for byte unchanged, no transport, no post (`sw-5`) |
+| Staged item at or below the boundary after the first implementation was stopped mid-run, recovered by the other, both directions | posted, one reply, transport started twice (`sw-5`) |
+| Rollback of the daemon store | the bridge stops and posts nothing, for each implementation separately (`bridge-d4`, `rs86-restore`, `rs-e35-restore`); queued staged work is not run (`Bridge::cycle`, Rust only) |
+
+Rollback boundaries. A bridge never moves its boundary down. A mailbox whose newest message is older than the boundary, or
+empty against a positive boundary, is a rollback and stops the bridge. A restore to a copy whose newest message is still at
+or above the boundary cannot be detected by either implementation and can yield a second reply; this is the limit named in
+`bridge.md` and is not drilled.
+
+Known differences between the implementations, not to be relied on: after a stop requested by the bridge mid-run, Go leaves
+the attempt counted and Rust gives it back; Rust refuses duplicate metadata fields and links in place of state files, Go does
+not; Rust fails the attempt when the envelope cannot be written, Go ignores it; the Go loop runs the pass after a fatal scan
+error and can hide a refused credential behind an earlier transient error, Rust does neither.
+
+Not proven: a hard kill (SIGKILL) at any point of a write; a long mixed sequence of switches; power-loss durability (the
+sync-failure tests restart against the surviving file and nothing more).
+
+Pinned receipts (under `$ZEO_ROOT/tmp/oai-drill`, each prints its source commit, tree and binary hashes): `sw-2`, `sw-5`,
+`rs86-basic`, `rs86-faults`, `rs86-lost`, `rs86-restore`, `rs-e35-restore`.
