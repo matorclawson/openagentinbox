@@ -844,7 +844,7 @@ echo "end $id" >> {log}"#,
     fn review_inflight_cancel_does_not_dead_letter_on_restart() {
         let r = Rig::new("review-inflight-cancel");
         let id = r.src.add("T1", "sparring");
-        let b = r.bridge(open(&r.d.join("state"), 0), script(&r.d, "sleep 5"), 1, 1);
+        let b = r.bridge(open(&r.d.join("state"), 0), script(&r.d, "sleep 60"), 1, 1);
         b.scan().unwrap();
         std::thread::scope(|scope| {
             scope.spawn(|| {
