@@ -915,3 +915,63 @@ func TestInterruptedFirstInitializationStartsAgain(t *testing.T) {
 		t.Fatalf("boundary %d", l.Boundary())
 	}
 }
+
+// A state directory written by the Rust bridge (a real drill run: three replies, a restart, one structured dead letter)
+// opens in the Go ledger, lists, and keeps its meaning. The Rust writer is compact JSON; the field names are the same.
+func TestOpensStateWrittenByTheRustBridge(t *testing.T) {
+	src := filepath.Join("testdata", "rust-written-state")
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "items"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	copyFile := func(from, to string) {
+		b, err := os.ReadFile(from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(to, b, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	copyFile(filepath.Join(src, "meta.json"), filepath.Join(dir, "meta.json"))
+	ents, err := os.ReadDir(filepath.Join(src, "items"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range ents {
+		copyFile(filepath.Join(src, "items", e.Name()), filepath.Join(dir, "items", e.Name()))
+	}
+	var m meta
+	raw, _ := os.ReadFile(filepath.Join(dir, "meta.json"))
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	l, err := Open(dir, m.Identity, 0)
+	if err != nil {
+		t.Fatalf("the Go ledger refused Rust-written state: %v", err)
+	}
+	defer l.Close()
+	if l.Boundary() != m.Boundary || m.Boundary == 0 {
+		t.Fatalf("boundary %d, metadata %d", l.Boundary(), m.Boundary)
+	}
+	items, err := l.List()
+	if err != nil {
+		t.Fatalf("a Rust-written item failed the Go state validation: %v", err)
+	}
+	count := map[string]int{}
+	for _, it := range items {
+		count[it.State]++
+		if it.State == Posted && (it.Reply == nil || it.Key == "" || it.DaemonID == "") {
+			t.Fatalf("posted item without its reply, key or daemon id: %+v", it)
+		}
+		if it.State == Dead && it.Reason != StructuredUnsupported {
+			t.Fatalf("dead reason %q", it.Reason)
+		}
+	}
+	if count[Posted] != 4 || count[Dead] != 1 || len(items) != 5 {
+		t.Fatalf("states %v", count)
+	}
+	if ok, err := l.Stage(*items[0]); err != nil || ok {
+		t.Fatalf("a message already staged was staged again: %v %v", ok, err)
+	}
+}
