@@ -682,4 +682,23 @@ mod tests {
             0o600
         );
     }
+
+    // Proposed fail-closed policy: ambiguous metadata must not select a different
+    // identity or boundary depending on which bridge implementation reads it.
+    #[test]
+    fn review_duplicate_metadata_is_refused_without_rewrite() {
+        let cases = [
+            r#"{"identity":{"origin":"http://127.0.0.1:1","seat":"worker","mailbox_id":"m1"},"boundary":1,"BOUNDARY":99}"#,
+            r#"{"identity":{"origin":"http://127.0.0.1:1","seat":"worker","mailbox_id":"m1"},"IDENTITY":{"origin":"http://127.0.0.1:1","seat":"worker","mailbox_id":"other"},"boundary":1}"#,
+        ];
+        for (index, raw) in cases.iter().enumerate() {
+            let d = dir(&format!("review-duplicate-{index}"));
+            drop(Ledger::open(&d, id(), 0).unwrap());
+            fs::write(d.join("meta.json"), raw).unwrap();
+            let result = Ledger::open(&d, id(), 0);
+            assert!(result.is_err(), "ambiguous metadata accepted: {raw}");
+            assert_eq!(fs::read(d.join("meta.json")).unwrap(), raw.as_bytes());
+        }
+    }
+
 }
