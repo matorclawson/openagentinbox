@@ -1,0 +1,157 @@
+{
+  "about": "A threaded reply retried across client implementations returns the same message; changed content under the key is refused and the sender sees one reply.",
+  "server": "daemon",
+  "steps": [
+    {
+      "api": "desk/agents",
+      "data": {
+        "name": "writer"
+      },
+      "json": {
+        "$has": {
+          "credential": {
+            "$any": true,
+            "$save": "writer_token"
+          }
+        }
+      }
+    },
+    {
+      "api": "desk/agents",
+      "data": {
+        "name": "editor"
+      },
+      "json": {
+        "$has": {
+          "credential": {
+            "$any": true,
+            "$save": "editor_token"
+          }
+        }
+      }
+    },
+    {
+      "run": [
+        "--seat",
+        "writer",
+        "bind",
+        "${origin}",
+        "--token-stdin"
+      ],
+      "stdin": "${writer_token}"
+    },
+    {
+      "run": [
+        "--seat",
+        "editor",
+        "bind",
+        "${origin}",
+        "--token-stdin"
+      ],
+      "stdin": "${editor_token}"
+    },
+    {
+      "run": [
+        "--seat",
+        "writer",
+        "send",
+        "editor",
+        "Task",
+        "Work",
+        "11111111-2222-4333-8444-555555555555"
+      ],
+      "stdout_json": {
+        "$has": {
+          "id": {
+            "$any": true,
+            "$save": "parent"
+          }
+        }
+      }
+    },
+    {
+      "run": [
+        "--seat",
+        "editor",
+        "reply",
+        "${parent}",
+        "writer",
+        "Result",
+        "Done λ",
+        "22222222-2222-4333-8444-555555555555"
+      ],
+      "stdout_json": {
+        "$has": {
+          "id": {
+            "$any": true,
+            "$save": "reply"
+          }
+        }
+      }
+    },
+    {
+      "do": "switch"
+    },
+    {
+      "run": [
+        "--seat",
+        "editor",
+        "reply",
+        "${parent}",
+        "writer",
+        "Result",
+        "Done λ",
+        "22222222-2222-4333-8444-555555555555"
+      ],
+      "stdout_json": {
+        "$has": {
+          "id": "${reply}"
+        }
+      }
+    },
+    {
+      "run": [
+        "--seat",
+        "editor",
+        "reply",
+        "${parent}",
+        "writer",
+        "Result",
+        "Changed",
+        "22222222-2222-4333-8444-555555555555"
+      ],
+      "exit": 1
+    },
+    {
+      "run": [
+        "--seat",
+        "writer",
+        "inbox"
+      ],
+      "stdout_json": {
+        "$has": {
+          "rows": [
+            {
+              "$has": {
+                "id": "${reply}"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "run": [
+        "--seat",
+        "writer",
+        "read",
+        "${reply}"
+      ],
+      "stdout_json": {
+        "$has": {
+          "body": "Done λ"
+        }
+      }
+    }
+  ]
+}
