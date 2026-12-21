@@ -250,7 +250,14 @@ impl Bridge<'_> {
                             let mut g = result.lock().unwrap();
                             g.0 |= moved;
                             let failed = err.is_some();
-                            if g.1.is_none() {
+                            // The first error is kept for showing, but a fatal one (a refused credential) is never
+                            // hidden by an earlier transient error from another worker.
+                            let replace = match (&g.1, &err) {
+                                (None, _) => true,
+                                (Some(old), Some(new)) => is_fatal(new) && !is_fatal(old),
+                                _ => false,
+                            };
+                            if replace {
                                 g.1 = err;
                             }
                             drop(g);
@@ -520,6 +527,7 @@ mod tests {
             match s.script.get(&n).copied() {
                 Some("refuse") => return Err(PostError::Refused("daemon said no".into())),
                 Some("down") => return Err(PostError::Unknown("connection refused".into())),
+                Some("auth") => return Err(PostError::Auth("HTTP 401".into())),
                 _ => {}
             }
             let next = format!("d{}", s.by_key.len() + 1);
@@ -1030,5 +1038,44 @@ echo "end $id" >> {log}"#,
         let (moved, errors) = b.cycle().unwrap();
         assert!(moved && errors.is_empty(), "{errors:?}");
         assert_eq!(r.post.messages(), 2);
+    }
+
+    #[test]
+    fn a_refused_credential_is_not_hidden_by_an_earlier_transient_error_in_the_same_pass() {
+        let r = Rig::new("masked");
+        for t in ["A", "B"] {
+            r.src.add(t, "sparring");
+        }
+        // one worker takes the threads in order: the first post fails transiently, the second is refused as unauthorized
+        r.post.state.lock().unwrap().script.insert(1, "down");
+        r.post.state.lock().unwrap().script.insert(2, "auth");
+        let b = r.bridge(open(&r.d.join("state"), 0), script(&r.d, ""), 1, 3);
+        b.scan().unwrap();
+        let e = b
+            .cycle()
+            .expect_err("the refusal must stop the bridge, not be retried");
+        assert!(is_fatal(&e), "{e}");
+        // the other way round the fatal error is also what is reported
+        let r = Rig::new("masked2");
+        for t in ["A", "B"] {
+            r.src.add(t, "sparring");
+        }
+        r.post.state.lock().unwrap().script.insert(1, "auth");
+        r.post.state.lock().unwrap().script.insert(2, "down");
+        let b = r.bridge(open(&r.d.join("state"), 0), script(&r.d, ""), 1, 3);
+        b.scan().unwrap();
+        assert!(is_fatal(&b.cycle().expect_err("fatal")));
+        // transient errors alone are returned for a retry, not as fatal
+        let r = Rig::new("transient");
+        for t in ["A", "B"] {
+            r.src.add(t, "sparring");
+        }
+        r.post.state.lock().unwrap().script.insert(1, "down");
+        r.post.state.lock().unwrap().script.insert(2, "down");
+        let b = r.bridge(open(&r.d.join("state"), 0), script(&r.d, ""), 1, 3);
+        b.scan().unwrap();
+        let (_, errors) = b.cycle().unwrap();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(!is_fatal(&errors[0]));
     }
 }
