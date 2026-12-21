@@ -62,19 +62,30 @@ state directory refused; wrong origin refused. Real-daemon drills: the asserting
   the round ends at once with that error; nothing already staged runs a transport or posts a reply against a server the
   bridge now knows is wrong. The Go reference loop scans and passes unconditionally and does not have this rule.
 
-## Switching implementations: what is proven and what is not (21 Dec 2026)
+## Switching implementations: what is proven and what is not (revised 21 Dec 2026)
 
-Evidence is maintainer evidence on the Mac mini against the Go daemon, with the pins printed in each receipt. None of it is
-an independent gate.
+Evidence is maintainer evidence on the Mac mini against the Go daemon. It is not an independent gate. The receipts below
+are the ones that bind their pins inside the receipt: `sw-7` and `sw-10` print the Rust source commit and tree, build the
+Rust binary themselves from that clean commit with `cargo build --release --locked` and print its full SHA-256, and print the
+Go source commit and tree. Earlier receipts are kept and are weaker, as stated in the last table.
 
 | Switch | Evidence |
 |---|---|
 | Open, list, validate, stage again, save: Go-written directory in Rust, Rust-written in Go | unit tests with real drill directories as fixtures (`client/testdata/go-written-state`, `internal/bridge/testdata/rust-written-state`) |
-| Item `ready` (reply and key saved, post unconfirmed because the daemon accepted it and the answer was lost): Go then Rust, Rust then Go, Go then Rust then Go, Rust then Go then Rust | real daemon behind a proxy that drops the answer after the commit: same key and body on every attempt, one daemon id recorded, one reply, the transport ran once (`sw-2`, 46 checks) |
-| Identity mismatch (origin, seat, mailbox id altered one at a time), both directions | refused, exit 1, directory byte for byte unchanged, no transport, no post (`sw-5`) |
-| Staged item at or below the boundary after the first implementation was stopped mid-run, recovered by the other, both directions | posted, one reply, transport started twice (`sw-5`) |
-| Nine SIGKILLs at fixed odd intervals while twelve tasks are in flight, Go and Rust alternating on one state directory | all twelve posted, none dead, twelve distinct keys and daemon ids, twelve replies with twelve distinct subjects, 21 transport runs for 12 messages (nine reruns of runs killed before their output was saved), no transport left behind (`sw-6`) |
+| Identity mismatch (origin, seat, mailbox id altered one at a time), both directions | refused, exit 1, and the whole directory (every path, mode and file byte, lock and work included, full SHA-256) identical afterwards, no transport, no post (`sw-7`) |
+| Staged item at or below the boundary after a clean stop, recovered by the other implementation, both directions | posted once, one reply, transport started twice (`sw-7`) |
+| Crash before the boundary update (the saved boundary is below the staged item's seq; the metadata is set back by hand to model it), both directions | the item is not staged twice, is posted once and the boundary reaches it (`sw-7`) |
+| Last attempt across a switch (`--max-attempts 1`) | Go to Rust: Go kept the attempt counted, so Rust dead-letters the item as out of attempts, runs nothing, posts nothing. Rust to Go: Rust gave the attempt back, so Go runs it and posts it once (`sw-7`). This is a difference, not a feature: a Go-written state cannot say whether the stop was clean, and Rust treats a counted attempt as spent |
+| Item `ready` with an unknown post outcome: Go then Rust, Rust then Go, Go then Rust then Go, Rust then Go then Rust | same key and body on every attempt, one daemon id recorded, one reply, transport ran once (`sw-2`, weaker pins) |
+| Nine SIGKILLs of a busy bridge with Go and Rust alternating on one state directory (30 tasks, 0.8 s each, 3 at a time) | for every kill the bridge was alive just before and ended by SIGKILL (wait status 137); 8 of 9 kills had a transport run in flight; all 30 posted, none dead, 30 distinct keys and daemon ids, 30 replies with 30 distinct subjects (`sw-10`) |
 | Rollback of the daemon store | the bridge stops and posts nothing, for each implementation separately (`bridge-d4`, `rs86-restore`, `rs-e35-restore`); queued staged work is not run (`Bridge::cycle`, Rust only) |
+
+Transport side effects are duplicated by a hard kill. SIGKILL of the bridge does not stop a transport it started: that run
+finishes and its side effects happen, and the restarted bridge runs the message again because the output was never saved. In
+`sw-10`, 13 of the 30 messages started their transport more than once (25 extra runs: 55 runs for 30 messages) and every
+extra run carried the same `input_id`. The reply is still sent once (the key is made after the output is saved and the
+daemon keys on it), but a transport whose own effects are not idempotent on `input_id` repeats them. The contract says so;
+a clean stop (SIGTERM) kills the transport's process group, a SIGKILL cannot.
 
 Rollback boundaries. A bridge never moves its boundary down. A mailbox whose newest message is older than the boundary, or
 empty against a positive boundary, is a rollback and stops the bridge. A restore to a copy whose newest message is still at
@@ -86,9 +97,13 @@ the attempt counted and Rust gives it back; Rust refuses duplicate metadata fiel
 not; Rust fails the attempt when the envelope cannot be written, Go ignores it; the Go loop runs the pass after a fatal scan
 error and can hide a refused credential behind an earlier transient error, Rust does neither.
 
-Not proven: a SIGKILL placed at every point of a write (the drill kills at fixed intervals, so it samples the points and
-does not enumerate them); a power loss (the sync-failure tests restart against the surviving file and nothing more); a
-kill of the transport's own children, which are in their own group and killed only by a bridge that is still alive.
+Not proven: a SIGKILL at every point of a write (the drill kills at intervals, so it samples the points); a power loss (the
+sync-failure tests restart against the surviving file and nothing more); that the crash-before-boundary case arises from a
+real kill at that instant (it is modelled by setting the metadata back).
 
-Pinned receipts (under `$ZEO_ROOT/tmp/oai-drill`, each prints its source commit, tree and binary hashes): `sw-2`, `sw-5`,
-`sw-6`, `rs86-basic`, `rs86-faults`, `rs86-lost`, `rs86-restore`, `rs-e35-restore`.
+Receipts kept and what is weaker in them: `sw-2` prints a truncated Rust digest and no Rust source or tree; `sw-5` takes the
+binary, commit and worktree as separate inputs and so asserts the build relationship, and its directory comparison leaves out
+the lock file bytes and the work directory and truncates its digests; `sw-6` states nine kills without per-round evidence and
+in a run that finished its work early (the same script with a short transport showed only 3 of 9 kills with work in flight).
+`rs86-*`, `bridge-d2`, `d4`, `d7` print the source commit and tree but not a build binding. `sw-7` and `sw-10` replace `sw-5`
+and `sw-6`; `sw-2` has no replacement yet.
