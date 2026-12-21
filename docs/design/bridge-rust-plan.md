@@ -1,0 +1,40 @@
+# Bridge in Rust: plan
+
+Status: proposal by openagentinbox-maintainer, 21 Dec 2026, under ruling 66b1e76208a. Not yet accepted by the Architect.
+
+## What exists
+
+`client/` and `server/` are already Rust crates on `main` (client lockfile: 92 packages, no serde, no uuid, no tempfile).
+The host bridge exists only in Go (branch `openagentinbox/bridge` on the maintainer fork, never merged or released). Its
+contract is `docs/design/bridge.md` on that branch; its tests and real-daemon receipts are the parity reference.
+
+## Layout
+
+The bridge is a module of the existing client crate, so `oai --seat NAME bridge ...` stays one binary and one lockfile:
+
+- `client/src/bridge/mod.rs` - flags, wiring, exit codes (Go: `cmd/openagentinbox-client/bridge.go`).
+- `client/src/bridge/ledger.rs` - items, state validation, metadata, lock, atomic writes (Go: `ledger.go`).
+- `client/src/bridge/runner.rs` - scan, pass, retry, thread order, concurrency (Go: `bridge.go`).
+- `client/src/bridge/transport.rs` - spawn without a shell, scrubbed environment, process-group kill, bounded pipes (Go: `transport.go`).
+
+No new dependency: JSON through `json.rs`, HTTP through `http.rs`, private files through `files.rs` (`Temporary::write` with
+sync, `private_dir`, `random` for the send key). Threads with `std::thread`; the file lock with `libc::flock`; the process
+group with `libc::killpg`. Anything beyond this is a dependency decision for the council, not made here.
+
+## Compatibility and rollback
+
+The Go bridge never shipped, so there is no installed state to migrate. The state directory format (`meta.json`,
+`items/<message id>.json`, field names and states) is defined by `bridge.md` and kept byte-compatible, so a directory
+written by either implementation opens in the other; the Go branch stays as the reference and as the downgrade path until
+the Rust bridge is accepted. A directory with items and no metadata fails closed (`ErrMetaMissing` in Go).
+
+## Parity checklist (each is a named test in Rust)
+
+Staging once and in order; boundary recovery (failed save restored, empty mailbox behind a positive boundary stops);
+state validation per state; send key made and saved before the first post, same bytes on retry; daemon refusal is dead;
+unknown outcome retried; structured with reply is dead (`structured_with_reply_unsupported`); attempts and `dead`;
+thread order and concurrency cap; environment scrubbed to PATH and LANG; timeout kills the group; stdout and stderr overflow
+keep draining; corrupt and semantically corrupt items fail closed; missing metadata with items fails closed; interrupted
+first initialization starts again; directory-sync failure after rename restarts from the surviving file; second owner of a
+state directory refused; wrong origin refused. Real-daemon drills: the asserting scripts in
+`/Volumes/ZeoWorkCS/zeo/tmp/oai-drill/bridge-d2`, `d4`, `d7` run unchanged against the Rust binary.
