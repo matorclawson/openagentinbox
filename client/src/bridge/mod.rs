@@ -303,15 +303,12 @@ fn run_loop(p: &Profile, b: &Bridge, mut cursor: i64, stop: &Stop) -> Result<()>
         // While scanning and running transports a first signal asks for a clean stop (the second ends the program).
         stop.watching.store(false, Ordering::SeqCst);
         stop.service.store(true, Ordering::SeqCst);
-        let scan = b.scan();
-        let (moved, pass) = b.pass();
+        let round = b.cycle();
         if stop.ended.load(Ordering::SeqCst) {
             return Ok(());
         }
-        let errors: Vec<crate::Error> = scan.err().into_iter().chain(pass).collect();
-        if let Some(e) = errors.iter().find(|e| runner::is_rollback(e) || is_auth(e)) {
-            return Err(e.to_string().into());
-        }
+        // a rollback or a refused credential ends the bridge before anything staged runs (see `Bridge::cycle`)
+        let (moved, errors) = round.map_err(|e| e.to_string())?;
         if !errors.is_empty() {
             for e in &errors {
                 eprintln!("{e}");

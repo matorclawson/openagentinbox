@@ -57,3 +57,6 @@ state directory refused; wrong origin refused. Real-daemon drills: the asserting
   A cancellation requested by the bridge's own shutdown puts the attempt back, so a clean stop never uses up the last retry.
 - Pipe reads: an error reading the transport's output fails the run (an interrupted read is retried); it is never taken for
   the end of the output.
+- Fatal scan errors: a round is `Bridge::cycle`. If the scan finds the mailbox behind the ledger or the credential refused,
+  the round ends at once with that error; nothing already staged runs a transport or posts a reply against a server the
+  bridge now knows is wrong. The Go reference loop scans and passes unconditionally and does not have this rule.

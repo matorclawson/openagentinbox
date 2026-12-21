@@ -179,6 +179,28 @@ impl Bridge<'_> {
         h.iter().map(|x| format!("{x:02x}")).collect()
     }
 
+    /// One round of the loop: scan, then pass. A scan that finds the mailbox rolled back or the credential refused ends
+    /// the round at once with that error as fatal: nothing already staged may run a transport or post a reply
+    /// against a server the bridge now knows is not the one its ledger was built from. Any other error is returned
+    /// with the pass's, for the caller to retry after a delay.
+    pub fn cycle(&self) -> std::result::Result<(bool, Vec<Error>), Error> {
+        let scan = self.scan();
+        if let Err(e) = &scan {
+            if is_fatal(e) {
+                return scan.map(|_| (false, Vec::new()));
+            }
+        }
+        let (moved, pass) = self.pass();
+        let mut errors: Vec<Error> = scan.err().into_iter().collect();
+        if let Some(e) = pass {
+            if is_fatal(&e) {
+                return Err(e);
+            }
+            errors.push(e);
+        }
+        Ok((moved, errors))
+    }
+
     /// Advances every thread once. Reports whether anything moved and the first error worth showing.
     pub fn pass(&self) -> (bool, Option<Error>) {
         let items = match self.ledger().list() {
@@ -359,6 +381,13 @@ impl Bridge<'_> {
     }
 }
 
+/// Whether an error stops the bridge: a mailbox behind the ledger, or a credential the daemon refused.
+pub fn is_fatal(e: &Error) -> bool {
+    is_rollback(e)
+        || e.downcast_ref::<AuthRefused>().is_some()
+        || matches!(crate::http::status_of(e), Some(401 | 403))
+}
+
 /// Whether `e` is the rollback refusal.
 pub fn is_rollback(e: &Error) -> bool {
     e.downcast_ref::<Rollback>().is_some()
@@ -406,12 +435,14 @@ mod tests {
     struct FakeSource {
         msgs: Mutex<Vec<(String, String, String)>>, // thread, from, id; seq is index + 1
         page_size: usize,
+        refuse: Mutex<bool>, // the daemon refuses the credential on the next listing
     }
     impl FakeSource {
         fn new() -> Self {
             FakeSource {
                 msgs: Mutex::new(Vec::new()),
                 page_size: 2,
+                refuse: Mutex::new(false),
             }
         }
         fn add(&self, thread: &str, from: &str) -> String {
@@ -423,6 +454,9 @@ mod tests {
     }
     impl Source for FakeSource {
         fn page(&self, before: i64) -> Result<(Vec<Row>, i64)> {
+            if *self.refuse.lock().unwrap() {
+                return Err(Box::new(AuthRefused("HTTP 401".into())));
+            }
             let m = self.msgs.lock().unwrap();
             let top = if before == 0 {
                 m.len() as i64
@@ -950,5 +984,51 @@ echo "end $id" >> {log}"#,
         let (_, err) = resumed.pass();
         assert!(err.is_none(), "{err:?}");
         assert_eq!(r.state_of(&resumed, &id).state, POSTED);
+    }
+
+    #[test]
+    fn a_rollback_or_a_refused_credential_found_by_the_scan_stops_before_any_queued_work_runs() {
+        for what in ["rollback", "credential"] {
+            let r = Rig::new("fatal");
+            for t in ["A", "B", "C"] {
+                r.src.add(t, "sparring");
+            }
+            let b = r.bridge(open(&r.d.join("state"), 0), script(&r.d, ""), 2, 3);
+            assert_eq!(b.scan().unwrap(), 3, "three items are queued and staged");
+            if what == "rollback" {
+                r.src.msgs.lock().unwrap().truncate(1); // the server was restored to an older copy
+            } else {
+                *r.src.refuse.lock().unwrap() = true;
+            }
+            let e = b.cycle().expect_err(what);
+            assert!(is_fatal(&e), "{what}: {e}");
+            assert!(
+                starts(&r.d).is_empty(),
+                "{what}: a transport ran against a mailbox known to be wrong"
+            );
+            assert_eq!(r.post.attempts().len(), 0, "{what}: a reply was posted");
+            for it in b.ledger().list().unwrap() {
+                assert_eq!(
+                    (it.state.as_str(), it.attempts),
+                    (STAGED, 0),
+                    "{what}: {it:?}"
+                );
+            }
+        }
+        // with nothing wrong, queued work goes on in the same round
+        let r = Rig::new("ordinary");
+        r.src.add("A", "sparring");
+        let b = r.bridge(open(&r.d.join("state"), 0), script(&r.d, ""), 1, 3);
+        b.scan().unwrap();
+        r.src.add("A", "sparring");
+        r.src
+            .msgs
+            .lock()
+            .unwrap()
+            .push(("T".into(), "x".into(), "gone".into())); // a row whose read fails
+        r.src.msgs.lock().unwrap().retain(|m| m.2 != "gone");
+        let (moved, errors) = b.cycle().unwrap();
+        assert!(moved && errors.is_empty(), "{errors:?}");
+        assert_eq!(r.post.messages(), 2);
     }
 }
