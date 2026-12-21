@@ -176,7 +176,11 @@
       ],
       "stdout_json": {
         "$has": {
-          "body": "Done λ"
+          "body": "Done λ",
+          "id": "${reply}",
+          "thread": "${parent}",
+          "src": "editor",
+          "dst": "writer"
         }
       }
     }
