@@ -33,7 +33,7 @@ pub struct Envelope {
 impl Envelope {
     pub fn encode(&self) -> String {
         json::object(&[
-            ("event", json::quote("message")),
+            ("event", json::quote("oai.message.received")),
             ("seat", json::quote(&self.seat)),
             ("message_id", json::quote(&self.message_id)),
             ("thread_id", json::quote(&self.thread_id)),
@@ -94,8 +94,10 @@ type Poll<'a> = &'a mut dyn FnMut(
     &mut std::process::Child,
 ) -> std::io::Result<Option<std::process::ExitStatus>>;
 
-/// Runs `argv` and returns its stdout when it exited 0 within the limits. The command must read all of its input: a
-/// failure to write the envelope fails the attempt (the Go reference ignores it).
+/// Runs `argv` and returns its stdout when it exited 0 within the limits. A transport is required to read its whole
+/// input, but that is a contract and not something the bridge can verify: a failed write of the envelope fails the
+/// attempt (the Go reference ignores it), while a small envelope that fits in the pipe before a zero-exit child closes
+/// stdin unread is indistinguishable from one that was read. There is no acknowledgement protocol.
 pub fn run(
     argv: &[String],
     workdir: &Path,
@@ -480,7 +482,7 @@ mod tests {
                 "attempt"
             ]
         );
-        assert!(t.contains("\"attempt\":2") && t.contains("\"event\":\"message\""));
+        assert!(t.contains("\"attempt\":2") && t.contains("\"event\":\"oai.message.received\""));
     }
 
     #[test]

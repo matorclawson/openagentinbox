@@ -310,6 +310,16 @@ impl Ledger {
         self.write(&self.dir.join("meta.json"), text.as_bytes())
     }
 
+    /// A private working directory for one message's transport runs.
+    pub fn work_dir(&self, id: &str) -> Result<PathBuf> {
+        if !safe_id(id) {
+            return Err(format!("unsafe message id {id:?}").into());
+        }
+        let d = self.dir.join("work").join(id);
+        files::private_dir(&d)?;
+        Ok(d)
+    }
+
     pub fn boundary(&self) -> i64 {
         self.boundary
     }

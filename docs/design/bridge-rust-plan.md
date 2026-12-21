@@ -48,4 +48,6 @@ state directory refused; wrong origin refused. Real-daemon drills: the asserting
   reference lets the later value win, no writer produces them.
 - Shutdown: `transport::run` takes a `Cancel` flag; on cancel, timeout or any error the process group is killed and the child
   reaped before the readers are waited for. The runner sets the flag from the signal handler.
-- The transport must read its whole stdin: a failed write of the envelope fails the attempt (Go ignores it).
+- A transport must read its whole stdin. That is a contract, not a check: the bridge fails the attempt when writing the envelope
+  fails (Go ignores that), but a small envelope that fits the pipe before a zero-exit child closes stdin unread cannot be told
+  from one that was read. There is no acknowledgement protocol; nothing here claims one.

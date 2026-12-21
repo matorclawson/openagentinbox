@@ -5,4 +5,5 @@
 #![allow(dead_code)] // wired into the command line in a later commit
 
 pub mod ledger;
+pub mod runner;
 pub mod transport;
