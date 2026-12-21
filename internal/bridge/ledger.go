@@ -85,6 +85,9 @@ var idRE = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 // ErrLocked means another process owns the state directory.
 var ErrLocked = errors.New("another bridge process owns this state directory")
 
+// ErrMetaMissing means the directory holds staged items but no metadata: it is not initialized again.
+var ErrMetaMissing = errors.New("state directory has items but no metadata; restore it or choose a new directory")
+
 // ErrIdentity means the directory was made for another mailbox.
 var ErrIdentity = errors.New("state directory belongs to another mailbox or origin")
 
@@ -118,6 +121,20 @@ func Open(dir string, id Identity, top int64) (*Ledger, error) {
 			return nil, ErrIdentity
 		}
 	case os.IsNotExist(err):
+		// The metadata is written before the first item is staged, so a directory that already holds items has lost its
+		// metadata: binding a new identity and boundary would skip arrivals and re-own old items. An interrupted first
+		// initialization has no items and starts again.
+		if ents, rerr := os.ReadDir(filepath.Join(dir, "items")); rerr != nil {
+			l.Close()
+			return nil, rerr
+		} else {
+			for _, e := range ents {
+				if !e.IsDir() && filepath.Ext(e.Name()) == ".json" {
+					l.Close()
+					return nil, ErrMetaMissing
+				}
+			}
+		}
 		l.meta = meta{Identity: id, Boundary: top}
 		if err := l.saveMeta(); err != nil {
 			l.Close()

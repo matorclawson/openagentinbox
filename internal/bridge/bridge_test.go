@@ -873,3 +873,45 @@ func TestDirectorySyncFailureAfterRename(t *testing.T) {
 		})
 	}
 }
+
+// Lost metadata with items present fails closed for the same and for another identity; an interrupted first
+// initialization (no items) starts again.
+func TestMissingMetadataWithItemsFailsClosed(t *testing.T) {
+	r := newRig(t, "echo")
+	r.src.add("T1", "sparring")
+	if _, err := r.b.Scan(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	r.b.Ledger.Close()
+	if err := os.Remove(filepath.Join(r.dir, "meta.json")); err != nil {
+		t.Fatal(err)
+	}
+	other := testID
+	other.MailboxID = "another-mailbox"
+	for name, id := range map[string]Identity{"same identity": testID, "another identity": other} {
+		if l, err := Open(r.dir, id, 99); !errors.Is(err, ErrMetaMissing) {
+			if l != nil {
+				l.Close()
+			}
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(r.dir, "meta.json")); !os.IsNotExist(err) {
+		t.Fatal("metadata was recreated")
+	}
+}
+
+func TestInterruptedFirstInitializationStartsAgain(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "items"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	l, err := Open(dir, testID, 7)
+	if err != nil {
+		t.Fatalf("an empty directory without metadata must initialize: %v", err)
+	}
+	defer l.Close()
+	if l.Boundary() != 7 {
+		t.Fatalf("boundary %d", l.Boundary())
+	}
+}
