@@ -2,6 +2,7 @@
 //! the cases in contracts/v1; the service definitions (`install`, `refresh`, `uninstall`, `--install-worker`) are not ported yet.
 
 mod admin;
+mod bridge;
 mod files;
 mod host;
 mod http;
