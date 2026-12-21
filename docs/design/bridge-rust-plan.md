@@ -73,6 +73,7 @@ an independent gate.
 | Item `ready` (reply and key saved, post unconfirmed because the daemon accepted it and the answer was lost): Go then Rust, Rust then Go, Go then Rust then Go, Rust then Go then Rust | real daemon behind a proxy that drops the answer after the commit: same key and body on every attempt, one daemon id recorded, one reply, the transport ran once (`sw-2`, 46 checks) |
 | Identity mismatch (origin, seat, mailbox id altered one at a time), both directions | refused, exit 1, directory byte for byte unchanged, no transport, no post (`sw-5`) |
 | Staged item at or below the boundary after the first implementation was stopped mid-run, recovered by the other, both directions | posted, one reply, transport started twice (`sw-5`) |
+| Nine SIGKILLs at fixed odd intervals while twelve tasks are in flight, Go and Rust alternating on one state directory | all twelve posted, none dead, twelve distinct keys and daemon ids, twelve replies with twelve distinct subjects, 21 transport runs for 12 messages (nine reruns of runs killed before their output was saved), no transport left behind (`sw-6`) |
 | Rollback of the daemon store | the bridge stops and posts nothing, for each implementation separately (`bridge-d4`, `rs86-restore`, `rs-e35-restore`); queued staged work is not run (`Bridge::cycle`, Rust only) |
 
 Rollback boundaries. A bridge never moves its boundary down. A mailbox whose newest message is older than the boundary, or
@@ -85,8 +86,9 @@ the attempt counted and Rust gives it back; Rust refuses duplicate metadata fiel
 not; Rust fails the attempt when the envelope cannot be written, Go ignores it; the Go loop runs the pass after a fatal scan
 error and can hide a refused credential behind an earlier transient error, Rust does neither.
 
-Not proven: a hard kill (SIGKILL) at any point of a write; a long mixed sequence of switches; power-loss durability (the
-sync-failure tests restart against the surviving file and nothing more).
+Not proven: a SIGKILL placed at every point of a write (the drill kills at fixed intervals, so it samples the points and
+does not enumerate them); a power loss (the sync-failure tests restart against the surviving file and nothing more); a
+kill of the transport's own children, which are in their own group and killed only by a bridge that is still alive.
 
 Pinned receipts (under `$ZEO_ROOT/tmp/oai-drill`, each prints its source commit, tree and binary hashes): `sw-2`, `sw-5`,
-`rs86-basic`, `rs86-faults`, `rs86-lost`, `rs86-restore`, `rs-e35-restore`.
+`sw-6`, `rs86-basic`, `rs86-faults`, `rs86-lost`, `rs86-restore`, `rs-e35-restore`.
