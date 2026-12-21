@@ -613,4 +613,15 @@ mod tests {
             (b"xxxx".to_vec(), true)
         );
     }
+    // Proposed contract: a child that closes stdin before receiving the envelope
+    // must not be treated as a successful transport merely because it exits zero.
+    #[test]
+    fn review_incomplete_envelope_write_is_not_success() {
+        let input = vec![b'x'; 4 * 1024 * 1024];
+        let result = run(&sh("exec 0<&-; printf '{}'"), &work(), &input, T);
+        assert!(
+            result.is_err(),
+            "an incomplete stdin write was reported as success"
+        );
+    }
 }

@@ -922,4 +922,33 @@ echo "end $id" >> {log}"#,
             "{hi} runs at once, the pool has 3 workers and 300 threads"
         );
     }
+    // Proposed policy: a clean shutdown does not consume the final retry.
+    #[test]
+    fn review_inflight_cancel_does_not_dead_letter_on_restart() {
+        let r = Rig::new("review-inflight-cancel");
+        let id = r.src.add("T1", "sparring");
+        let b = r.bridge(open(&r.d.join("state"), 0), script(&r.d, "sleep 60"), 1, 1);
+        b.scan().unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for _ in 0..500 {
+                    if !starts(&r.d).is_empty() {
+                        r.cancel.store(true, Ordering::Relaxed);
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                r.cancel.store(true, Ordering::Relaxed);
+            });
+            let (_, err) = b.pass();
+            assert!(err.unwrap().to_string().contains("cancelled"));
+        });
+        assert!(!starts(&r.d).is_empty(), "transport never started");
+        drop(b);
+        r.cancel.store(false, Ordering::Relaxed);
+        let resumed = r.bridge(open(&r.d.join("state"), 0), script(&r.d, ""), 1, 1);
+        let (_, err) = resumed.pass();
+        assert!(err.is_none(), "{err:?}");
+        assert_eq!(r.state_of(&resumed, &id).state, POSTED);
+    }
 }
