@@ -237,6 +237,7 @@ impl Ledger {
             fail_save: None,
             fail_meta: None,
         };
+        refuse_irregular(&dir.join("meta.json"))?;
         match fs::read(dir.join("meta.json")) {
             Ok(b) => {
                 let (found, boundary) = Self::decode_meta(&b).ok_or("corrupt ledger metadata")?;
@@ -248,8 +249,10 @@ impl Ledger {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 // The metadata is written before the first item is staged: items without it mean it was lost.
                 for e in fs::read_dir(dir.join("items"))? {
-                    let p = e?.path();
-                    if p.is_file() && p.extension().is_some_and(|x| x == "json") {
+                    let e = e?;
+                    // by the directory entry, as Go does: a dangling link is an item that cannot be read, not an absence
+                    let dir_entry = e.file_type()?.is_dir();
+                    if !dir_entry && e.path().extension().is_some_and(|x| x == "json") {
                         return Err(Refusal::MetaMissing.into());
                     }
                 }
@@ -260,10 +263,20 @@ impl Ledger {
         Ok(l)
     }
 
+    /// The metadata, or None when it is damaged or ambiguous. A field that appears twice (in any letter case, as Go
+    /// matches names) is refused: Go would let the later value win and this decoder must never read a different one.
     fn decode_meta(b: &[u8]) -> Option<(Identity, i64)> {
+        let once = |m: &'_ [(String, &'_ [u8])], name: &str| -> Option<()> {
+            (m.iter().filter(|(k, _)| json::names(k, name)).count() <= 1).then_some(())
+        };
         let m = json::members(b)?;
+        once(&m, "identity")?;
+        once(&m, "boundary")?;
         let id = m.iter().find(|(k, _)| json::names(k, "identity"))?.1;
         let im = json::members(id)?;
+        for f in ["origin", "seat", "mailbox_id"] {
+            once(&im, f)?;
+        }
         let boundary = m.iter().find(|(k, _)| json::names(k, "boundary"))?.1;
         Some((
             Identity {
@@ -325,6 +338,9 @@ impl Ledger {
             return Err(format!("unsafe message id {id:?}").into());
         }
         let mut b = Vec::new();
+        if !refuse_irregular(&self.path(id))? {
+            return Ok(None);
+        }
         match File::open(self.path(id)) {
             Ok(mut f) => f.read_to_end(&mut b).map(|_| ())?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -365,8 +381,9 @@ impl Ledger {
     pub fn list(&self) -> Result<Vec<Item>> {
         let mut out = Vec::new();
         for e in fs::read_dir(self.dir.join("items"))? {
-            let p = e?.path();
-            if !p.is_file() || p.extension().is_none_or(|x| x != "json") {
+            let e = e?;
+            let p = e.path();
+            if e.file_type()?.is_dir() || p.extension().is_none_or(|x| x != "json") {
                 continue;
             }
             let id = p
@@ -388,6 +405,17 @@ impl Ledger {
         let d = File::open(&dir)?;
         (self.sync_dir)(&d)?;
         Ok(())
+    }
+}
+
+/// Whether a state file exists. A path that exists but is not a regular file (a link, even a dangling one, a
+/// directory, a device) is refused, never read as absent and never replaced.
+fn refuse_irregular(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_file() => Ok(true),
+        Ok(_) => Err(format!("{} is not a regular file", path.display()).into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.into()),
     }
 }
 
@@ -538,7 +566,8 @@ mod tests {
 
     #[test]
     fn corrupt_and_semantically_corrupt_items_fail_closed() {
-        let cases: Vec<(&str, Box<dyn Fn(&mut Item)>)> = vec![
+        type Damage = Box<dyn Fn(&mut Item)>;
+        let cases: Vec<(&str, Damage)> = vec![
             (
                 "ready without reply",
                 Box::new(|i| {
@@ -681,5 +710,76 @@ mod tests {
             fs::metadata(l.path("m1")).unwrap().permissions().mode() & 0o777,
             0o600
         );
+    }
+
+    #[test]
+    fn duplicate_or_mixed_case_metadata_fields_are_refused() {
+        let d = dir("dupmeta");
+        drop(Ledger::open(&d, id(), 5).unwrap());
+        let ident =
+            r#""identity":{"origin":"http://127.0.0.1:1","seat":"worker","mailbox_id":"m1"}"#;
+        for (name, text) in [
+            ("boundary twice", format!("{{{ident},\"boundary\":5,\"boundary\":9}}")),
+            ("boundary in two cases", format!("{{{ident},\"boundary\":5,\"Boundary\":9}}")),
+            ("identity twice", format!("{{{ident},{ident},\"boundary\":5}}")),
+            ("identity in two cases", format!("{{{ident},\"IDENTITY\":{{\"origin\":\"x\",\"seat\":\"y\",\"mailbox_id\":\"z\"}},\"boundary\":5}}")),
+            ("mailbox twice", r#"{"identity":{"origin":"http://127.0.0.1:1","seat":"worker","mailbox_id":"m1","Mailbox_ID":"m2"},"boundary":5}"#.to_string()),
+        ] {
+            fs::write(d.join("meta.json"), text).unwrap();
+            assert!(Ledger::open(&d, id(), 0).is_err(), "{name} was accepted");
+        }
+        fs::write(d.join("meta.json"), format!("{{{ident},\"boundary\":5}}")).unwrap();
+        assert_eq!(Ledger::open(&d, id(), 0).unwrap().boundary(), 5);
+    }
+
+    #[test]
+    fn a_link_in_place_of_a_state_file_is_refused_and_nothing_is_rewritten() {
+        use std::os::unix::fs::symlink;
+        // a dangling link where an item would be, with no metadata
+        let d = dir("linkitem");
+        let l = Ledger::open(&d, id(), 0).unwrap();
+        drop(l);
+        fs::remove_file(d.join("meta.json")).unwrap();
+        symlink(d.join("nowhere"), d.join("items").join("m1.json")).unwrap();
+        assert!(is(
+            &Ledger::open(&d, id(), 9).err().unwrap(),
+            Refusal::MetaMissing
+        ));
+        assert!(!d.join("meta.json").exists(), "the metadata was recreated");
+        // a dangling link where an item is read or staged
+        let d = dir("linkread");
+        let mut l = Ledger::open(&d, id(), 0).unwrap();
+        symlink(d.join("nowhere"), l.path("m1")).unwrap();
+        assert!(l.get("m1").is_err());
+        assert!(
+            l.stage(item(1)).is_err(),
+            "a link is not replaced by a new item"
+        );
+        assert!(fs::symlink_metadata(l.path("m1"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert!(l.list().is_err());
+        // a link where the metadata would be
+        let d = dir("linkmeta");
+        fs::create_dir_all(d.join("items")).unwrap();
+        symlink(d.join("nowhere"), d.join("meta.json")).unwrap();
+        assert!(Ledger::open(&d, id(), 0).is_err());
+        assert!(fs::symlink_metadata(d.join("meta.json"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+    }
+
+    #[test]
+    fn a_metadata_sync_failure_after_the_rename_restarts_from_the_surviving_file() {
+        let d = dir("metasync");
+        let mut l = Ledger::open(&d, id(), 0).unwrap();
+        l.sync_dir = |_| Err(std::io::Error::other("injected directory sync failure"));
+        assert!(l.set_boundary(4).is_err(), "the failure is reported");
+        assert_eq!(l.boundary(), 0, "the old value is put back in memory");
+        drop(l);
+        // the new file is on disk, so a restart continues from it; it never skips what was staged before
+        assert_eq!(Ledger::open(&d, id(), 0).unwrap().boundary(), 4);
     }
 }
