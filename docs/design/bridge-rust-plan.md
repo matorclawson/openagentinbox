@@ -65,8 +65,9 @@ state directory refused; wrong origin refused. Real-daemon drills: the asserting
 ## Switching implementations: what is proven and what is not (revised 21 Dec 2026)
 
 Evidence is maintainer evidence on the Mac mini against the Go daemon. It is not an independent gate. The receipts below
-are the ones that bind their pins inside the receipt: `sw-7` and `sw-10` print the Rust source commit and tree, build the
-Rust binary themselves from that clean commit with `cargo build --release --locked` and print its full SHA-256, and print the
+are the ones that bind their pins inside the receipt: `sw-12` and `sw-11` (the `sw-7` and `sw-10` drills rebuilt) print the Rust source commit and tree, build the
+Rust binary themselves from that clean commit with `cargo build --release --locked` under `pipefail` into a fresh target
+directory, keep the full build log (its SHA-256 is printed) and print the binary's full SHA-256, and print the
 Go source commit and tree. Earlier receipts are kept and are weaker, as stated in the last table.
 
 | Switch | Evidence |
@@ -105,5 +106,6 @@ Receipts kept and what is weaker in them: `sw-2` prints a truncated Rust digest 
 binary, commit and worktree as separate inputs and so asserts the build relationship, and its directory comparison leaves out
 the lock file bytes and the work directory and truncates its digests; `sw-6` states nine kills without per-round evidence and
 in a run that finished its work early (the same script with a short transport showed only 3 of 9 kills with work in flight).
-`rs86-*`, `bridge-d2`, `d4`, `d7` print the source commit and tree but not a build binding. `sw-7` and `sw-10` replace `sw-5`
-and `sw-6`; `sw-2` has no replacement yet.
+`rs86-*`, `bridge-d2`, `d4`, `d7` print the source commit and tree but not a build binding. `sw-12` and `sw-11` replace `sw-5`
+and `sw-6` (and the earlier `sw-7` and `sw-10`, whose build step could mask a failed build and copy a stale binary from a
+reused target directory); `sw-2` has no replacement yet.
