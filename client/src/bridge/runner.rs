@@ -6,9 +6,10 @@ use super::ledger::{Identity, Item, Ledger, Reply, DEAD, POSTED, READY, STAGED};
 use super::transport::{self, Cancel, Envelope, Refused};
 use crate::{Error, Result};
 use sha2::{Digest, Sha256};
+use std::collections::VecDeque;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
-use std::sync::{Condvar, Mutex};
+use std::sync::Mutex;
 use std::time::Duration;
 
 /// One inbox listing entry.
@@ -67,37 +68,9 @@ pub struct Bridge<'a> {
     pub max_concurrent: usize,
     pub max_attempts: i64,
     pub cancel: &'a Cancel,
+    /// How many workers the last `pass` started (at most `max_concurrent`, however many threads were pending).
+    pub workers_started: std::sync::atomic::AtomicUsize,
     pub log: &'a (dyn Fn(&str) + Sync),
-}
-
-/// A counting semaphore whose wait ends when the bridge is cancelled.
-struct Slots {
-    free: Mutex<usize>,
-    cv: Condvar,
-}
-
-impl Slots {
-    fn take(&self, cancel: &Cancel) -> bool {
-        let mut n = self.free.lock().unwrap();
-        loop {
-            if cancel.load(Ordering::Relaxed) {
-                return false;
-            }
-            if *n > 0 {
-                *n -= 1;
-                return true;
-            }
-            n = self
-                .cv
-                .wait_timeout(n, Duration::from_millis(20))
-                .unwrap()
-                .0;
-        }
-    }
-    fn give(&self) {
-        *self.free.lock().unwrap() += 1;
-        self.cv.notify_one();
-    }
 }
 
 fn cancelled() -> Error {
@@ -210,31 +183,45 @@ impl Bridge<'_> {
             }
             threads.entry(it.thread.clone()).or_default().push(it);
         }
-        let slots = Slots {
-            free: Mutex::new(self.max_concurrent.max(1)),
-            cv: Condvar::new(),
-        };
+        // A bounded pool: at most `max_concurrent` workers, each taking whole threads from the queue, so the number of
+        // OS threads and of transport runs is the limit however many threads are pending.
+        let queue: Mutex<VecDeque<Vec<Item>>> = Mutex::new(
+            order
+                .into_iter()
+                .filter_map(|t| threads.remove(&t))
+                .collect(),
+        );
+        let workers = self.max_concurrent.max(1).min(queue.lock().unwrap().len());
+        self.workers_started.store(workers, Ordering::Relaxed);
         let result: Mutex<(bool, Option<Error>)> = Mutex::new((false, None));
         std::thread::scope(|sc| {
-            for t in order {
-                let list = threads.remove(&t).unwrap_or_default();
-                let (slots, result) = (&slots, &result);
+            for _ in 0..workers {
+                let (queue, result) = (&queue, &result);
                 sc.spawn(move || {
-                    for mut it in list {
-                        let r = self.step(&mut it, slots);
-                        let mut g = result.lock().unwrap();
-                        let (moved, err) = match r {
-                            Ok(m) => (m, None),
-                            Err((m, e)) => (m, Some(e)),
-                        };
-                        g.0 |= moved;
-                        let failed = err.is_some();
-                        if g.1.is_none() {
-                            g.1 = err;
-                        }
-                        drop(g);
-                        if failed || (it.state != POSTED && it.state != DEAD) {
-                            return; // this thread waits on its oldest message
+                    loop {
+                        // the lock is released at the end of this statement, not held while the thread is worked
+                        let next = queue.lock().unwrap().pop_front();
+                        let Some(list) = next else { break };
+                        for mut it in list {
+                            let r = if self.cancel.load(Ordering::Relaxed) {
+                                Err((false, cancelled()))
+                            } else {
+                                self.step(&mut it)
+                            };
+                            let (moved, err) = match r {
+                                Ok(m) => (m, None),
+                                Err((m, e)) => (m, Some(e)),
+                            };
+                            let mut g = result.lock().unwrap();
+                            g.0 |= moved;
+                            let failed = err.is_some();
+                            if g.1.is_none() {
+                                g.1 = err;
+                            }
+                            drop(g);
+                            if failed || (it.state != POSTED && it.state != DEAD) {
+                                break; // this thread waits on its oldest message
+                            }
                         }
                     }
                 });
@@ -251,7 +238,7 @@ impl Bridge<'_> {
     }
 
     /// Takes one item as far as it goes in this pass: (moved, nothing) or (moved, the error).
-    fn step(&self, it: &mut Item, slots: &Slots) -> std::result::Result<bool, (bool, Error)> {
+    fn step(&self, it: &mut Item) -> std::result::Result<bool, (bool, Error)> {
         let mut moved = false;
         if it.state == STAGED {
             moved = true;
@@ -261,12 +248,7 @@ impl Bridge<'_> {
                     .map(|_| true)
                     .map_err(|e| (true, e));
             }
-            if !slots.take(self.cancel) {
-                return Err((false, cancelled()));
-            }
-            let r = self.run_transport(it);
-            slots.give();
-            r.map_err(|e| (true, e))?;
+            self.run_transport(it).map_err(|e| (true, e))?;
             if it.state != READY {
                 return Ok(true);
             }
@@ -320,7 +302,11 @@ impl Bridge<'_> {
             self.cancel,
         );
         if self.cancel.load(Ordering::Relaxed) {
-            return Err(cancelled()); // shutdown: the run is not a failure of the message
+            // Shutdown asked for by this process: the run was cut short by the bridge, not by the message, so it does not
+            // use up an attempt. (A crash or kill -9 cannot do this and leaves the attempt counted, on purpose.)
+            it.attempts -= 1;
+            self.ledger().save(it)?;
+            return Err(cancelled());
         }
         let parsed = out
             .map_err(|e| Refused::Other(e.to_string()))
@@ -550,6 +536,7 @@ echo "end $id" >> {log}"#,
                 max_concurrent,
                 max_attempts,
                 cancel: &self.cancel,
+                workers_started: Default::default(),
                 log: &LOG,
             }
         }
@@ -837,5 +824,78 @@ echo "end $id" >> {log}"#,
             (STAGED, 0, "")
         );
         assert!(starts(&r.d).is_empty());
+    }
+
+    #[test]
+    fn an_in_flight_cancellation_does_not_use_up_an_attempt_and_the_restart_runs_it() {
+        let r = Rig::new("inflight");
+        let id = r.src.add("T1", "sparring");
+        {
+            let b = r.bridge(open(&r.d.join("state"), 0), script(&r.d, "sleep 30"), 1, 1);
+            b.scan().unwrap();
+            let (cancel, d) = (&r.cancel, r.d.clone());
+            let start = std::time::Instant::now();
+            let (_, err) = std::thread::scope(|sc| {
+                sc.spawn(move || {
+                    // cancel once the transport is really running
+                    while starts(&d).is_empty() {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    cancel.store(true, Ordering::Relaxed);
+                });
+                b.pass()
+            });
+            assert!(err.unwrap().to_string().contains("cancelled"));
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "the run was not cut short"
+            );
+            let it = r.state_of(&b, &id);
+            assert_eq!(
+                (it.state.as_str(), it.attempts, it.last_error.as_str()),
+                (STAGED, 0, ""),
+                "{it:?}"
+            );
+        }
+        // the restart, with only one attempt allowed: it must run, not be dead-lettered as out of attempts
+        r.cancel.store(false, Ordering::Relaxed);
+        let b = r.bridge(open(&r.d.join("state"), 0), script(&r.d, ""), 1, 1);
+        b.scan().unwrap();
+        b.pass();
+        assert_eq!(r.state_of(&b, &id).state, POSTED);
+        assert_eq!(r.post.messages(), 1);
+    }
+
+    #[test]
+    fn many_pending_threads_use_a_bounded_pool_and_all_finish() {
+        let r = Rig::new("many");
+        for n in 0..300 {
+            r.src.add(&format!("T{n}"), "sparring");
+        }
+        let b = r.bridge(open(&r.d.join("state"), 0), script(&r.d, ""), 3, 3);
+        assert_eq!(b.scan().unwrap(), 300);
+        let (moved, err) = b.pass();
+        assert_eq!(
+            b.workers_started.load(Ordering::Relaxed),
+            3,
+            "one worker per slot, not one per pending thread"
+        );
+        assert!(moved && err.is_none(), "{err:?}");
+        assert_eq!(r.post.messages(), 300);
+        let (mut cur, mut hi) = (0i32, 0i32);
+        for l in runs(&r.d) {
+            cur += if l.starts_with("start ") {
+                1
+            } else if l.starts_with("end ") {
+                -1
+            } else {
+                0
+            };
+            hi = hi.max(cur);
+        }
+        assert!(
+            (2..=3).contains(&hi),
+            "{hi} runs at once, the pool has 3 workers and 300 threads"
+        );
     }
 }

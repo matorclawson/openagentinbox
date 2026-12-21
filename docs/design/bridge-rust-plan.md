@@ -51,3 +51,9 @@ state directory refused; wrong origin refused. Real-daemon drills: the asserting
 - A transport must read its whole stdin. That is a contract, not a check: the bridge fails the attempt when writing the envelope
   fails (Go ignores that), but a small envelope that fits the pipe before a zero-exit child closes stdin unread cannot be told
   from one that was read. There is no acknowledgement protocol; nothing here claims one.
+- Concurrency: `pass` runs a pool of at most `max_concurrent` workers that take whole threads from a queue; the number of OS
+  threads and of transport runs is bounded by the limit however many threads are pending.
+- Attempts: the attempt is counted and saved before the run, so a crash or `kill -9` leaves it counted (visible in the ledger).
+  A cancellation requested by the bridge's own shutdown puts the attempt back, so a clean stop never uses up the last retry.
+- Pipe reads: an error reading the transport's output fails the run (an interrupted read is retried); it is never taken for
+  the end of the output.

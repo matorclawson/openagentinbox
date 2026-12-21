@@ -47,11 +47,13 @@ impl Envelope {
 }
 
 /// Keeps at most `max` bytes and reads on to the end, so a child that keeps writing is never blocked on a full pipe.
-fn drain(mut r: impl Read, max: usize) -> (Vec<u8>, bool) {
+fn drain(mut r: impl Read, max: usize) -> std::io::Result<(Vec<u8>, bool)> {
     let (mut kept, mut over, mut buf) = (Vec::new(), false, [0u8; 8192]);
     loop {
         match r.read(&mut buf) {
-            Ok(0) | Err(_) => return (kept, over),
+            Ok(0) => return Ok((kept, over)),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e), // not the end of the output: a truncated answer must not look complete
             Ok(n) => {
                 let room = max.saturating_sub(kept.len());
                 if n > room {
@@ -164,8 +166,14 @@ fn run_with(
     };
     group.kill(); // anything the command left behind
     let wrote = writer.join().map_err(|_| "stdin writer failed")?;
-    let (stdout, over) = out.join().map_err(|_| "stdout reader failed")?;
-    let (stderr, _) = err.join().map_err(|_| "stderr reader failed")?;
+    let (stdout, over) = out
+        .join()
+        .map_err(|_| "stdout reader panicked")?
+        .map_err(|e| format!("reading the transport's stdout failed: {e}"))?;
+    let (stderr, _) = err
+        .join()
+        .map_err(|_| "stderr reader panicked")?
+        .map_err(|e| format!("reading the transport's stderr failed: {e}"))?;
     if !status.success() {
         let tail: String = String::from_utf8_lossy(&stderr).chars().take(200).collect();
         return Err(format!("transport failed: {status}: {tail}").into());
@@ -556,6 +564,53 @@ mod tests {
         assert_eq!(
             run(&sh("cat >/dev/null; printf '{}'"), &work(), &big, T).unwrap(),
             b"{}"
+        );
+    }
+
+    /// A reader that yields scripted results, to inject failures the OS rarely gives.
+    struct Script(std::collections::VecDeque<std::io::Result<Vec<u8>>>);
+    impl Read for Script {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            match self.0.pop_front() {
+                None => Ok(0),
+                Some(Err(e)) => Err(e),
+                Some(Ok(b)) => {
+                    buf[..b.len()].copy_from_slice(&b);
+                    Ok(b.len())
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_read_error_is_not_the_end_of_the_output_but_an_interruption_is_retried() {
+        let broken = Script(
+            [
+                Ok(b"{\"reply_to\":\"m1\"".to_vec()),
+                Err(std::io::Error::other("input/output error")),
+            ]
+            .into(),
+        );
+        assert!(
+            drain(broken, 1024).is_err(),
+            "a valid-looking prefix followed by a read error was returned as complete"
+        );
+        let interrupted = Script(
+            [
+                Err(std::io::ErrorKind::Interrupted.into()),
+                Ok(b"abc".to_vec()),
+                Err(std::io::ErrorKind::Interrupted.into()),
+                Ok(b"def".to_vec()),
+            ]
+            .into(),
+        );
+        assert_eq!(
+            drain(interrupted, 1024).unwrap(),
+            (b"abcdef".to_vec(), false)
+        );
+        assert_eq!(
+            drain(Script([Ok(vec![b'x'; 10])].into()), 4).unwrap(),
+            (b"xxxx".to_vec(), true)
         );
     }
 }
