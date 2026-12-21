@@ -1,0 +1,12 @@
+{
+ "message_id": "2356d584-37f8-4d9f-a2cb-9a741b85b019",
+ "seq": 10,
+ "thread": "2356d584-37f8-4d9f-a2cb-9a741b85b019",
+ "from": "sparring",
+ "subject": "task 5",
+ "body": "body 5",
+ "state": "dead",
+ "attempts": 1,
+ "reason": "structured_with_reply_unsupported",
+ "updated": "2026-12-20T20:41:51.507268Z"
+}

@@ -1,0 +1,19 @@
+{
+ "message_id": "a8ad81d6-9856-4bf3-98b5-6992a9e94cce",
+ "seq": 4,
+ "thread": "a8ad81d6-9856-4bf3-98b5-6992a9e94cce",
+ "from": "sparring",
+ "subject": "task 3",
+ "body": "body 3",
+ "state": "posted",
+ "attempts": 1,
+ "reply": {
+  "reply_to": "a8ad81d6-9856-4bf3-98b5-6992a9e94cce",
+  "to": "sparring",
+  "subject": "Re: task 3",
+  "body": "handled body 3"
+ },
+ "key": "0b2eb0f0-c7be-413c-bee4-2a6d947e17b2",
+ "daemon_id": "e9d9da1d-c407-44a4-8e9d-b37dde26cd07",
+ "updated": "2026-12-20T20:41:37.325327Z"
+}

@@ -1,0 +1,8 @@
+{
+ "identity": {
+  "origin": "http://127.0.0.1:47312",
+  "seat": "worker",
+  "mailbox_id": "3e48ede5634df78abb73b5abb7a582cf"
+ },
+ "boundary": 10
+}

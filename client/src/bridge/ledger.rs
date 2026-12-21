@@ -918,4 +918,63 @@ mod tests {
             .file_type()
             .is_symlink());
     }
+
+    /// Copies the checked-in state directory written by the Go bridge (from a real drill) into a fresh one.
+    fn copy_fixture(name: &str, from: &str) -> PathBuf {
+        let d = dir(name);
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join(from);
+        fs::create_dir_all(d.join("items")).unwrap();
+        fs::copy(src.join("meta.json"), d.join("meta.json")).unwrap();
+        for e in fs::read_dir(src.join("items")).unwrap() {
+            let e = e.unwrap();
+            fs::copy(e.path(), d.join("items").join(e.file_name())).unwrap();
+        }
+        d
+    }
+
+    #[test]
+    fn a_state_directory_written_by_the_go_bridge_opens_lists_and_round_trips() {
+        let d = copy_fixture("gostate", "testdata/go-written-state");
+        // the identity is the one recorded in the Go-written metadata
+        let meta = fs::read(d.join("meta.json")).unwrap();
+        let (identity, boundary) = Ledger::decode_meta(&meta).expect("the Go metadata decodes");
+        let mut l = reopen(&d, identity.clone(), 0).unwrap();
+        assert_eq!(l.boundary(), boundary);
+        let items = l.list().unwrap();
+        let states: Vec<&str> = items.iter().map(|i| i.state.as_str()).collect();
+        assert_eq!(
+            states.iter().filter(|s| **s == POSTED).count(),
+            4,
+            "{states:?}"
+        );
+        assert_eq!(
+            states.iter().filter(|s| **s == DEAD).count(),
+            1,
+            "{states:?}"
+        );
+        assert!(items
+            .iter()
+            .filter(|i| i.state == POSTED)
+            .all(|i| i.reply.is_some() && !i.key.is_empty() && !i.daemon_id.is_empty()));
+        assert!(items
+            .iter()
+            .filter(|i| i.state == DEAD)
+            .all(|i| !i.reason.is_empty()));
+        // a re-delivered message is not staged again, and a Go item survives a Rust write unchanged in meaning
+        assert!(!l.stage(items[0].clone()).unwrap());
+        let mut again = items[0].clone();
+        l.save(&mut again).unwrap();
+        assert_eq!(
+            l.get(&again.message_id).unwrap().unwrap().reply,
+            items[0].reply
+        );
+        // and another identity is refused as it is for a Rust-written directory
+        drop(l);
+        let mut other = identity;
+        other.mailbox_id = "another".into();
+        assert!(is(
+            &Ledger::open(&d, other, 0).err().unwrap(),
+            Refusal::Identity
+        ));
+    }
 }
