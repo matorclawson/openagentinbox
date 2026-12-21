@@ -41,7 +41,20 @@ pub enum PostError {
     Refused(String),
     /// Anything else: the outcome is unknown and the same request goes again with the same key.
     Unknown(String),
+    /// The credential no longer works, which no message can fix: like an unknown outcome for the message (it is kept
+    /// and retried), but the bridge stops.
+    Auth(String),
 }
+
+/// The daemon refused the seat's credential.
+#[derive(Debug)]
+pub struct AuthRefused(pub String);
+impl std::fmt::Display for AuthRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "the daemon refused the seat's credential: {}", self.0)
+    }
+}
+impl std::error::Error for AuthRefused {}
 
 pub trait Poster: Sync {
     fn post(&self, r: &Reply, key: &str) -> std::result::Result<String, PostError>;
@@ -268,10 +281,19 @@ impl Bridge<'_> {
                 Err(PostError::Refused(why)) => {
                     return self.dead(it, why).map(|_| true).map_err(|e| (true, e))
                 }
-                Err(PostError::Unknown(why)) => {
+                Err(e @ (PostError::Unknown(_) | PostError::Auth(_))) => {
+                    let (why, auth) = match e {
+                        PostError::Auth(w) => (w, true),
+                        PostError::Unknown(w) | PostError::Refused(w) => (w, false),
+                    };
                     it.last_error = why.clone(); // the same bytes and key go again
                     self.ledger().save(it).map_err(|e| (true, e))?;
-                    return Err((true, why.into()));
+                    let err: Error = if auth {
+                        Box::new(AuthRefused(why))
+                    } else {
+                        why.into()
+                    };
+                    return Err((true, err));
                 }
             }
         }
@@ -838,7 +860,9 @@ echo "end $id" >> {log}"#,
             let (_, err) = std::thread::scope(|sc| {
                 sc.spawn(move || {
                     // cancel once the transport is really running
-                    while starts(&d).is_empty() {
+                    // bounded: if the transport never starts the test fails by its own assertions, not by hanging
+                    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+                    while starts(&d).is_empty() && std::time::Instant::now() < deadline {
                         std::thread::sleep(Duration::from_millis(10));
                     }
                     cancel.store(true, Ordering::Relaxed);

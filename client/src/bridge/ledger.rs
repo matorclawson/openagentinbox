@@ -1,7 +1,9 @@
 //! The private state of one bridge process: one file per staged message and one metadata file, written atomically
 //! and durably, under an exclusive directory lock.
 
-use crate::{files, json, Error, Result};
+#[cfg(test)]
+use crate::Error;
+use crate::{files, json, Result};
 use std::fs::{self, File, OpenOptions};
 use std::io::Read;
 use std::os::unix::fs::OpenOptionsExt;
@@ -69,7 +71,8 @@ impl std::fmt::Display for Refusal {
 }
 impl std::error::Error for Refusal {}
 
-/// Whether `e` is the given refusal.
+/// Whether `e` is the given refusal (used by the tests).
+#[cfg(test)]
 pub fn is(e: &Error, r: Refusal) -> bool {
     e.downcast_ref::<Refusal>() == Some(&r)
 }
@@ -436,7 +439,7 @@ fn refuse_irregular(path: &Path) -> Result<bool> {
     }
 }
 
-fn now() -> String {
+pub fn now() -> String {
     let d = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();

@@ -42,9 +42,10 @@ pub struct Stop {
 }
 
 const VERSION: &str = include_str!("../../VERSION");
-const USAGE: &str = "openagentinbox-client [--seat NAME] mcp | whoami | authorization | onboard ORIGIN [--watch|--install-worker] | verify ORIGIN CURRENT_NAME [MAILBOX_ID] | use-name ORIGIN CURRENT_NAME MAILBOX_ID | bind ORIGIN --token-stdin | login ORIGIN | status ORIGIN | tickets ORIGIN DIRECTORY | join ORIGIN NAME [--ticket-stdin] | admin archive|unarchive ORIGIN NAME... [--dry-run] | host-info ORIGIN | handshake ORIGIN DIRECTORY | inbox|sent [BEFORE] | threads inbox|sent [BEFORE] | thread ROOT [BEFORE] | read ID | email-original ID | email-file TO SUBJECT BODY FILE [UUID] | send TO SUBJECT BODY [UUID] | request|urgent TO SUBJECT BODY [UUID] | reply ID TO SUBJECT BODY [UUID] | receipt ID | alerts | mail-counts | request-action accept|defer|resolve|decline ID [RFC3339] | watch | notify help | notify supervise [status] CONFIG";
+const USAGE: &str = "openagentinbox-client [--seat NAME] mcp | whoami | authorization | onboard ORIGIN [--watch|--install-worker] | verify ORIGIN CURRENT_NAME [MAILBOX_ID] | use-name ORIGIN CURRENT_NAME MAILBOX_ID | bind ORIGIN --token-stdin | login ORIGIN | status ORIGIN | tickets ORIGIN DIRECTORY | join ORIGIN NAME [--ticket-stdin] | admin archive|unarchive ORIGIN NAME... [--dry-run] | host-info ORIGIN | handshake ORIGIN DIRECTORY | inbox|sent [BEFORE] | threads inbox|sent [BEFORE] | thread ROOT [BEFORE] | read ID | email-original ID | email-file TO SUBJECT BODY FILE [UUID] | send TO SUBJECT BODY [UUID] | request|urgent TO SUBJECT BODY [UUID] | reply ID TO SUBJECT BODY [UUID] | receipt ID | alerts | mail-counts | request-action accept|defer|resolve|decline ID [RFC3339] | watch | bridge --origin ORIGIN --transport-cmd CMD --state-dir DIR [--max-concurrent N] [--max-attempts N] [--timeout D] | notify help | notify supervise [status] CONFIG";
 const NOT_PORTED: &str = "this command is not ported yet; use the Go client";
 const SEAT_COMMANDS: &[&str] = &[
+    "bridge",
     "mcp",
     "mail-counts",
     "sent",
@@ -366,6 +367,9 @@ fn run(arguments: Vec<OsString>, stop: &Stop) -> Result<()> {
     let mut p = files::read_profile(&path)?;
     if !seat.is_empty() && p.name != seat {
         return Err("profile name differs from selected seat".into());
+    }
+    if command == "bridge" {
+        return bridge::run(&p, a, stop);
     }
     if command == "notify" {
         // None: no such form of notify.
