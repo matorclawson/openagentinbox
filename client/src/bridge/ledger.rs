@@ -818,4 +818,66 @@ mod tests {
             .file_type()
             .is_symlink());
     }
+    // Proposed fail-closed policy: ambiguous metadata must not choose different
+    // identity or boundary values in different implementations.
+    fn review_ambiguous_metadata(name: &str, raw: &str) {
+        let d = dir(name);
+        drop(Ledger::open(&d, id(), 0).unwrap());
+        fs::write(d.join("meta.json"), raw).unwrap();
+        let result = Ledger::open(&d, id(), 0);
+        assert!(result.is_err(), "ambiguous metadata accepted: {raw}");
+        assert_eq!(fs::read(d.join("meta.json")).unwrap(), raw.as_bytes());
+    }
+
+    #[test]
+    fn review_duplicate_boundary_is_refused_without_rewrite() {
+        review_ambiguous_metadata("review-duplicate-boundary", r#"{"identity":{"origin":"http://127.0.0.1:1","seat":"worker","mailbox_id":"m1"},"boundary":1,"BOUNDARY":99}"#);
+    }
+
+    #[test]
+    fn review_duplicate_identity_is_refused_without_rewrite() {
+        review_ambiguous_metadata("review-duplicate-identity", r#"{"identity":{"origin":"http://127.0.0.1:1","seat":"worker","mailbox_id":"m1"},"IDENTITY":{"origin":"http://127.0.0.1:1","seat":"worker","mailbox_id":"other"},"boundary":1}"#);
+    }
+
+
+    #[test]
+    fn review_missing_metadata_with_dangling_item_fails_closed() {
+        use std::os::unix::fs::symlink;
+        let d = dir("review-dangling-item");
+        drop(Ledger::open(&d, id(), 0).unwrap());
+        symlink("missing-target", d.join("items/m1.json")).unwrap();
+        fs::remove_file(d.join("meta.json")).unwrap();
+        let result = Ledger::open(&d, id(), 99);
+        assert!(result.is_err(), "dangling item must not permit reinitialization");
+        assert!(!d.join("meta.json").exists(), "metadata was recreated");
+    }
+
+
+    #[test]
+    fn review_direct_save_refuses_irregular_destination() {
+        use std::os::unix::fs::symlink;
+        let d = dir("review-save-link");
+        let mut ledger = Ledger::open(&d, id(), 0).unwrap();
+        let path = ledger.path("m1");
+        symlink("missing-target", &path).unwrap();
+        let mut entry = item(1);
+        entry.state = STAGED.into();
+        assert!(ledger.save(&mut entry).is_err(), "direct save replaced a state link");
+        assert!(fs::symlink_metadata(&path).unwrap().file_type().is_symlink());
+    }
+
+
+    #[test]
+    fn review_boundary_update_refuses_irregular_metadata_path() {
+        use std::os::unix::fs::symlink;
+        let d = dir("review-boundary-link");
+        let mut ledger = Ledger::open(&d, id(), 0).unwrap();
+        let path = d.join("meta.json");
+        fs::remove_file(&path).unwrap();
+        symlink("missing-target", &path).unwrap();
+        assert!(ledger.set_boundary(5).is_err(), "boundary update replaced a metadata link");
+        assert_eq!(ledger.boundary(), 0, "failed update must retain the boundary");
+        assert!(fs::symlink_metadata(&path).unwrap().file_type().is_symlink());
+    }
+
 }
