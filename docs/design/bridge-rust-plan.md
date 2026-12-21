@@ -65,7 +65,7 @@ state directory refused; wrong origin refused. Real-daemon drills: the asserting
 ## Switching implementations: what is proven and what is not (revised 21 Dec 2026)
 
 Evidence is maintainer evidence on the Mac mini against the Go daemon. It is not an independent gate. The receipts below
-are the ones that bind their pins inside the receipt: `sw-15`, `sw-12` and `sw-11` (the `sw-2`, `sw-7` and `sw-10` drills rebuilt) print the Rust source commit and tree, build the
+are the ones that bind their pins inside the receipt: `sw-16`, `sw-18` and `sw-17` (the `sw-2`, `sw-7` and `sw-10` drills rebuilt; `sw-16` also asserts the proxy key equals the saved key and keeps each scenario's proxy log) print the Rust source commit and tree, build the
 Rust binary themselves from that clean commit with `cargo build --release --locked` under `pipefail` into a fresh target
 directory, keep the full build log (its SHA-256 is printed) and print the binary's full SHA-256, and print the
 Go source commit and tree. Earlier receipts are kept and are weaker, as stated in the last table.
@@ -77,7 +77,7 @@ Go source commit and tree. Earlier receipts are kept and are weaker, as stated i
 | Staged item at or below the boundary after a clean stop, recovered by the other implementation, both directions | posted once, one reply, transport started twice (`sw-7`) |
 | Crash before the boundary update (the saved boundary is below the staged item's seq; the metadata is set back by hand to model it), both directions | the item is not staged twice, is posted once and the boundary reaches it (`sw-7`) |
 | Last attempt across a switch (`--max-attempts 1`) | Go to Rust: Go kept the attempt counted, so Rust dead-letters the item as out of attempts, runs nothing, posts nothing. Rust to Go: Rust gave the attempt back, so Go runs it and posts it once (`sw-7`). This is a difference, not a feature: a Go-written state cannot say whether the stop was clean, and Rust treats a counted attempt as spent |
-| Item `ready` with an unknown post outcome: Go then Rust, Rust then Go, Go then Rust then Go, Rust then Go then Rust | same key and body on every attempt, one daemon id recorded, one reply, transport ran once (`sw-2`, weaker pins) |
+| Item `ready` with an unknown post outcome: Go then Rust, Rust then Go, Go then Rust then Go, Rust then Go then Rust | same key and body on every attempt, one daemon id recorded, one reply, transport ran once (`sw-16`) |
 | Nine SIGKILLs of a busy bridge with Go and Rust alternating on one state directory (30 tasks, 0.8 s each, 3 at a time) | for every kill the bridge was alive just before and ended by SIGKILL (wait status 137); 8 of 9 kills had a transport run in flight; all 30 posted, none dead, 30 distinct keys and daemon ids, 30 replies with 30 distinct subjects (`sw-10`) |
 | Rollback of the daemon store | the bridge stops and posts nothing, for each implementation separately (`bridge-d4`, `rs86-restore`, `rs-e35-restore`); queued staged work is not run (`Bridge::cycle`, Rust only) |
 
@@ -108,4 +108,6 @@ the lock file bytes and the work directory and truncates its digests; `sw-6` sta
 in a run that finished its work early (the same script with a short transport showed only 3 of 9 kills with work in flight).
 `rs86-*`, `bridge-d2`, `d4`, `d7` print the source commit and tree but not a build binding. `sw-12` and `sw-11` replace `sw-5`
 and `sw-6` (and the earlier `sw-7` and `sw-10`, whose build step could mask a failed build and copy a stale binary from a
-reused target directory); `sw-15` replaces `sw-2` and `sw-14` (the ready-state switch sequences, with the same pins and build binding as `sw-11` and `sw-12`, the proxy key asserted equal to the saved key, and each scenario's proxy log kept with its sha256).
+reused target directory); `sw-16` replaces `sw-2`, `sw-14` and `sw-15` (the ready-state switch sequences, with the same pins and build binding as `sw-11` and `sw-12`, the proxy key asserted equal to the saved key, and each scenario's proxy log kept with its sha256).
+
+Go source binding: `sw-16`, `sw-17` and `sw-18` refuse to start unless the Go worktree is clean, build the Go daemon and client with the build output kept (`go-build.log`, sha256 printed), check that the worktree head is unchanged and clean after the build, and print `vcs.revision` and `vcs.modified` from each Go binary. `sw-11`, `sw-12`, `sw-14` and `sw-15` printed the Go commit and tree and a dirty-file count but did not enforce it. The Go reference is frozen at `a1119d5`.
