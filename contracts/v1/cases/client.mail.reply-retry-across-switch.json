@@ -1,5 +1,5 @@
 {
-  "about": "A threaded reply retried across client implementations returns the same message; changed content under the key is refused and the sender sees one reply.",
+  "about": "A reply to the wrong recipient is refused without consuming its key; a valid threaded reply retried across client implementations returns the same ID and changed content is refused.",
   "server": "daemon",
   "steps": [
     {
@@ -26,6 +26,19 @@
           "credential": {
             "$any": true,
             "$save": "editor_token"
+          }
+        }
+      }
+    },
+    {
+      "api": "desk/agents",
+      "data": {
+        "name": "other"
+      },
+      "json": {
+        "$has": {
+          "credential": {
+            "$any": true
           }
         }
       }
@@ -68,6 +81,20 @@
           }
         }
       }
+    },
+    {
+      "run": [
+        "--seat",
+        "editor",
+        "reply",
+        "${parent}",
+        "other",
+        "Result",
+        "Done λ",
+        "22222222-2222-4333-8444-555555555555"
+      ],
+      "exit": 1,
+      "stdout": ""
     },
     {
       "run": [
