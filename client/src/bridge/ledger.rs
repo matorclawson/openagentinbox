@@ -782,4 +782,38 @@ mod tests {
         // the new file is on disk, so a restart continues from it; it never skips what was staged before
         assert_eq!(Ledger::open(&d, id(), 0).unwrap().boundary(), 4);
     }
+    // Proposed fail-closed policy: ambiguous metadata must not choose different
+    // identity or boundary values in different implementations.
+    fn review_ambiguous_metadata(name: &str, raw: &str) {
+        let d = dir(name);
+        drop(Ledger::open(&d, id(), 0).unwrap());
+        fs::write(d.join("meta.json"), raw).unwrap();
+        let result = Ledger::open(&d, id(), 0);
+        assert!(result.is_err(), "ambiguous metadata accepted: {raw}");
+        assert_eq!(fs::read(d.join("meta.json")).unwrap(), raw.as_bytes());
+    }
+
+    #[test]
+    fn review_duplicate_boundary_is_refused_without_rewrite() {
+        review_ambiguous_metadata("review-duplicate-boundary", r#"{"identity":{"origin":"http://127.0.0.1:1","seat":"worker","mailbox_id":"m1"},"boundary":1,"BOUNDARY":99}"#);
+    }
+
+    #[test]
+    fn review_duplicate_identity_is_refused_without_rewrite() {
+        review_ambiguous_metadata("review-duplicate-identity", r#"{"identity":{"origin":"http://127.0.0.1:1","seat":"worker","mailbox_id":"m1"},"IDENTITY":{"origin":"http://127.0.0.1:1","seat":"worker","mailbox_id":"other"},"boundary":1}"#);
+    }
+
+
+    #[test]
+    fn review_missing_metadata_with_dangling_item_fails_closed() {
+        use std::os::unix::fs::symlink;
+        let d = dir("review-dangling-item");
+        drop(Ledger::open(&d, id(), 0).unwrap());
+        symlink("missing-target", d.join("items/m1.json")).unwrap();
+        fs::remove_file(d.join("meta.json")).unwrap();
+        let result = Ledger::open(&d, id(), 99);
+        assert!(result.is_err(), "dangling item must not permit reinitialization");
+        assert!(!d.join("meta.json").exists(), "metadata was recreated");
+    }
+
 }
