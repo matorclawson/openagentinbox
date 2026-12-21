@@ -704,4 +704,17 @@ mod tests {
         review_ambiguous_metadata("review-duplicate-identity", r#"{"identity":{"origin":"http://127.0.0.1:1","seat":"worker","mailbox_id":"m1"},"IDENTITY":{"origin":"http://127.0.0.1:1","seat":"worker","mailbox_id":"other"},"boundary":1}"#);
     }
 
+
+    #[test]
+    fn review_missing_metadata_with_dangling_item_fails_closed() {
+        use std::os::unix::fs::symlink;
+        let d = dir("review-dangling-item");
+        drop(Ledger::open(&d, id(), 0).unwrap());
+        symlink("missing-target", d.join("items/m1.json")).unwrap();
+        fs::remove_file(d.join("meta.json")).unwrap();
+        let result = Ledger::open(&d, id(), 99);
+        assert!(result.is_err(), "dangling item must not permit reinitialization");
+        assert!(!d.join("meta.json").exists(), "metadata was recreated");
+    }
+
 }
