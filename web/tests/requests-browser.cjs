@@ -1,5 +1,5 @@
 // The owner's Activity page with stale and overdue requests, in a real browser against a disposable server:
-// the summary first, overdue requests grouped by seat and collapsed, and the one-click expire.
+// Summary, inbox filter, paging and expiry against live requests.
 // Screenshots (before the cleanup and after it) go to INBOX_SCREENSHOT_DIR when it is set.
 const { chromium } = require("playwright-core");
 const fs = require("node:fs"),
@@ -97,7 +97,7 @@ async function freePort() {
     const later = await api("send", { to: "fresh", subject: "Not yet due", body: "please", intent: "request", key: randomUUID() });
     if (later.status !== 200) throw Error("could not send the later request: " + JSON.stringify(later));
 
-    await page.goto(url + "/activity");
+    await page.goto(url + "/settings?tab=activity");
     const panel = page.getByRole("region", { name: "Requests" });
     await panel.waitFor();
     // The summary comes first and says what needs the owner and how many requests are stale.
@@ -106,21 +106,17 @@ async function freePort() {
     await summary.getByText(/3 stale/).waitFor();
     const order = await panel.evaluate(el => [...el.children].map(c => c.tagName + ":" + (c.getAttribute("role") || "")));
     if (order[0] !== "P:status") throw Error("the summary is not first: " + order.join(","));
-    // Overdue requests are grouped by seat with their age, and the groups start collapsed.
-    const worker = panel.locator("details", { hasText: "worker" }).first();
-    await worker.getByText(/2 overdue/).waitFor();
-    if (await worker.evaluate(el => el.open)) throw Error("a seat group starts open");
-    if (await page.getByRole("link", { name: "Review the plan" }).isVisible()) throw Error("a collapsed request is visible");
-    await worker.locator("summary").click();
-    await page.getByRole("link", { name: "Review the plan" }).waitFor();
-    await worker.getByText(/\d+ d old/).first().waitFor();
+    const table = panel.getByRole("table");
+    await table.getByRole("link", {name: "Review the plan"}).waitFor();
+    await panel.getByLabel("Inbox").selectOption("worker");
+    if (await table.getByRole("row").count() !== 3) throw Error("The inbox filter did not isolate the worker requests");
     if (shots) await page.screenshot({ path: path.join(shots, "activity-before-cleanup.png"), fullPage: true });
-    // One request resolved in one click.
-    await worker.getByRole("button", { name: "Resolve Review the plan" }).click();
+    await table.getByRole("button", {name: "Resolve Review the plan"}).click();
+    await panel.getByLabel("Inbox").selectOption("");
     await summary.getByText(/3 overdue/).waitFor();
     await summary.getByText(/2 stale/).waitFor();
     // The cleanup: expire every stale request, with a confirmation that says how many.
-    await panel.getByRole("button", { name: /Expire 2 stale requests/ }).click();
+    await panel.getByRole("button", { name: "Bulk expire stale requests" }).click();
     await panel.getByText(/This closes 2 requests/).waitFor();
     await panel.getByRole("button", { name: "Confirm", exact: true }).click();
     await summary.getByText(/1 overdue/).waitFor();
@@ -128,17 +124,32 @@ async function freePort() {
     await page.getByRole("link", { name: "Old question" }).waitFor({ state: "detached" });
     if (shots) await page.screenshot({ path: path.join(shots, "activity-after-cleanup.png"), fullPage: true });
     // The agent's button closes exactly the overdue requests it lists, after saying so.
-    const fresh = panel.locator("details", { hasText: "fresh" }).first();
-    await fresh.locator("summary").click();
-    await fresh.getByRole("button", { name: "Expire all 1 for fresh" }).click();
-    await fresh.getByText(/This closes the 1 overdue requests listed here for fresh/).waitFor();
-    await fresh.getByRole("button", { name: "Confirm", exact: true }).click();
+    await panel.getByLabel("Inbox").selectOption("fresh");
+    await panel.getByRole("button", {name: "Expire all 1 listed for fresh"}).click();
+    await panel.getByText(/This closes the 1 overdue requests listed for fresh/).waitFor();
+    await panel.getByRole("button", {name: "Confirm", exact: true}).click();
     await summary.getByText(/0 overdue/).waitFor();
     await summary.getByText(/1 pending/).waitFor();
     const check = new DatabaseSync(path.join(data, "console.sqlite"));
     const kept = check.prepare("SELECT state FROM mail_receipts WHERE id=?").get(later.body.id);
     check.close();
     if (kept.state !== "pending") throw Error("the request that was not overdue is " + kept.state);
+    const paginationIds = [];
+    for (let i = 0; i < 21; i++) {
+      const sent = await api("send", {to: "worker", subject: "Pagination fixture " + i, body: "please", intent: "request", key: randomUUID()});
+      if (sent.status !== 200) throw Error("Could not create pagination fixture");
+      paginationIds.push(sent.body.id);
+    }
+    const pagingStore = new DatabaseSync(path.join(data, "console.sqlite"));
+    const markOverdue = pagingStore.prepare("UPDATE mail_receipts SET due=?,escalated=? WHERE id=?");
+    paginationIds.forEach((id, index) => markOverdue.run(nowMs - day + index, nowMs - day + index, id));
+    pagingStore.close();
+    await page.reload();
+    const pages = panel.getByRole("navigation", {name: "Overdue request pages"});
+    await pages.getByText("Page 1 of 2").waitFor();
+    await pages.getByRole("button", {name: "Next"}).click();
+    await table.getByRole("link", {name: "Pagination fixture 20"}).waitFor();
+    if (await table.getByRole("row").count() !== 2) throw Error("The second page should contain one request");
     // Listener check-ins reach the open page without a reload, and a seat that stopped checking in turns Offline.
     const report = async (name, mode) => {
       const r = await fetch(url + "/api/agent/listener", { method: "POST", body: JSON.stringify({ mode }),
@@ -163,7 +174,7 @@ async function freePort() {
     // The listener-and-delivery lines stay on the page, and a mobile width does not overflow.
     await page.setViewportSize({ width: 390, height: 844 });
     if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw Error("the activity page overflows at 390 px");
-    console.log("PASS: Activity page summary, grouped collapsed overdue requests, resolve, expire with confirmation, live listener status");
+    console.log("PASS: Activity settings summary, filtered and paginated overdue requests, resolve, expire with confirmation, live listener status");
   } finally {
     try {
       if (browser) await browser.close();

@@ -2,6 +2,7 @@
 import type {Receipt} from "./onboarding-status";
 import { useEffect, useState } from "react";
 import { RequestsPanel, type OverdueRequest } from "./requests-panel";
+import type {InboxEntry} from "./workspace-nav";
 import { Confirm } from "./confirm";
 import { listenerStatus, snapshotExpiry } from "./listener-status";
 import { Activity, ArrowUpRight, Mail, Radio, UserRoundPlus, Users } from "lucide-react";
@@ -21,6 +22,7 @@ export type Live = {
   // name, code, expiry, network address, claimed machine, paired client
   pending: [string,string,number,string,string,string][];
   agents: [string,number,string][];
+  inboxes?: InboxEntry[];
   agent_mail_times?: [string,number,number][];
   activity: [string,string,number][];
   counters?: [string][];
@@ -100,7 +102,8 @@ export function Workspace({data,connection,review,openBox}:{data:Live|null;conne
    </div>):<p>No paired hosts reporting yet.</p>}
    {probeMessage&&<p role="alert">{probeMessage}</p>}
    <details><summary>Seat listener checks</summary>{data?.listeners?.map(([seat,at,mode])=><p key={seat}>{seat} · {listenerStatus(at,mode,data.now)} · {at?new Date(at).toLocaleTimeString():"—"}</p>)}</details>
-   <h2>Requests</h2><RequestsPanel overdue={data?.overdue??[]} total={data?.overdueTotal??0} open={data?.requests??[]} stale={data?.stale??0} batch={data?.staleBatch??0}/></section>
+   </section>
+   <section className="stream"><h2>Overdue requests</h2><RequestsPanel overdue={data?.overdue??[]} total={data?.overdueTotal??0} open={data?.requests??[]} stale={data?.stale??0} batch={data?.staleBatch??0}/></section>
    <details className="stream" open><summary>Recent activity</summary><ol>{feed.slice(0,5).map((v,i)=><li key={v.at+"-"+i}>{v.mail?<Mail size={16}/>:<Users size={16}/>}<div>{v.mail?<button onClick={()=>openBox(v.box)}>{v.title}</button>:<b>{v.title}</b>}<small>{v.detail}</small></div><time title={new Date(v.at).toLocaleString()}>{new Date(v.at).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}</time></li>)}</ol>{!feed.length&&<p>{data?"Activity will appear when someone joins or sends mail.":"Connecting to your workspace…"}</p>}</details>
  </section>
 }
