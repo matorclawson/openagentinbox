@@ -244,7 +244,7 @@ async function waitForFixture(url, instance, processError) {
     if(await page.getByRole("heading",{name:"Workspace activity"}).count()) throw Error("Activity leaked onto Agents");
     await page.getByRole("button",{name:"Settings",exact:true}).click();
     await page.getByRole("link",{name:"Activity & Overdue Requests",exact:true}).click();
-    await page.waitForURL("**/activity");
+    await page.waitForURL(/\/settings\?tab=activity$/);
     await page.reload();
     await page.getByRole("heading",{name:"Workspace activity"}).waitFor();
     await page.getByRole("button", {name:/Awaiting approval.*1/}).click();
