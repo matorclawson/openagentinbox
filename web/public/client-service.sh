@@ -23,6 +23,25 @@ else
  suffix=.service
 fi
 legacy_path="$definitions/$legacy$suffix"
+if [[ $action == start && -f $legacy_path ]]; then
+ if [[ -e $definitions/$label$suffix || -L $definitions/$label$suffix ]]; then
+   echo "Both watcher definitions exist. Resolve the duplicate definitions before migrating." >&2
+   exit 1
+ fi
+ if [[ $platform == Darwin ]]; then
+   [[ $(plutil -extract Label raw -o - "$legacy_path") == "$legacy" &&
+      $(plutil -extract ProgramArguments.0 raw -o - "$legacy_path") == "$HOME/.local/share/openagentinbox-client/$legacy" ]] || {
+     echo "Unexpected watcher definition at $legacy_path" >&2
+     exit 1
+   }
+ else
+   grep -Fxq "Description=OpenAgentInbox remote watcher" "$legacy_path" &&
+   grep -Fxq "ExecStart=\"%h/.local/share/openagentinbox-client/$legacy\"" "$legacy_path" || {
+     echo "Unexpected watcher definition at $legacy_path" >&2
+     exit 1
+   }
+ fi
+fi
 if [[ $action != start && ! -f $definitions/$label$suffix && -f $legacy_path ]]; then
  label=$legacy
 fi
@@ -88,11 +107,11 @@ UNIT
    legacy_enabled=0; legacy_active=0
    systemctl --user is-enabled --quiet "$legacy.service" && legacy_enabled=1
    systemctl --user is-active --quiet "$legacy.service" && legacy_active=1
-   systemctl --user disable --now "$legacy.service"
-   if ! mv -f "$unit.tmp" "$unit" || ! systemctl --user daemon-reload ||
+   if ! systemctl --user disable --now "$legacy.service" ||
+      ! mv -f "$unit.tmp" "$unit" || ! systemctl --user daemon-reload ||
       ! systemctl --user enable --now "$label.service"; then
      if [[ -f $unit ]]; then systemctl --user disable --now "$label.service"; fi
-     rm -f "$unit"
+     rm -f "$unit" "$unit.tmp"
      systemctl --user daemon-reload
      if (( legacy_enabled )); then systemctl --user enable "$legacy.service"; fi
      if (( legacy_active )); then systemctl --user start "$legacy.service"; fi

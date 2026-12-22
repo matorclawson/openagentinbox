@@ -16,11 +16,22 @@ if ! systemctl is-active --quiet "$service"; then
   service=$legacy_service
   systemctl is-active --quiet "$service"
 fi
+# wait_health URL NEEDLE [UNIT]: poll until the page contains NEEDLE. With a UNIT, give up
+# early when that unit is no longer active instead of waiting out the full two minutes.
+wait_health(){
+  local target=$1 needle=$2 unit=${3:-} i
+  for ((i=0;i<480;i++)); do
+    if curl -fsS --max-time 1 "$target" 2>/dev/null | grep -Fq "$needle"; then return 0; fi
+    if [[ -n $unit && $i -ge 8 ]] && ! systemctl is-active --quiet "$unit"; then return 1; fi
+    sleep 0.25
+  done
+  return 1
+}
 # Preserve the installed unit, including any local changes. systemd reads
 # drop-ins for the canonical name and its aliases.
 migrate_service(){
   [[ $service == "$legacy_service" ]] || return 0
-  local old="$unit_dir/$legacy_service" new="$unit_dir/$canonical_service" saved enabled=0 restart=${1:-no}
+  local old="$unit_dir/$legacy_service" new="$unit_dir/$canonical_service" saved enabled=0 restart=${1:-no} started=0
   [[ -f $old && ! -L $old && ! -e $new && ! -L $new ]] || return 1
   saved=$(mktemp "$unit_dir/.openagentinbox.XXXXXXXX") || return
   if ! cp -p "$old" "$saved"; then rm -f "$saved"; return 1; fi
@@ -29,17 +40,22 @@ migrate_service(){
      printf '\n[Install]\nAlias=%s\n' "$legacy_service" >> "$new" &&
      link_legacy_unit "$canonical_service" && systemctl daemon-reload &&
      { (( ! enabled )) || systemctl enable "$canonical_service"; } &&
-     { [[ $restart == no ]] || systemctl start "$canonical_service"; }; then
+     { [[ $restart == no ]] || { started=1; systemctl start "$canonical_service" &&
+       wait_health "$health" "\"version\":\"$version\"" "$canonical_service"; }; }; then
     rm -f "$saved"
     service=$canonical_service
     return 0
   fi
-  if [[ $restart == yes ]]; then systemctl stop "$canonical_service"; fi
+  if (( started )) && ! systemctl stop "$canonical_service"; then
+    echo "Could not stop $canonical_service. The saved legacy unit is at $saved." >&2
+    return 2
+  fi
   systemctl disable "$canonical_service" || true
-  rm -f "$new"
-  mv -Tf "$saved" "$old"
-  systemctl daemon-reload
-  if (( enabled )); then systemctl enable "$service"; fi
+  if ! rm -f "$new" || ! mv -Tf "$saved" "$old" || ! systemctl daemon-reload ||
+     { (( enabled )) && ! systemctl enable "$service"; }; then
+    echo "Could not restore $legacy_service. Inspect $old and $saved." >&2
+    return 2
+  fi
   return 1
 }
 old=$(curl -fsS --max-time 3 "$health")
@@ -47,7 +63,11 @@ case "$old" in
   *'"version":"0.14.0"'*)
     if [[ $service == "$legacy_service" ]]; then
       systemctl stop "$service"
-      if ! migrate_service yes; then systemctl start "$service"; exit 1; fi
+      migrate_service yes || {
+        status=$?
+        if (( status == 1 )); then systemctl start "$service"; fi
+        exit "$status"
+      }
     fi
     echo '0.14.0 is already serving.'
     exit 0;;
@@ -106,17 +126,6 @@ cleanup(){
 trap cleanup EXIT
 runuser -u openagentinbox -- env -i PATH=/usr/bin:/bin HOME="$probe" INBOX_DATA="$probe" INBOX_PORT="$port" INBOX_DEPLOY_INSTANCE="$instance" "$release/openagentinboxd" serve >"$plog/log" 2>&1 9>&- &
 pid=$!
-# wait_health URL NEEDLE [UNIT]: poll until the page contains NEEDLE. With a UNIT, give up
-# early when that unit is no longer active instead of waiting out the full two minutes.
-wait_health(){
-  local target=$1 needle=$2 unit=${3:-} i
-  for ((i=0;i<480;i++)); do
-    if curl -fsS --max-time 1 "$target" 2>/dev/null | grep -Fq "$needle"; then return 0; fi
-    if [[ -n $unit && $i -ge 8 ]] && ! systemctl is-active --quiet "$unit"; then return 1; fi
-    sleep 0.25
-  done
-  return 1
-}
 wait_health "http://127.0.0.1:$port/api/health" "$instance" &&
 curl -fsS --max-time 3 "http://127.0.0.1:$port/api/health" | grep -Fq '"version":"0.14.0"' &&
 curl -fsS --max-time 3 -o /dev/null "http://127.0.0.1:$port/inboxes/operator" || {
@@ -287,7 +296,12 @@ systemd-run --quiet --unit="$check" --collect --property=User=openagentinbox --p
 wait_health "http://127.0.0.1:$cport/api/health" "$cinstance" "$check" &&
 curl -fsS --max-time 3 "http://127.0.0.1:$cport/api/health" | grep -Fq '"version":"0.14.0"' || rollback
 confirm_stopped "$check" || rollback
-migrate_service || rollback
+migrate_service || {
+  status=$?
+  if (( status == 1 )); then rollback; fi
+  echo "Service migration could not restore the legacy unit. The pre-upgrade copy is $snap." >&2
+  exit "$status"
+}
 activate "$release"
 # Once the installer has attempted to start the service on the public port, the candidate may have accepted
 # writes that a restored copy would lose, and no check of the store can rule that out. So a

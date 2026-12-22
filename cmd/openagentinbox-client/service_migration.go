@@ -39,10 +39,12 @@ func migrateUserService(ctx context.Context, legacyID, legacyPath, id, path stri
 		return fmt.Errorf("existing service definition differs: %s", legacyPath)
 	}
 	_, err = os.Lstat(path)
-	if err != nil && !os.IsNotExist(err) {
+	if err == nil {
+		return fmt.Errorf("both %s and %s exist; resolve the duplicate definitions before migrating", legacyPath, path)
+	}
+	if !os.IsNotExist(err) {
 		return err
 	}
-	newDefinition := os.IsNotExist(err)
 	test := func(name string, args ...string) bool {
 		return exec.CommandContext(ctx, name, args...).Run() == nil
 	}
@@ -52,9 +54,6 @@ func migrateUserService(ctx context.Context, legacyID, legacyPath, id, path stri
 	if runtime.GOOS == "linux" {
 		enabled := test("systemctl", "--user", "is-enabled", "--quiet", legacyID)
 		active := test("systemctl", "--user", "is-active", "--quiet", legacyID)
-		if err = serviceRun(ctx, "systemctl", "--user", "disable", "--now", legacyID); err != nil {
-			return err
-		}
 		restore = func(ctx context.Context) error {
 			var enableErr, startErr error
 			if enabled {
@@ -64,6 +63,11 @@ func migrateUserService(ctx context.Context, legacyID, legacyPath, id, path stri
 				startErr = serviceRun(ctx, "systemctl", "--user", "start", legacyID)
 			}
 			return errors.Join(enableErr, startErr)
+		}
+		if err = serviceRun(ctx, "systemctl", "--user", "disable", "--now", legacyID); err != nil {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer cancel()
+			return errors.Join(err, restore(cleanup))
 		}
 		stopNew = func(ctx context.Context) error {
 			return serviceRun(ctx, "systemctl", "--user", "disable", "--now", id)
@@ -102,9 +106,7 @@ func migrateUserService(ctx context.Context, legacyID, legacyPath, id, path stri
 		if stopErr := stopNew(cleanup); stopErr != nil {
 			return errors.Join(err, stopErr)
 		}
-		if newDefinition {
-			err = errors.Join(err, os.Remove(path))
-		}
+		err = errors.Join(err, os.Remove(path))
 	}
 	return errors.Join(err, restore(cleanup))
 }
