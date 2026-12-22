@@ -54,7 +54,7 @@ die(){
 [[ $EUID == 0 ]] || die 'run as root'
 [[ ${INBOX_ROLLBACK_TEST_DISPOSABLE:-} == yes ]] || die 'set INBOX_ROLLBACK_TEST_DISPOSABLE=yes to confirm this host is disposable'
 [[ $# == 2 && -f $1 && -f $2 ]] || die 'usage: upgrade-rollback.sh PREVIOUS-INSTALLER CANDIDATE-INSTALLER'
-for p in /opt/openagentinbox /var/lib/openagentinbox /etc/systemd/system/openagentinbox.service; do
+for p in /opt/openagentinbox /var/lib/openagentinbox /etc/systemd/system/openagentinbox.service /etc/systemd/system/ac.zeo.openagentinbox.daemon.service; do
   [[ ! -e $p ]] || die "$p exists; refusing to touch a host that already has an installation"
 done
 same_schema=${INBOX_ROLLBACK_SAME_SCHEMA:-no}
@@ -422,6 +422,10 @@ echo 'upgrade with the unmodified candidate: the host must still upgrade' >&2
 bash "$candidate_installer" --upgrade >&2
 new=$(sed -n 's/^version=//p' "$work/forced/web/deploy/upgrade-native.sh")
 wait_version "$new" || die "unmodified candidate is not serving $new"
+canonical=ac.zeo.openagentinbox.daemon.service
+systemctl is-active --quiet "$canonical" || die 'the canonical unit is not active'
+[[ $(systemctl show -p Id --value openagentinbox.service) == "$canonical" ]] || die 'the legacy name does not resolve to the canonical unit'
+
 login_ok || die 'owner login failed after the real upgrade'
 [[ $(count_matches '/var/lib/openagentinbox/upgrade-snapshots/pre-*.sqlite') -le 3 ]] || die 'old pre-upgrade copies were not pruned to three'
 [[ $(count_matches '/var/lib/openagentinbox/failed-upgrade-*') == 1 ]] || die 'a failed store was removed'

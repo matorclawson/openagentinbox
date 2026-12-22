@@ -40,7 +40,7 @@
     }
    ],
    "stdout": {
-    "$match": "User service: ${home}/Library/LaunchAgents/openagentinbox-onboard-[0-9a-f]{16}\\.plist\n"
+    "$match": "User service: ${home}/Library/LaunchAgents/ac\\.zeo\\.openagentinbox\\.worker\\.[0-9a-f]{16}\\.plist\n"
    }
   },
   {
@@ -48,7 +48,7 @@
    "mode": "0700",
    "entries": [
     {
-     "$match": "openagentinbox-onboard-[0-9a-f]{16}\\.plist",
+     "$match": "ac\\.zeo\\.openagentinbox\\.worker\\.[0-9a-f]{16}\\.plist",
      "$save": "plist"
     }
    ]
@@ -57,13 +57,13 @@
    "file": "Library/LaunchAgents/${plist}",
    "mode": "0600",
    "text": {
-    "$match": "<\\?xml version=\"1\\.0\" encoding=\"UTF-8\"\\?><plist version=\"1\\.0\"><dict><key>Label</key><string>openagentinbox-onboard-[0-9a-f]{16}</string><key>ProgramArguments</key><array><string>/[^<]+</string><string>onboard</string><string>${origin}</string><string>--watch</string></array><key>RunAtLoad</key><true/><key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict><key>ThrottleInterval</key><integer>60</integer></dict></plist>"
+    "$match": "<\\?xml version=\"1\\.0\" encoding=\"UTF-8\"\\?><plist version=\"1\\.0\"><dict><key>Label</key><string>ac\\.zeo\\.openagentinbox\\.worker\\.[0-9a-f]{16}</string><key>ProgramArguments</key><array><string>/[^<]+</string><string>onboard</string><string>${origin}</string><string>--watch</string></array><key>RunAtLoad</key><true/><key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict><key>ThrottleInterval</key><integer>60</integer></dict></plist>"
    }
   },
   {
    "file": "service-manager.log",
    "text": {
-    "$match": "launchctl print gui/([0-9]+)/(openagentinbox-onboard-[0-9a-f]{16})\nlaunchctl bootstrap gui/\\1 ${home}/Library/LaunchAgents/(?=\\2\\.plist\n)${plist}\n"
+    "$match": "launchctl print gui/([0-9]+)/(ac\\.zeo\\.openagentinbox\\.worker\\.[0-9a-f]{16})\nlaunchctl bootstrap gui/\\1 ${home}/Library/LaunchAgents/(?=\\2\\.plist\n)${plist}\n"
    }
   },
   {
@@ -115,7 +115,7 @@
   {
    "file": "service-manager.log",
    "text": {
-    "$match": "launchctl print gui/([0-9]+)/(openagentinbox-onboard-[0-9a-f]{16})\nlaunchctl bootstrap gui/\\1 ${home}/Library/LaunchAgents/${plist}\nlaunchctl print gui/\\1/\\2\n"
+    "$match": "launchctl print gui/([0-9]+)/(ac\\.zeo\\.openagentinbox\\.worker\\.[0-9a-f]{16})\nlaunchctl bootstrap gui/\\1 ${home}/Library/LaunchAgents/${plist}\nlaunchctl print gui/\\1/\\2\n"
    }
   },
   {
@@ -157,7 +157,7 @@
   {
    "file": "service-manager.log",
    "text": {
-    "$match": "launchctl print gui/([0-9]+)/(openagentinbox-onboard-[0-9a-f]{16})\nlaunchctl bootstrap gui/\\1 ${home}/Library/LaunchAgents/${plist}\nlaunchctl print gui/\\1/\\2\nlaunchctl print gui/\\1/\\2\nlaunchctl bootstrap gui/\\1 ${home}/Library/LaunchAgents/${plist}\n"
+    "$match": "launchctl print gui/([0-9]+)/(ac\\.zeo\\.openagentinbox\\.worker\\.[0-9a-f]{16})\nlaunchctl bootstrap gui/\\1 ${home}/Library/LaunchAgents/${plist}\nlaunchctl print gui/\\1/\\2\nlaunchctl print gui/\\1/\\2\nlaunchctl bootstrap gui/\\1 ${home}/Library/LaunchAgents/${plist}\n"
    }
   },
   {

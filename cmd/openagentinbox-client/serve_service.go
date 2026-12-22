@@ -8,13 +8,28 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
 	"time"
 )
 
-const defaultLabel = "openagentinbox-client"
+const notifyLabel = "ac.zeo.openagentinbox.notify"
+const legacyNotifyLabel = "openagentinbox-client"
+
+var serviceLabel = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,127}$`)
+
+func notifyServiceLabels(label string) (canonical, legacy string) {
+	switch {
+	case label == notifyLabel || label == legacyNotifyLabel:
+		return notifyLabel, legacyNotifyLabel
+	case strings.HasPrefix(label, notifyLabel+"."):
+		return label, strings.TrimPrefix(label, notifyLabel+".")
+	default:
+		return notifyLabel + "." + label, label
+	}
+}
 
 // serviceLog is where the macOS service writes.
 func serviceLog(home, label string) string {
@@ -23,7 +38,7 @@ func serviceLog(home, label string) string {
 
 // serviceDefinition returns the service's identifier, its file and the file's text.
 func serviceDefinition(platform, home, exe, label string) (string, string, string, error) {
-	if !safeName.MatchString(strings.ToLower(label)) {
+	if !serviceLabel.MatchString(strings.ToLower(label)) {
 		return "", "", "", errors.New("a service label holds letters, digits, dots, dashes and underscores")
 	}
 	switch platform {
@@ -119,6 +134,7 @@ func installService(ctx context.Context, home, label string) error {
 	if os.Geteuid() == 0 {
 		return errors.New("run as the user whose agents it wakes, without sudo")
 	}
+	label, legacy := notifyServiceLabels(label)
 	exe, e := os.Executable()
 	if e != nil {
 		return e
@@ -138,13 +154,23 @@ func installService(ctx context.Context, home, label string) error {
 			return e
 		}
 	}
-	if e = writeService(path, body); e != nil {
+	legacyID, legacyPath, _, e := serviceDefinition(runtime.GOOS, home, exe, legacy)
+	if e != nil {
 		return e
 	}
-	fmt.Println("User service:", path)
+	return migrateUserService(ctx, legacyID, legacyPath, id, path, ours, func() error {
+		if e := writeService(path, body); e != nil {
+			return e
+		}
+		fmt.Println("User service:", path)
+		return startNotifyService(ctx, id, path)
+	})
+}
+
+func startNotifyService(ctx context.Context, id, path string) error {
 	if runtime.GOOS == "linux" {
 		for _, args := range [][]string{{"daemon-reload"}, {"enable", id}, {"restart", id}} {
-			if e = serviceRun(ctx, "systemctl", append([]string{"--user"}, args...)...); e != nil {
+			if e := serviceRun(ctx, "systemctl", append([]string{"--user"}, args...)...); e != nil {
 				return e
 			}
 		}
@@ -152,13 +178,13 @@ func installService(ctx context.Context, home, label string) error {
 	}
 	domain := "gui/" + strconv.Itoa(os.Getuid())
 	if exec.CommandContext(ctx, "launchctl", "print", domain+"/"+id).Run() == nil {
-		if e = serviceRun(ctx, "launchctl", "bootout", domain+"/"+id); e != nil {
+		if e := serviceRun(ctx, "launchctl", "bootout", domain+"/"+id); e != nil {
 			return e
 		}
 	}
 	// launchd finishes removing the old job after bootout has returned.
 	for end := time.Now().Add(45 * time.Second); ; pause(ctx, time.Second) {
-		e = exec.CommandContext(ctx, "launchctl", "bootstrap", domain, path).Run()
+		e := exec.CommandContext(ctx, "launchctl", "bootstrap", domain, path).Run()
 		if e == nil || ctx.Err() != nil || time.Now().After(end) {
 			if e != nil {
 				return fmt.Errorf("launchctl bootstrap %s %s: %w", domain, path, e)
@@ -191,8 +217,14 @@ func refreshServices(ctx context.Context, home string) error {
 	if e != nil {
 		return e
 	}
+	refreshed := map[string]bool{}
 	for _, label := range installedLabels(runtime.GOOS, home, exe) {
-		if e = installService(ctx, home, label); e != nil {
+		canonical, _ := notifyServiceLabels(label)
+		if refreshed[canonical] {
+			continue
+		}
+		refreshed[canonical] = true
+		if e = installService(ctx, home, canonical); e != nil {
 			return e
 		}
 	}
@@ -200,11 +232,19 @@ func refreshServices(ctx context.Context, home string) error {
 }
 
 func uninstallService(ctx context.Context, home, label string) error {
+	label, legacy := notifyServiceLabels(label)
 	id, path, _, e := serviceDefinition(runtime.GOOS, home, "unused", label)
 	if e != nil {
 		return e
 	}
 	old, e := os.ReadFile(path)
+	if os.IsNotExist(e) {
+		id, path, _, e = serviceDefinition(runtime.GOOS, home, "unused", legacy)
+		if e != nil {
+			return e
+		}
+		old, e = os.ReadFile(path)
+	}
 	if e != nil {
 		return e
 	}
@@ -218,7 +258,7 @@ func uninstallService(ctx context.Context, home, label string) error {
 	} else {
 		domain := "gui/" + strconv.Itoa(os.Getuid())
 		if exec.CommandContext(ctx, "launchctl", "print", domain+"/"+id).Run() == nil {
-			if e = serviceRun(ctx, "launchctl", "bootout", domain+"/"+id); e != nil {
+			if e := serviceRun(ctx, "launchctl", "bootout", domain+"/"+id); e != nil {
 				return e
 			}
 		}

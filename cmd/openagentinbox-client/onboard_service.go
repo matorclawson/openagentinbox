@@ -24,7 +24,10 @@ func unitArg(v string) string {
 }
 
 func workerDefinition(platform, home, exe, origin string) (string, string, string, error) {
-	id := "openagentinbox-onboard-" + fileID(origin)[:16]
+	return workerDefinitionForLabel(platform, home, exe, origin, "ac.zeo.openagentinbox.worker."+fileID(origin)[:16])
+}
+
+func workerDefinitionForLabel(platform, home, exe, origin, id string) (string, string, string, error) {
 	switch platform {
 	case "darwin":
 		args := ""
@@ -67,9 +70,35 @@ func installWorker(ctx context.Context, home, origin string) error {
 	if err != nil {
 		return err
 	}
-	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
+	legacyID, legacyPath, _, _ := workerDefinitionForLabel(runtime.GOOS, home, exe, origin, "openagentinbox-onboard-"+fileID(origin)[:16])
+	ownsLegacy := func(body string) bool {
+		if runtime.GOOS == "darwin" {
+			return strings.Contains(body, xmlArg(legacyID)) &&
+				strings.Contains(body, xmlArg("onboard")+xmlArg(origin)+xmlArg("--watch"))
+		}
+		return strings.Contains(body, "Description=OpenAgentInbox paired host onboarding\n") &&
+			strings.Contains(body, " onboard "+unitArg(origin)+" --watch\n")
 	}
+	return migrateUserService(ctx, legacyID, legacyPath, id, path, ownsLegacy, func() error {
+		if err := writeWorker(path, body); err != nil {
+			return err
+		}
+		fmt.Println("User service:", path)
+		if runtime.GOOS == "linux" {
+			if err := serviceRun(ctx, "systemctl", "--user", "daemon-reload"); err != nil {
+				return err
+			}
+			return serviceRun(ctx, "systemctl", "--user", "enable", "--now", id)
+		}
+		domain := "gui/" + strconv.Itoa(os.Getuid())
+		if exec.CommandContext(ctx, "launchctl", "print", domain+"/"+id).Run() == nil {
+			return nil
+		}
+		return serviceRun(ctx, "launchctl", "bootstrap", domain, path)
+	})
+}
+
+func writeWorker(path, body string) error {
 	// Never replace another service or publish a partially written definition.
 	f, err := os.CreateTemp(filepath.Dir(path), ".onboarding-*")
 	if err != nil {
@@ -98,22 +127,5 @@ func installWorker(ctx context.Context, home, origin string) error {
 	} else if err != nil {
 		return err
 	}
-	run := func(name string, args ...string) error {
-		cmd := exec.CommandContext(ctx, name, args...)
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
-		return cmd.Run()
-	}
-	fmt.Println("User service:", path)
-	if runtime.GOOS == "linux" {
-		if err = run("systemctl", "--user", "daemon-reload"); err != nil {
-			return err
-		}
-		return run("systemctl", "--user", "enable", "--now", id)
-	}
-	domain := "gui/" + strconv.Itoa(os.Getuid())
-	if exec.CommandContext(ctx, "launchctl", "print", domain+"/"+id).Run() == nil {
-		return nil
-	}
-	return run("launchctl", "bootstrap", domain, path)
+	return nil
 }

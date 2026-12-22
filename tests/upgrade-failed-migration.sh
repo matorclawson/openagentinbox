@@ -33,7 +33,7 @@ die(){
 [[ ${INBOX_ROLLBACK_TEST_DISPOSABLE:-} == yes ]] || die 'set INBOX_ROLLBACK_TEST_DISPOSABLE=yes to confirm this host is disposable'
 [[ $# == 2 && -f $1 && -f $2 ]] || die 'usage: upgrade-failed-migration.sh PREVIOUS-INSTALLER CANDIDATE-INSTALLER'
 real=/opt/oai-failed-migration-test
-for p in /opt/openagentinbox /var/lib/openagentinbox /etc/systemd/system/openagentinbox.service "$real"; do
+for p in /opt/openagentinbox /var/lib/openagentinbox /etc/systemd/system/openagentinbox.service /etc/systemd/system/ac.zeo.openagentinbox.daemon.service "$real"; do
   [[ ! -e $p ]] || die "$p exists; refusing to touch a host that was already used"
 done
 previous_installer=$(readlink -f "$1")

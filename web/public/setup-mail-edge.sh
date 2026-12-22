@@ -8,7 +8,11 @@ dns='^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$
 source /etc/os-release
 [[ $ID == debian || $ID == ubuntu ]] || { echo "Use the existing mail server guide on this distribution."; exit 2; }
 id openagentinbox >/dev/null
-systemctl is-active --quiet openagentinbox.service
+service=ac.zeo.openagentinbox.daemon.service
+if ! systemctl is-active --quiet "$service"; then
+ service=openagentinbox.service
+ systemctl is-active --quiet "$service"
+fi
 state=/etc/openagentinbox/managed-edge
 exec 9>/run/openagentinbox-edge-install.lock
 flock -n 9 || { echo "Another setup is running."; exit 1; }
@@ -23,8 +27,13 @@ apt-get update
 apt-get install -y postfix opendkim opendkim-tools
 postconf -m | grep -Fx socketmap >/dev/null || { echo "Postfix needs socketmap support."; exit 1; }
 install -d -o openagentinbox -g postfix -m 2750 /var/spool/postfix/oai
-install -d /etc/systemd/system/openagentinbox.service.d
-cat >/etc/systemd/system/openagentinbox.service.d/mail-edge.conf <<'UNIT'
+dropins="/etc/systemd/system/$service.d"
+# Update the existing edge drop-in in place if this server was migrated.
+if [[ -f /etc/systemd/system/openagentinbox.service.d/mail-edge.conf ]]; then
+ dropins=/etc/systemd/system/openagentinbox.service.d
+fi
+install -d "$dropins"
+cat >"$dropins/mail-edge.conf" <<'UNIT'
 [Service]
 ReadWritePaths=/var/spool/postfix/oai
 Environment=INBOX_EMAIL_SOCKET=/var/spool/postfix/oai/lmtp
@@ -62,7 +71,7 @@ postconf -e "myhostname = $mx" 'mydestination = localhost' 'inet_interfaces = al
  'smtpd_milters = inet:127.0.0.1:8891' 'milter_default_action = tempfail' 'smtp_tls_security_level = may' 'smtpd_tls_security_level = may'
 postfix check
 systemctl daemon-reload
-systemctl restart openagentinbox.service opendkim.service postfix.service
+systemctl restart "$service" opendkim.service postfix.service
 echo "Copy the quoted DKIM fragments below as one TXT value, without quotes or parentheses. Only the public key is printed."
 install -d -m 0755 /etc/openagentinbox/dkim-public
 awk -F'"' '{for(i=2;i<=NF;i+=2) printf "%s",$i} END{print ""}' "$keydir/$selector.txt" >"$state/public.next"

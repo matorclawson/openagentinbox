@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -393,8 +395,8 @@ func TestServeServiceDefinitions(t *testing.T) {
 		!strings.Contains(body, "<key>HOME</key><string>/Users/example</string>") {
 		t.Fatal(path, body, err)
 	}
-	id, _, body, err := serviceDefinition("linux", "/home/example", "/opt/client", defaultLabel)
-	if err != nil || id != defaultLabel+".service" || !ours(body) || !strings.Contains(body, `ExecStart="/opt/client" notify serve`) || !strings.Contains(body, `Environment="HOME=/home/example"`) {
+	id, _, body, err := serviceDefinition("linux", "/home/example", "/opt/client", notifyLabel)
+	if err != nil || id != notifyLabel+".service" || !ours(body) || !strings.Contains(body, `ExecStart="/opt/client" notify serve`) || !strings.Contains(body, `Environment="HOME=/home/example"`) {
 		t.Fatal(id, body, err)
 	}
 	for _, label := range []string{"", "../x", "a b"} {
@@ -444,5 +446,68 @@ func TestServeServiceIsNotInstalledFromAMountedVolume(t *testing.T) {
 		if err := onLocalDisk(platform, "the client", path); err != nil {
 			t.Error(platform, err)
 		}
+	}
+}
+
+func TestUserServiceLabelMigration(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("exercises systemd user service migration")
+	}
+	for _, fail := range []bool{false, true} {
+		name := "success"
+		if fail {
+			name = "activation failure"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			legacyID, id := "openagentinbox-client.service", notifyLabel+".service"
+			legacyPath, path := filepath.Join(dir, legacyID), filepath.Join(dir, id)
+			logPath := filepath.Join(dir, "systemctl.log")
+			write := func(path, contents string, mode os.FileMode) {
+				t.Helper()
+				if err := os.WriteFile(path, []byte(contents), mode); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(filepath.Join(dir, "systemctl"), "#!/bin/sh\nprintf '%s\n' \"$*\" >> \"$MIGRATION_TEST_LOG\"\n", 0700)
+			write(legacyPath, "legacy definition", 0600)
+			t.Setenv("PATH", dir)
+			t.Setenv("MIGRATION_TEST_LOG", logPath)
+
+			activationErr := errors.New("activation failed")
+			err := migrateUserService(context.Background(), legacyID, legacyPath, id, path, func(body string) bool {
+				return body == "legacy definition"
+			}, func() error {
+				write(path, "canonical definition", 0600)
+				if fail {
+					return activationErr
+				}
+				return nil
+			})
+			want := "--user is-enabled --quiet " + legacyID + "\n" +
+				"--user is-active --quiet " + legacyID + "\n" +
+				"--user disable --now " + legacyID + "\n"
+			kept, removed := path, legacyPath
+			if fail {
+				if !errors.Is(err, activationErr) {
+					t.Fatalf("activation error = %v", err)
+				}
+				kept, removed = legacyPath, path
+				want += "--user disable --now " + id + "\n" +
+					"--user enable " + legacyID + "\n" +
+					"--user start " + legacyID + "\n"
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(kept); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(removed); !os.IsNotExist(err) {
+				t.Fatalf("expected %s to be absent, got %v", removed, err)
+			}
+			if got, err := os.ReadFile(logPath); err != nil || string(got) != want {
+				t.Fatalf("systemctl log = %q, error = %v, want %q", got, err, want)
+			}
+		})
 	}
 }

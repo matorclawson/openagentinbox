@@ -262,14 +262,23 @@ func (o options) local() (report, error) {
 }
 func (o options) vps() (report, error) {
 	origin := "https://" + o.domain
-	r := report{"target": "vps", "origin": origin, "unit": "openagentinbox.service", "existing_proxy": o.existing}
+	const service = "ac.zeo.openagentinbox.daemon.service"
+	r := report{"target": "vps", "origin": origin, "unit": service, "existing_proxy": o.existing}
 	if o.action == "plan" {
 		r["status"] = "planned"
 		r["requires"] = []string{"Linux with systemd", "root or noninteractive sudo", "DNS and HTTPS routing"}
 		return r, nil
 	}
 	active := func() bool {
-		return exec.Command("systemctl", "is-active", "--quiet", "openagentinbox.service").Run() == nil
+		if exec.Command("systemctl", "is-active", "--quiet", service).Run() == nil {
+			return true
+		}
+		const legacy = "openagentinbox.service"
+		if exec.Command("systemctl", "is-active", "--quiet", legacy).Run() != nil {
+			return false
+		}
+		r["unit"] = legacy
+		return true
 	}
 	if o.action == "apply" {
 		if o.root == "" {

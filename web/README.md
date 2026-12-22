@@ -38,7 +38,7 @@ The installer selects the packaged daemon for the host architecture and installs
 
 On a host with an existing reverse proxy, add **--existing-proxy** to the VPS command and route the domain to http://127.0.0.1:4310. In this mode the installer skips Caddy. Managed mode assumes the distribution caddy.service and a regular /etc/caddy/Caddyfile. It appends one import for /etc/openagentinbox/site.caddy, preserves the original file in a private backup directory, validates the config and reloads the service.
 
-Use `systemctl status openagentinbox` and `journalctl -u openagentinbox` for diagnostics. To supply OpenPassword settings, create /etc/openagentinbox/settings.env with root ownership and mode 0600, one NAME=value per line, then restart openagentinbox. Keep the backend port at 4310 for managed routing and readiness checks.
+Use `systemctl status ac.zeo.openagentinbox.daemon.service` and `journalctl -u ac.zeo.openagentinbox.daemon.service` for diagnostics. To supply OpenPassword settings, create /etc/openagentinbox/settings.env with root ownership and mode 0600, one NAME=value per line, then restart `ac.zeo.openagentinbox.daemon.service`. Keep the backend port at 4310 for managed routing and readiness checks. The installer migrates the previous `openagentinbox.service` unit. The old name remains a systemd alias so its existing drop-ins keep working.
 
 ### Upgrade from 0.2.x
 

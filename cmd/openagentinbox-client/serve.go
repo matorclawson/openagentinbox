@@ -332,7 +332,7 @@ func serveCommand(ctx context.Context, home string, a []string) error {
 	case len(a) == 1 && a[0] == "refresh":
 		return refreshServices(ctx, home)
 	case len(a) <= 2 && (a[0] == "install" || a[0] == "uninstall"):
-		label := defaultLabel
+		label := notifyLabel
 		if len(a) == 2 {
 			label = a[1]
 		}

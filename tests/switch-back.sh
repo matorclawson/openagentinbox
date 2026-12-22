@@ -51,7 +51,7 @@ die(){ say "FAIL: $*"; exit 1; }
 [[ $EUID == 0 ]] || die 'run as root'
 [[ ${INBOX_ROLLBACK_TEST_DISPOSABLE:-} == yes ]] || die 'set INBOX_ROLLBACK_TEST_DISPOSABLE=yes to confirm this host is disposable'
 [[ $# == 2 && -f $1 && -f $2 ]] || die 'usage: switch-back.sh PREVIOUS-INSTALLER CANDIDATE-INSTALLER'
-for p in /opt/openagentinbox /var/lib/openagentinbox /etc/systemd/system/openagentinbox.service; do
+for p in /opt/openagentinbox /var/lib/openagentinbox /etc/systemd/system/openagentinbox.service /etc/systemd/system/ac.zeo.openagentinbox.daemon.service; do
   [[ ! -e $p ]] || die "$p exists; refusing to touch a host that already has an installation"
 done
 seed=${INBOX_SEED_STORE:-}

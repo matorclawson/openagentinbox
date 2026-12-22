@@ -15,7 +15,9 @@ die(){ echo "$*" >&2; exit 1; }
 base=/opt/openagentinbox
 state=/var/lib/openagentinbox
 cfg=/etc/openagentinbox
-unit=/etc/systemd/system/openagentinbox.service
+source "$src/deploy/service-name.sh"
+unit="$unit_dir/$service"
+legacy_unit="$unit_dir/$legacy_service"
 caddyfile=/etc/caddy/Caddyfile
 site="$cfg/site.caddy"
 install -d -m 0755 "$base" "$base/releases" "$cfg"
@@ -28,7 +30,7 @@ if [[ -f ${INBOX_INSTALL_ARCHIVE:-} ]]; then
   checksum=$(sha256sum < "$INBOX_INSTALL_ARCHIVE")
   deployment_id="${checksum%% *} $domain $managed"
   if [[ -f $marker && $(cat "$marker") == "$deployment_id" ]] &&
-     systemctl is-active --quiet openagentinbox.service &&
+     systemctl is-active --quiet "$service" &&
      curl -fsS --max-time 2 http://127.0.0.1:4310/api/health >/dev/null; then
     echo "This release is already active."
     exit 0
@@ -61,15 +63,20 @@ bash "$src/../scripts/build-console-release.sh" "$release"
 chmod 0755 "$release"
 
 # Preserve earlier configuration for rollback; settings.env belongs to the operator.
-paths=("$unit" "$cfg/origin.env")
+paths=("$unit" "$legacy_unit" "$cfg/origin.env")
 if (( managed )); then paths+=("$site" "$caddyfile"); fi
 for i in "${!paths[@]}"; do
-  if [[ -e ${paths[i]} ]]; then cp -p "${paths[i]}" "$tmp/before.$i"; fi
+  if [[ -e ${paths[i]} || -L ${paths[i]} ]]; then cp -a "${paths[i]}" "$tmp/before.$i"; fi
 done
 previous=$(readlink "$base/active" || true)
+previous_service=$service
+if [[ -f $legacy_unit && ! $unit -ef $legacy_unit ]]; then
+  [[ ! -e $unit ]] || die "Both $legacy_service and $service have independent unit definitions."
+  previous_service=$legacy_service
+fi
 enabled=0; running=0
-systemctl is-enabled --quiet openagentinbox.service && enabled=1
-systemctl is-active --quiet openagentinbox.service && running=1
+systemctl is-enabled --quiet "$previous_service" && enabled=1
+systemctl is-active --quiet "$previous_service" && running=1
 activate(){ ln -s "$1" "$base/active.next.$$"; mv -Tf "$base/active.next.$$" "$base/active"; }
 publish(){
   local stage
@@ -84,13 +91,15 @@ rollback(){
   if (( rc )); then
     echo 'Activation failed; restoring previous service configuration.' >&2
     set +e
-    systemctl stop openagentinbox.service
+    systemctl stop "$service"
     if [[ -n $previous ]]; then activate "$previous"; else rm -f "$base/active"; fi
-    (( enabled )) || systemctl disable openagentinbox.service
+    systemctl disable "$service"
     for i in "${!paths[@]}"; do
-      if [[ -e $tmp/before.$i ]]; then cp -p "$tmp/before.$i" "${paths[i]}"; else rm -f "${paths[i]}"; fi
+      rm -f -- "${paths[i]}"
+      if [[ -e $tmp/before.$i || -L $tmp/before.$i ]]; then cp -a "$tmp/before.$i" "${paths[i]}"; fi
     done
     systemctl daemon-reload
+    if (( enabled )); then systemctl enable "$previous_service"; fi
     if (( running )); then echo "Service stopped. Verify database compatibility or restore the stopped pre-upgrade backup before restarting the previous release." >&2; fi
     if (( managed )); then systemctl reload caddy.service; fi
   fi
@@ -113,16 +122,21 @@ fi
 printf 'INBOX_ORIGIN=https://%s\n' "$domain" > "$tmp/origin"
 if (( managed ));then echo INBOX_TRUSTED_PROXY_IP=127.0.0.1 >> "$tmp/origin";fi
 publish "$tmp/origin" "$cfg/origin.env"
-publish "$src/deploy/openagentinbox.service" "$unit"
+if [[ $previous_service == "$legacy_service" ]]; then
+  systemctl stop "$legacy_service"
+  systemctl disable "$legacy_service"
+fi
+publish "$src/deploy/$service" "$unit"
+link_legacy_unit
 activate "$release"
 systemctl daemon-reload
-systemctl enable openagentinbox.service
-systemctl restart openagentinbox.service
+systemctl enable "$service"
+systemctl restart "$service"
 for ((i=0;i<60;i++)); do
-  if systemctl is-active --quiet openagentinbox.service && curl -fsS --max-time 2 http://127.0.0.1:4310/.well-known/openagentinbox.json 2>/dev/null | grep -q '"version":1'; then break; fi
+  if systemctl is-active --quiet "$service" && curl -fsS --max-time 2 http://127.0.0.1:4310/.well-known/openagentinbox.json 2>/dev/null | grep -q '"version":1'; then break; fi
   sleep 1
 done
-(( i < 60 )) || die 'Native inbox failed its readiness check. Inspect journalctl -u openagentinbox.'
+(( i < 60 )) || die "Native inbox failed its readiness check. Inspect journalctl -u $service."
 if (( managed )); then
   systemctl enable caddy.service
   systemctl reload-or-restart caddy.service

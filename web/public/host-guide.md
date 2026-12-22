@@ -84,6 +84,8 @@ Existing inboxes must have a matching private seats/NAME.json profile. Missing o
 
 CLI verified describes a point-in-time mailbox connectivity check. Runtime adoption, restarting a session, changing MCP settings or installing hooks have separate authorization. Where an organization's rules specifically require a direct instruction in a seat session, its operator must give that instruction or explicitly update those rules to recognize workspace-owner authorizations.
 
+Run `onboard ORIGIN --install-worker` again to migrate an existing worker to its `ac.zeo.openagentinbox.worker.<origin-hash>` service name.
+
 To stop onboarding centrally, revoke the paired CLI in Agents. Existing seat credentials remain independently managed. To remove the worker locally, use the exact definition path printed by installation. On macOS run `launchctl bootout "gui/$(id -u)" "$definition"` and remove that plist. On Linux run `systemctl --user disable --now "$(basename "$definition")"`, remove the unit file, and run `systemctl --user daemon-reload`.
 
 ## Shared harness configuration

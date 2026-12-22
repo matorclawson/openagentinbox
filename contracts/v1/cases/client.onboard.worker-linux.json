@@ -40,7 +40,7 @@
     }
    ],
    "stdout": {
-    "$match": "User service: ${home}/\\.config/systemd/user/openagentinbox-onboard-[0-9a-f]{16}\\.service\n"
+    "$match": "User service: ${home}/\\.config/systemd/user/ac\\.zeo\\.openagentinbox\\.worker\\.[0-9a-f]{16}\\.service\n"
    }
   },
   {
@@ -48,7 +48,7 @@
    "mode": "0700",
    "entries": [
     {
-     "$match": "openagentinbox-onboard-[0-9a-f]{16}\\.service",
+     "$match": "ac\\.zeo\\.openagentinbox\\.worker\\.[0-9a-f]{16}\\.service",
      "$save": "unit"
     }
    ]

@@ -3,18 +3,54 @@
 set -euo pipefail
 [[ $EUID == 0 && $# == 0 ]] || { echo 'Run sudo bash INSTALLER --upgrade on the VPS.' >&2; exit 2; }
 base=/opt/openagentinbox
-service=openagentinbox.service
 root=$(cd "$(dirname "$0")/../.." && pwd)
+source "$root/web/deploy/service-name.sh"
+canonical_service=$service
 version=0.14.0
 health=http://127.0.0.1:4310/api/health
 exec 9>"$base/install.lock"
 flock -n 9 || { echo 'Another installer is running.' >&2; exit 1; }
 previous=$(readlink -e "$base/active")
 [[ $previous == "$base/releases/"* && -x $previous/openagentinboxd ]] || exit 1
-systemctl is-active --quiet "$service"
+if ! systemctl is-active --quiet "$service"; then
+  service=$legacy_service
+  systemctl is-active --quiet "$service"
+fi
+# Preserve the installed unit, including any local changes. systemd reads
+# drop-ins for the canonical name and its aliases.
+migrate_service(){
+  [[ $service == "$legacy_service" ]] || return 0
+  local old="$unit_dir/$legacy_service" new="$unit_dir/$canonical_service" saved enabled=0 restart=${1:-no}
+  [[ -f $old && ! -L $old && ! -e $new && ! -L $new ]] || return 1
+  saved=$(mktemp "$unit_dir/.openagentinbox.XXXXXXXX") || return
+  if ! cp -p "$old" "$saved"; then rm -f "$saved"; return 1; fi
+  if systemctl is-enabled --quiet "$service"; then enabled=1; fi
+  if systemctl disable "$service" && cp -p "$saved" "$new" &&
+     printf '\n[Install]\nAlias=%s\n' "$legacy_service" >> "$new" &&
+     link_legacy_unit "$canonical_service" && systemctl daemon-reload &&
+     { (( ! enabled )) || systemctl enable "$canonical_service"; } &&
+     { [[ $restart == no ]] || systemctl start "$canonical_service"; }; then
+    rm -f "$saved"
+    service=$canonical_service
+    return 0
+  fi
+  if [[ $restart == yes ]]; then systemctl stop "$canonical_service"; fi
+  systemctl disable "$canonical_service" || true
+  rm -f "$new"
+  mv -Tf "$saved" "$old"
+  systemctl daemon-reload
+  if (( enabled )); then systemctl enable "$service"; fi
+  return 1
+}
 old=$(curl -fsS --max-time 3 "$health")
 case "$old" in
-  *'"version":"0.14.0"'*) echo '0.14.0 is already serving.'; exit 0;;
+  *'"version":"0.14.0"'*)
+    if [[ $service == "$legacy_service" ]]; then
+      systemctl stop "$service"
+      if ! migrate_service yes; then systemctl start "$service"; exit 1; fi
+    fi
+    echo '0.14.0 is already serving.'
+    exit 0;;
   *'"version":"0.13.4"'*) before=0.13.4;;
   *'"version":"0.13.3"'*) before=0.13.3;;
   *'"version":"0.13.2"'*) before=0.13.2;;
@@ -97,7 +133,7 @@ activate(){ ln -s "$1" "$base/active.next.$$"; mv -Tf "$base/active.next.$$" "$b
 data=/var/lib/openagentinbox
 db=$data/console.sqlite
 snaps=$data/upgrade-snapshots
-check=openagentinbox-upgrade-check
+check=ac.zeo.openagentinbox.upgrade-check
 # BEGIN confirm_stopped
 # confirm_stopped UNIT: stop it and prove it is gone. Every query must succeed and show the
 # unit inactive or failed, no main process, and no process in its control group, read from
@@ -205,7 +241,7 @@ restore_store(){
 rollback(){
   show_logs
   if ! confirm_stopped "$check" || ! confirm_stopped "$service"; then
-    echo "Could not confirm the upgrade processes stopped, so the store was not touched. The pre-upgrade copy is $snap. Stop openagentinbox.service and $check.service, then restore it by hand." >&2
+    echo "Could not confirm the upgrade processes stopped, so the store was not touched. The pre-upgrade copy is $snap. Stop $service and $check.service, then restore it by hand." >&2
     exit 1
   fi
   # The copy must still match the checksum taken when it was written.
@@ -224,7 +260,7 @@ rollback(){
   if systemctl start "$service" && wait_health "$health" "\"version\":\"$before\"" "$service"; then
     echo "Upgrade failed. Restored the previous running release and its data from $snap. The failed store is kept in $failed; it holds anything the candidate wrote after the copy." >&2
   else
-    echo "Rollback readiness failed. The pre-upgrade copy is $snap and the failed store is in $failed. Inspect journalctl -u openagentinbox." >&2
+    echo "Rollback readiness failed. The pre-upgrade copy is $snap and the failed store is in $failed. Inspect journalctl -u $service." >&2
   fi
   exit 1
 }
@@ -251,6 +287,7 @@ systemd-run --quiet --unit="$check" --collect --property=User=openagentinbox --p
 wait_health "http://127.0.0.1:$cport/api/health" "$cinstance" "$check" &&
 curl -fsS --max-time 3 "http://127.0.0.1:$cport/api/health" | grep -Fq '"version":"0.14.0"' || rollback
 confirm_stopped "$check" || rollback
+migrate_service || rollback
 activate "$release"
 # Once the installer has attempted to start the service on the public port, the candidate may have accepted
 # writes that a restored copy would lose, and no check of the store can rule that out. So a

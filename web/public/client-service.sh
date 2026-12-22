@@ -7,12 +7,26 @@ bin=${INBOX_BIN_DIR:-"$HOME/.local/bin"}/openagentinbox-client
 profile=${OPENAGENTINBOX_PROFILE:-"$HOME/.config/openagentinbox/agent.json"}
 case "$profile" in /*) ;; *) echo 'Use an absolute profile path' >&2; exit 2;; esac
 [[ $action == start || $action == stop || $action == status ]] || exit 2
-case "$(uname -s)" in
+platform=$(uname -s)
+case "$platform" in
  Darwin) hash=$(printf %s "$profile" | shasum -a 256);;
  Linux) hash=$(printf %s "$profile" | sha256sum);;
  *) exit 2;;
 esac
-label="org.openagentinbox.watch.${hash:0:16}"
+label="ac.zeo.openagentinbox.watch.${hash:0:16}"
+legacy="org.openagentinbox.watch.${hash:0:16}"
+if [[ $platform == Darwin ]]; then
+ definitions="$HOME/Library/LaunchAgents"
+ suffix=.plist
+else
+ definitions="$HOME/.config/systemd/user"
+ suffix=.service
+fi
+legacy_path="$definitions/$legacy$suffix"
+if [[ $action != start && ! -f $definitions/$label$suffix && -f $legacy_path ]]; then
+ label=$legacy
+fi
+
 # Place paths in a private wrapper using Bash's shell quoting.
 wrapper="$HOME/.local/share/openagentinbox-client/$label"
 if [[ $action == start ]]; then
@@ -22,8 +36,8 @@ if [[ $action == start ]]; then
  printf '#!/bin/bash\nexport OPENAGENTINBOX_PROFILE=%q\nexec %q watch\n' "$profile" "$bin" > "$tmp"
  chmod 700 "$tmp"; mv -f "$tmp" "$wrapper"
 fi
-if [[ $(uname -s) == Darwin ]]; then
- plist="$HOME/Library/LaunchAgents/$label.plist"
+if [[ $platform == Darwin ]]; then
+ plist="$definitions/$label.plist"
  domain="gui/$(id -u)"
  case "$action" in
  start)
@@ -35,13 +49,28 @@ if [[ $(uname -s) == Darwin ]]; then
  plutil -insert RunAtLoad -bool true "$plist.tmp"
  plutil -insert KeepAlive -bool true "$plist.tmp"
  plutil -insert ThrottleInterval -integer 30 "$plist.tmp"
+ if [[ -f $legacy_path ]]; then
+   legacy_active=0
+   if launchctl print "$domain/$legacy" >/dev/null 2>&1; then
+     launchctl bootout "$domain/$legacy"
+     legacy_active=1
+   fi
+   if ! mv -f "$plist.tmp" "$plist" ||
+      { ! launchctl print "$domain/$label" >/dev/null 2>&1 && ! launchctl bootstrap "$domain" "$plist"; }; then
+     rm -f "$plist"
+     if (( legacy_active )); then launchctl bootstrap "$domain" "$legacy_path"; fi
+     exit 1
+   fi
+   rm -f "$legacy_path"
+   exit 0
+ fi
  mv -f "$plist.tmp" "$plist"
  launchctl print "$domain/$label" >/dev/null 2>&1 || launchctl bootstrap "$domain" "$plist";;
  status) launchctl print "$domain/$label";;
  stop) launchctl bootout "$domain/$label"; rm -f "$plist";;
  esac
 else
- unit="$HOME/.config/systemd/user/$label.service"
+ unit="$definitions/$label.service"
  case "$action" in
  start)
  mkdir -p "$(dirname "$unit")"
@@ -55,6 +84,24 @@ RestartSec=30
 [Install]
 WantedBy=default.target
 UNIT
+ if [[ -f $legacy_path ]]; then
+   legacy_enabled=0; legacy_active=0
+   systemctl --user is-enabled --quiet "$legacy.service" && legacy_enabled=1
+   systemctl --user is-active --quiet "$legacy.service" && legacy_active=1
+   systemctl --user disable --now "$legacy.service"
+   if ! mv -f "$unit.tmp" "$unit" || ! systemctl --user daemon-reload ||
+      ! systemctl --user enable --now "$label.service"; then
+     if [[ -f $unit ]]; then systemctl --user disable --now "$label.service"; fi
+     rm -f "$unit"
+     systemctl --user daemon-reload
+     if (( legacy_enabled )); then systemctl --user enable "$legacy.service"; fi
+     if (( legacy_active )); then systemctl --user start "$legacy.service"; fi
+     exit 1
+   fi
+   rm -f "$legacy_path"
+   systemctl --user daemon-reload
+   exit 0
+ fi
  mv -f "$unit.tmp" "$unit"
  systemctl --user daemon-reload; systemctl --user enable --now "$label.service";;
  status) systemctl --user status "$label.service";;
