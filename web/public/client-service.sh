@@ -69,18 +69,28 @@ if [[ $platform == Darwin ]]; then
  plutil -insert KeepAlive -bool true "$plist.tmp"
  plutil -insert ThrottleInterval -integer 30 "$plist.tmp"
  if [[ -f $legacy_path ]]; then
+   if launchctl print "$domain/$label" >/dev/null 2>&1; then
+     rm -f "$plist.tmp"
+     echo "The canonical watcher is already loaded. Resolve the duplicate jobs before migrating." >&2
+     exit 1
+   fi
    legacy_active=0
    if launchctl print "$domain/$legacy" >/dev/null 2>&1; then
      launchctl bootout "$domain/$legacy"
      legacy_active=1
    fi
    if ! mv -f "$plist.tmp" "$plist" ||
-      { ! launchctl print "$domain/$label" >/dev/null 2>&1 && ! launchctl bootstrap "$domain" "$plist"; }; then
-     rm -f "$plist"
+      ! launchctl bootstrap "$domain" "$plist" ||
+      ! rm -f "$legacy_path"; then
+     if launchctl print "$domain/$label" >/dev/null 2>&1 &&
+        ! launchctl bootout "$domain/$label"; then
+       echo "Could not stop $label. Kept both watcher definitions for recovery." >&2
+       exit 1
+     fi
+     rm -f "$plist" "$plist.tmp"
      if (( legacy_active )); then launchctl bootstrap "$domain" "$legacy_path"; fi
      exit 1
    fi
-   rm -f "$legacy_path"
    exit 0
  fi
  mv -f "$plist.tmp" "$plist"
@@ -109,15 +119,18 @@ UNIT
    systemctl --user is-active --quiet "$legacy.service" && legacy_active=1
    if ! systemctl --user disable --now "$legacy.service" ||
       ! mv -f "$unit.tmp" "$unit" || ! systemctl --user daemon-reload ||
-      ! systemctl --user enable --now "$label.service"; then
-     if [[ -f $unit ]]; then systemctl --user disable --now "$label.service"; fi
+      ! systemctl --user enable --now "$label.service" ||
+      ! rm -f "$legacy_path"; then
+     if [[ -f $unit ]] && ! systemctl --user disable --now "$label.service"; then
+       echo "Could not stop $label. Kept both watcher definitions for recovery." >&2
+       exit 1
+     fi
      rm -f "$unit" "$unit.tmp"
      systemctl --user daemon-reload
      if (( legacy_enabled )); then systemctl --user enable "$legacy.service"; fi
      if (( legacy_active )); then systemctl --user start "$legacy.service"; fi
      exit 1
    fi
-   rm -f "$legacy_path"
    systemctl --user daemon-reload
    exit 0
  fi

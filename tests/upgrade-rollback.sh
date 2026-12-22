@@ -101,6 +101,16 @@ bash "$previous_installer" --vps "$domain" --existing-proxy >&2
 old=$(version_of); [[ -n $old ]] || die 'previous release reports no version'
 before_target=$(readlink -e /opt/openagentinbox/active)
 echo "   previous version $old at $before_target" >&2
+legacy_dropin=/etc/systemd/system/openagentinbox.service.d/90-fixture.conf
+install -d "$(dirname "$legacy_dropin")"
+(set -o noclobber; printf '[Service]\nEnvironment=OAI_UPGRADE_FIXTURE=legacy-dropin\n' > "$legacy_dropin") || die 'could not stage the legacy unit drop-in'
+systemctl daemon-reload
+has_legacy_dropin(){
+  local paths
+  paths=$(systemctl show -p DropInPaths --value "$1") || return
+  [[ " $paths " == *" $legacy_dropin "* ]]
+}
+has_legacy_dropin openagentinbox.service || die 'the previous service did not load the fixture drop-in'
 
 echo '2. create the owner, the data the rollback must keep' >&2
 code=$(cat /var/lib/openagentinbox/setup-code)
@@ -425,6 +435,7 @@ wait_version "$new" || die "unmodified candidate is not serving $new"
 canonical=ac.zeo.openagentinbox.daemon.service
 systemctl is-active --quiet "$canonical" || die 'the canonical unit is not active'
 [[ $(systemctl show -p Id --value openagentinbox.service) == "$canonical" ]] || die 'the legacy name does not resolve to the canonical unit'
+has_legacy_dropin "$canonical" || die 'the canonical unit did not load the legacy drop-in'
 
 login_ok || die 'owner login failed after the real upgrade'
 [[ $(count_matches '/var/lib/openagentinbox/upgrade-snapshots/pre-*.sqlite') -le 3 ]] || die 'old pre-upgrade copies were not pruned to three'
