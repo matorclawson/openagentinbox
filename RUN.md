@@ -71,3 +71,9 @@ candidates on the Mac mini.
 
 See [web verification](web/README.md#verification) for the daemon fixtures
 and [stress testing](docs/stress-testing.md) for load jobs.
+
+On a disposable installation, set `INBOX_STAGE_UPGRADES=1` to exercise the
+owner's Settings action against a published release. The daemon checks the
+package size and SHA-256 reported by GitHub and writes the package and typed
+metadata to `INBOX_DATA/upgrade-staging/pending`. This opt-in prepares one release
+at a time. Installation requires the separate privileged upgrade helper.

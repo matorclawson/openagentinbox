@@ -38,6 +38,9 @@ type failure struct {
 func (f failure) Error() string { return f.msg }
 
 type handler func(http.ResponseWriter, *http.Request) (any, error)
+
+const runningVersion = "0.14.0"
+
 type server struct {
 	resolver                                                     dnsResolver
 	email                                                        *emailConfig
@@ -55,6 +58,8 @@ type server struct {
 	mu                                                           sync.Mutex
 	failures                                                     int
 	window                                                       time.Time
+	stageUpgrades                                                bool
+	upgradeMu                                                    sync.Mutex
 	// countsAuthorized, set only by tests, runs between authorizing a mail
 	// count request and reading the counts.
 	countsAuthorized func()
@@ -120,6 +125,7 @@ func Run() error {
 	}
 	port := env("INBOX_PORT", "4310")
 	s := &server{dir: env("INBOX_DATA", filepath.Join(home, ".local/share/openagentinbox")), origin: env("INBOX_ORIGIN", "http://127.0.0.1:"+port), passwords: make(chan struct{}, 2), broker: os.Getenv("OPENPASSWORD_ORIGIN"), app: os.Getenv("OPENPASSWORD_APP"), audience: env("OPENPASSWORD_AUDIENCE", "openagentinbox"), delegationType: env("OPENPASSWORD_DELEGATION_TYPE", "openpassword-human-delegation+jwt"), operator: "operator"}
+	s.stageUpgrades = os.Getenv("INBOX_STAGE_UPGRADES") == "1"
 	limit, err := strconv.Atoi(env("INBOX_PENDING_PER_HOST", "8"))
 	if err != nil || limit < 1 || limit > 512 {
 		return errors.New("INBOX_PENDING_PER_HOST must be between 1 and 512")
@@ -221,7 +227,7 @@ func Run() error {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
-		json.NewEncoder(w).Encode(object{"product": "openagentinbox", "version": "0.14.0", "instance": instance, "setup": n == 0})
+		json.NewEncoder(w).Encode(object{"product": "openagentinbox", "version": runningVersion, "instance": instance, "setup": n == 0})
 	})
 	s.live.draining = make(chan struct{})
 	s.routes(mux)

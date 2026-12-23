@@ -114,6 +114,10 @@ func TestLatestReleasePackageAvailability(t *testing.T) {
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(body)))}, nil
 			})}
 			got, err := latestRelease(context.Background(), client)
+			if test.want && (got.packageAsset == nil || *got.packageAsset != published) {
+				t.Fatalf("unexpected package: %+v", got.packageAsset)
+			}
+			got.packageAsset = nil
 			want := releaseInfo{Latest: tag, Changelog: "Published notes", PackageAvailable: test.want}
 			if err != nil || got != want {
 				t.Fatalf("got %+v, %v, want %+v", got, err, want)

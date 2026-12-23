@@ -28,7 +28,7 @@ export function SettingsPage(){
   const [history,setHistory]=useState<UpgradeRecord | null>();
   const [historyFailed,failHistory]=useState(false);
   const [confirm,setConfirm]=useState(false);
-  const [upgradeState,setUpgradeState]=useState<"idle"|"submitting"|"accepted"|"unknown">("idle");
+  const [upgradeState,setUpgradeState]=useState<"idle"|"submitting"|"staged"|"accepted"|"unknown">("idle");
   const latest = release?.latest ?? "";
   const comparison = compareVersions(latest, version);
   const packageMissing = comparison === 1 && !release?.packageAvailable;
@@ -41,8 +41,9 @@ export function SettingsPage(){
       // An intermediary can fail after the server has accepted the request.
       if(!response.ok){setUpgradeState("unknown");return}
       const data=await response.json();
-      if(data.state!=="accepted" || typeof data.attempt!=="string" || !data.attempt){setUpgradeState("unknown");return}
-      setUpgradeState("accepted");
+      if((data.state!=="staged" && data.state!=="accepted") ||
+        typeof data.attempt!=="string" || !data.attempt){setUpgradeState("unknown");return}
+      setUpgradeState(data.state);
     }catch{setUpgradeState("unknown")}
   }
   useEffect(()=>{
@@ -115,8 +116,9 @@ export function SettingsPage(){
       </details>}
       {(failed || releaseFailed || historyFailed || packageMissing) && <button onClick={()=>retry(n=>n+1)}>Check again</button>}
       {updateAvailable && upgradeState==="idle" && !confirm && <button onClick={()=>setConfirm(true)}>Upgrade to {latest}</button>}
-      {updateAvailable && confirm && <div><p>Upgrade to {latest}? The service may briefly disconnect.</p><button onClick={()=>void upgrade()}>Confirm upgrade</button> <button onClick={()=>setConfirm(false)}>Cancel</button></div>}
+      {updateAvailable && confirm && <div><p>Prepare {latest} for upgrade?</p><button onClick={()=>void upgrade()}>Confirm upgrade</button> <button onClick={()=>setConfirm(false)}>Cancel</button></div>}
       {upgradeState==="submitting" && <p role="status">Starting upgrade…</p>}
+      {upgradeState==="staged" && <p role="status">Release downloaded and verified. Installation is pending.</p>}
       {upgradeState==="accepted" && <p role="status">Upgrade accepted. The service may briefly disconnect.</p>}
       {upgradeState==="unknown" && <p role="alert">The upgrade outcome is unknown. Check the installation before trying again.</p>}
     </div>

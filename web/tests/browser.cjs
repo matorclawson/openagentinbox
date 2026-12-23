@@ -185,6 +185,13 @@ async function waitForFixture(url, instance, processError) {
     await installation.getByRole("button",{name:"Confirm upgrade"}).click();
     await installation.getByRole("status").getByText("Upgrade accepted. The service may briefly disconnect.").waitFor();
     await page.unroute("**/api/desk/upgrade");
+    await page.getByRole("button",{name:"Agents",exact:true}).click();
+    await page.getByRole("button",{name:"Settings",exact:true}).click();
+    await page.route("**/api/desk/upgrade", route => route.fulfill({json:{state:"staged",attempt:"fixture-stage"}}));
+    await installation.getByRole("button",{name:"Upgrade to v1.2.3"}).click();
+    await installation.getByRole("button",{name:"Confirm upgrade"}).click();
+    await installation.getByRole("status").getByText("Release downloaded and verified. Installation is pending.").waitFor();
+    await page.unroute("**/api/desk/upgrade");
     latestRelease="v"+fixtureVersion.replace(/^v/,"");
     await page.getByRole("button",{name:"Agents",exact:true}).click();
     await page.getByRole("button",{name:"Settings",exact:true}).click();

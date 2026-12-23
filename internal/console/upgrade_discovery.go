@@ -22,6 +22,7 @@ type releaseInfo struct {
 	Latest           string `json:"latest"`
 	Changelog        string `json:"changelog,omitempty"`
 	PackageAvailable bool   `json:"packageAvailable"`
+	packageAsset     *releaseAsset
 }
 
 type releaseAsset struct {
@@ -32,19 +33,19 @@ type releaseAsset struct {
 	DownloadURL string `json:"browser_download_url"`
 }
 
-func hasReleasePackage(tag string, assets []releaseAsset) bool {
+func releasePackage(tag string, assets []releaseAsset) *releaseAsset {
 	name := "openagentinbox-" + strings.TrimPrefix(tag, "v") + "-release.tar.gz"
 	url := releaseDownloadBase + tag + "/" + name
-	found := false
+	var found *releaseAsset
 	for _, asset := range assets {
 		if asset.Name != name {
 			continue
 		}
-		if found || asset.State != "uploaded" || asset.Size <= 0 || asset.Size > maxReleasePackageBytes ||
+		if found != nil || asset.State != "uploaded" || asset.Size <= 0 || asset.Size > maxReleasePackageBytes ||
 			!releaseSHA256.MatchString(asset.Digest) || asset.DownloadURL != url {
-			return false
+			return nil
 		}
-		found = true
+		found = &asset
 	}
 	return found
 }
@@ -80,10 +81,12 @@ func latestRelease(ctx context.Context, client *http.Client) (releaseInfo, error
 	if json.Unmarshal(b, &release) != nil || release.Draft == nil || *release.Draft || release.Prerelease == nil || *release.Prerelease || len(release.Tag) > 64 || !releaseTag.MatchString(release.Tag) {
 		return releaseInfo{}, errors.New("invalid release response")
 	}
+	asset := releasePackage(release.Tag, release.Assets)
 	return releaseInfo{
 		Latest:           release.Tag,
 		Changelog:        release.Body,
-		PackageAvailable: hasReleasePackage(release.Tag, release.Assets),
+		PackageAvailable: asset != nil,
+		packageAsset:     asset,
 	}, nil
 }
 
@@ -98,10 +101,4 @@ func (s *server) releaseDiscovery(_ http.ResponseWriter, r *http.Request) (any, 
 		return nil, failure{503, "Release check unavailable"}
 	}
 	return release, nil
-}
-
-// startUpgrade remains fail-closed until the shared helper can authenticate the
-// owner grant and durably bind the attempt to verified release metadata.
-func (s *server) startUpgrade(_ http.ResponseWriter, _ *http.Request) (any, error) {
-	return nil, failure{503, "Upgrade service unavailable"}
 }
