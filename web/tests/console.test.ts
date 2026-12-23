@@ -410,10 +410,11 @@ test("a composed request shares one delivery ID and deadline across inboxes", as
     const {id} = sent.json();
     assert.equal((await send(letter)).json().id, id);
     assert.equal((await send({...letter, due: letter.due + 1000})).statusCode, 409);
-    for (const auth of headers) {
+    for (const [index, auth] of headers.entries()) {
       const inbox = await a.inject({url: "/api/agent/inbox", headers: auth});
       assert.deepEqual(inbox.json().rows.map((row: {id: string}) => row.id), [id]);
       const receipt = await a.inject({url: "/api/agent/receipt/" + id, headers: auth});
+      assert.equal(receipt.json().recipient, letter.recipients[index]);
       assert.equal(receipt.json().due, letter.due);
       assert.equal(receipt.json().state, "pending");
     }
