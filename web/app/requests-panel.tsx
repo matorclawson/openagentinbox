@@ -65,8 +65,9 @@ export function RequestsPanel({cursor, open, stale, batch}: {
   }, [cursor, refresh, requestedBatch, seat]);
 
   const seats = result?.data.seats ?? [];
-  const current = cursor && result?.seat === seat && result.data.batch === requestedBatch ? result.data : null;
-  const pageCount = Math.max(1, Math.ceil((current?.filtered ?? 0) / pageSize));
+  const filtered = cursor && result?.seat === seat ? result.data : null;
+  const current = filtered?.batch === requestedBatch ? filtered : null;
+  const pageCount = Math.max(1, Math.ceil((filtered?.filtered ?? 0) / pageSize));
   const index = Math.min(page, pageCount - 1);
   const offset = index * pageSize - requestedBatch * batchSize;
   const visible = current?.rows.slice(offset, offset + pageSize) ?? [];

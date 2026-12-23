@@ -166,12 +166,29 @@ async function freePort() {
     await pages.getByText("Page 1 of 26").waitFor();
     await pages.getByRole("button", {name: "Next"}).click();
     await table.getByRole("link", {name: "Pagination fixture 20"}).waitFor();
-    for (let number = 3; number <= 26; number++) {
+    for (let number = 3; number <= 25; number++) {
       await pages.getByRole("button", {name: "Next"}).click();
       await pages.getByText("Page " + number + " of 26", {exact: true}).waitFor();
     }
+    // Keep the pager available while the browser fetches the final batch.
+    const releaseBatch = Promise.withResolvers();
+    await page.route(/\/api\/desk\/overdue-requests\?seat=&batch=1$/, async route => {
+      await releaseBatch.promise;
+      await route.continue();
+    });
+    try {
+      await pages.getByRole("button", {name: "Next"}).click();
+      await panel.getByText("Loading overdue requests…", {exact: true}).waitFor();
+      await pages.getByText("Page 26 of 26", {exact: true}).waitFor();
+      if (!await pages.getByRole("button", {name: "Previous"}).isEnabled()) throw Error("Could not page back while the final batch loads");
+    } finally {
+      releaseBatch.resolve();
+    }
     await table.getByRole("link", {name: "Pagination fixture 500", exact: true}).waitFor();
     if (await table.getByRole("row").count() !== 2) throw Error("The final page should contain one request");
+    await table.getByRole("button", {name: "Resolve Pagination fixture 500", exact: true}).click();
+    await pages.getByText("Page 25 of 25", {exact: true}).waitFor();
+    await table.getByRole("link", {name: "Pagination fixture 499", exact: true}).waitFor();
     // Listener check-ins reach the open page without a reload, and a seat that stopped checking in turns Offline.
     const report = async (name, mode) => {
       const r = await fetch(url + "/api/agent/listener", { method: "POST", body: JSON.stringify({ mode }),
