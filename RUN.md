@@ -40,7 +40,8 @@ a local Cargo cache or through a vendored source configured in Cargo.
 ## Release artifacts
 
 `make release` builds the artifacts on ENG-UK into a new directory `build/release-COMMIT`: the
-installer `openagentinbox-install-VERSION.sh`, `openagentinbox-VERSION-source.zip`, the clients
+installer `openagentinbox-install-VERSION.sh`, its standalone payload
+`openagentinbox-VERSION-release.tar.gz`, `openagentinbox-VERSION-source.zip`, the clients
 for linux-arm64, linux-amd64 and darwin-arm64, the Python wheel, `MANIFEST.json` and
 `SHA256SUMS`. It prints the toolchain versions, the commit and every checksum.
 
@@ -70,3 +71,45 @@ candidates on the Mac mini.
 
 See [web verification](web/README.md#verification) for the daemon fixtures
 and [stress testing](docs/stress-testing.md) for load jobs.
+
+## Signed native upgrades
+
+After building and verifying a release, sign the exact bytes of `MANIFEST.json`
+with the release team's Ed25519 key. Do this in the signing environment after
+`make release-check`, so the build never needs the signing key:
+
+```sh
+openssl pkeyutl -sign -rawin -inkey "$RELEASE_SIGNING_KEY" \
+  -in MANIFEST.json -out MANIFEST.json.sig
+```
+
+Publish `MANIFEST.json.sig` with the original manifest and tarball under the
+matching stable GitHub release. Settings offers one-click installation only
+when the package, manifest and detached signature are published.
+
+On a native Linux systemd installation whose installed daemon supports staged
+upgrades, provision the PEM public key obtained from the release team through a
+trusted channel. Run the packaged installer with `--enable-upgrades`, then
+restart the existing service to load the staging setting:
+
+```sh
+sudo bash "$INSTALLER" --enable-upgrades "$RELEASE_PUBLIC_KEY"
+sudo systemctl restart openagentinbox.service
+```
+
+The owner's Settings request downloads the package and signing files, checks
+their GitHub sizes and SHA-256 digests, and publishes a typed request in
+`/var/lib/openagentinbox/upgrade-staging/pending`. The root-owned
+`ac.zeo.openagentinbox.upgrade-apply.path` starts the helper. The helper verifies
+the manifest signature against `/etc/openagentinbox/release-signing.pub` and
+hashes an independent private copy of the archive before running its native
+upgrader. The native upgrader can restore the database after a failed private
+check. After any public start attempt it preserves the current store and the
+pre-upgrade copy, because the candidate may have accepted writes.
+
+Inspect `journalctl -u ac.zeo.openagentinbox.upgrade-apply.service` for an attempt.
+An interrupted or failed native apply leaves
+`/var/lib/openagentinbox-upgrade/applying`. Inspect the journal and resolve the
+native service and data state before removing this marker to allow a retry.
+The existing rollback fixtures in `tests/upgrade-rollback.sh` and
+`tests/upgrade-failed-migration.sh` require disposable Linux systemd hosts.

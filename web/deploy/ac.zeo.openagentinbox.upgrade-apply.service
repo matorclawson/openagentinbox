@@ -1,0 +1,9 @@
+[Unit]
+Description=Verify and apply a staged OpenAgentInbox release
+
+[Service]
+Type=oneshot
+ExecStart=/opt/openagentinbox/active/openagentinboxd apply-staged-release
+StateDirectory=openagentinbox-upgrade
+StateDirectoryMode=0700
+UMask=0077

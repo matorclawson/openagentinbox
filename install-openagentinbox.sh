@@ -20,12 +20,13 @@ if [[ "${1:-}" == agent ]]; then
   cd "$INBOX_INSTALL_SOURCE"
   exec go run ./cmd/openagentinboxd deploy "$@"
 fi
+if [[ "${1:-}" == "--enable-upgrades" ]]; then shift; exec bash "$src/deploy/enable-upgrades.sh" "$@"; fi
 if [[ "${1:-}" == "--upgrade" ]]; then shift; exec bash "$src/deploy/upgrade-native.sh" "$@"; fi
 if [[ "${1:-}" == "--vps" ]]; then
   shift
   exec bash "$src/deploy/install-native.sh" "$@"
 fi
-if [[ $# != 0 ]]; then echo 'Usage: installer [--vps inbox.example.org]' >&2; exit 2; fi
+if [[ $# != 0 ]]; then echo 'Usage: installer [--vps inbox.example.org | --upgrade | --enable-upgrades RELEASE-PUBLIC-KEY.pem]' >&2; exit 2; fi
 mkdir -p "$prefix/releases" "$bindir"
 stage=$(mktemp -d "$prefix/releases/install.XXXXXXXX")
 trap 'if [[ -n "${stage:-}" ]]; then rm -rf -- "$stage"; fi' EXIT
