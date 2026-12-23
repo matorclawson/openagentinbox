@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/rodriveracom/openagentinbox/internal/releaseupdate"
 )
 
 func TestStageUpgradeVerifiesAndPublishesOnce(t *testing.T) {
@@ -23,8 +25,12 @@ func TestStageUpgradeVerifiesAndPublishesOnce(t *testing.T) {
 		Digest:      "sha256:" + hash(archive),
 		DownloadURL: releaseDownloadBase + version + "/" + name,
 	}
+	manifest := `{"product":"openagentinbox","version":"1.2.3"}`
+	signature := strings.Repeat("s", releaseupdate.SignatureSize)
 	metadata, err := json.Marshal(object{
-		"tag_name": version, "draft": false, "prerelease": false, "assets": []releaseAsset{asset},
+		"tag_name": version, "draft": false, "prerelease": false,
+		"assets": []releaseAsset{asset, releaseFixtureAsset(version, releaseupdate.Manifest, manifest),
+			releaseFixtureAsset(version, releaseupdate.Signature, signature)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -41,10 +47,21 @@ func TestStageUpgradeVerifiesAndPublishesOnce(t *testing.T) {
 	reply := "incorrect release bytes"
 	download := &http.Client{Transport: releaseRoundTrip(func(r *http.Request) (*http.Response, error) {
 		downloads++
-		if r.URL.String() != asset.DownloadURL || r.Header.Get("Accept-Encoding") != "identity" {
+		if r.Header.Get("Accept-Encoding") != "identity" {
+			t.Fatalf("unexpected download encoding: %s", r.Header)
+		}
+		var body string
+		switch r.URL.String() {
+		case asset.DownloadURL:
+			body = reply
+		case releaseDownloadBase + version + "/" + releaseupdate.Manifest:
+			body = manifest
+		case releaseDownloadBase + version + "/" + releaseupdate.Signature:
+			body = signature
+		default:
 			t.Fatalf("unexpected download request: %s", r.URL)
 		}
-		return &http.Response{StatusCode: 200, ContentLength: -1, Body: io.NopCloser(strings.NewReader(reply))}, nil
+		return &http.Response{StatusCode: 200, ContentLength: -1, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})}
 	s := &server{dir: t.TempDir()}
 	root := filepath.Join(s.dir, "upgrade-staging")
@@ -71,11 +88,15 @@ func TestStageUpgradeVerifiesAndPublishesOnce(t *testing.T) {
 
 	reply = archive
 	got, err := s.stageUpgrade(context.Background(), version, discovery, download)
-	if err != nil || got.Schema != stagedReleaseSchema || got.SHA256 != hash(archive) || got.Attempt == "" {
+	if err != nil || got.Schema != releaseupdate.Schema || got.SHA256 != hash(archive) || got.Attempt == "" {
 		t.Fatalf("stage returned %+v, %v", got, err)
 	}
-	if data, err := os.ReadFile(filepath.Join(pending, stagedArchiveName)); err != nil || string(data) != archive {
-		t.Fatalf("staged archive = %q, %v", data, err)
+	for name, want := range map[string]string{
+		releaseupdate.Archive: archive, releaseupdate.Manifest: manifest, releaseupdate.Signature: signature,
+	} {
+		if data, err := os.ReadFile(filepath.Join(pending, name)); err != nil || string(data) != want {
+			t.Fatalf("staged %s = %q, %v", name, data, err)
+		}
 	}
 	// A restarted daemon can return the same staged attempt with no outbound requests.
 	s = &server{dir: s.dir}
@@ -85,8 +106,8 @@ func TestStageUpgradeVerifiesAndPublishesOnce(t *testing.T) {
 	if _, err := s.stageUpgrade(context.Background(), "v1.2.4", nil, nil); err == nil {
 		t.Fatal("replaced the existing staged release")
 	}
-	if downloads != 4 {
-		t.Fatalf("downloads = %d, want 4", downloads)
+	if downloads != 6 {
+		t.Fatalf("downloads = %d, want 6", downloads)
 	}
 	ownerServer := archiveServer(t)
 	ownerServer.dir, ownerServer.origin, ownerServer.stageUpgrades = s.dir, "https://inbox.example", true

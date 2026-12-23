@@ -1,55 +1,79 @@
 #!/usr/bin/env bash
 # In-place release change for a running systemd installation.
 set -euo pipefail
-[[ $EUID == 0 && $# == 0 ]] || { echo 'Run sudo bash INSTALLER --upgrade on the VPS.' >&2; exit 2; }
+[[ $EUID == 0 ]] || { echo 'Run sudo bash INSTALLER --upgrade on the VPS.' >&2; exit 2; }
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+umask 022
 base=/opt/openagentinbox
 service=openagentinbox.service
 root=$(cd "$(dirname "$0")/../.." && pwd)
 version=0.14.0
 health=http://127.0.0.1:4310/api/health
+staged_before=
+if (( $# )); then
+  if [[ $# == 3 && $1 == --staged-version && $2 == "$version" &&
+        $3 =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ && $3 != "$version" ]]; then
+    staged_before=$3
+  else
+    echo 'The verified upgrade target does not match this installer.' >&2
+    exit 2
+  fi
+fi
 exec 9>"$base/install.lock"
 flock -n 9 || { echo 'Another installer is running.' >&2; exit 1; }
 previous=$(readlink -e "$base/active")
 [[ $previous == "$base/releases/"* && -x $previous/openagentinboxd ]] || exit 1
 systemctl is-active --quiet "$service"
 old=$(curl -fsS --max-time 3 "$health")
-case "$old" in
-  *'"version":"0.14.0"'*) echo '0.14.0 is already serving.'; exit 0;;
-  *'"version":"0.13.4"'*) before=0.13.4;;
-  *'"version":"0.13.3"'*) before=0.13.3;;
-  *'"version":"0.13.2"'*) before=0.13.2;;
-  *'"version":"0.13.1"'*) before=0.13.1;;
-  *'"version":"0.13.0"'*) before=0.13.0;;
-  *'"version":"0.12.14"'*) before=0.12.14;;
-  *'"version":"0.12.13"'*) before=0.12.13;;
-  *'"version":"0.12.12"'*) before=0.12.12;;
-  *'"version":"0.12.11"'*) before=0.12.11;;
-  *'"version":"0.11.0"'*) before=0.11.0;;
-  *'"version":"0.12.0"'*) before=0.12.0;;
-  *'"version":"0.12.1"'*) before=0.12.1;;
-  *'"version":"0.12.2"'*) before=0.12.2;;
-  *'"version":"0.12.3"'*) before=0.12.3;;
-  *'"version":"0.12.4"'*) before=0.12.4;;
-  *'"version":"0.12.5"'*) before=0.12.5;;
-  *'"version":"0.12.6"'*) before=0.12.6;;
-  *'"version":"0.12.7"'*) before=0.12.7;;
-  *'"version":"0.12.8"'*) before=0.12.8;;
-  *'"version":"0.12.9"'*) before=0.12.9;;
-  *'"version":"0.12.10"'*) before=0.12.10;;
-  *'"version":"0.10.4"'*) before=0.10.4;;
-  *'"version":"0.10.3"'*) before=0.10.3;;
-  *'"version":"0.10.2"'*) before=0.10.2;;
-  *'"version":"0.10.1"'*) before=0.10.1;;
-  *'"version":"0.10.0"'*) before=0.10.0;;
-  *'"version":"0.9.2"'*) before=0.9.2;;
-  *'"version":"0.9.1"'*) before=0.9.1;;
-  *'"version":"0.9.0"'*) before=0.9.0;;
-  *'"version":"0.8.0"'*) before=0.8.0;;
-  *'"version":"0.7.0"'*) before=0.7.0;;
-  *'"version":"0.6.0"'*) before=0.6.0;;
-  *'"version":"0.5.0"'*) before=0.5.0;;
-  *) echo 'This upgrade supports a running 0.5.0, 0.6.0, 0.7.0, 0.8.0, 0.9.0, 0.9.1, 0.9.2, 0.10.0, 0.10.1, 0.10.2, 0.10.3, 0.10.4, 0.11.0, 0.12.0, 0.12.1, 0.12.2, 0.12.3, 0.12.4, 0.12.5, 0.12.6, 0.12.7, 0.12.8, 0.12.9, 0.12.10, 0.12.11, 0.12.12, 0.12.13, 0.12.14, 0.13.0, 0.13.1, 0.13.2, 0.13.3 or 0.13.4 installation.' >&2; exit 1;;
-esac
+if [[ -n $staged_before ]]; then
+  # The helper ran from the root-owned active release. Check that it still
+  # matches under the installer lock before relying on the live health check.
+  [[ $("$previous/openagentinboxd" version) == "$staged_before" && $old == *"\"version\":\"$staged_before\""* ]] || {
+    echo 'The active release changed while the upgrade was being prepared.' >&2
+    exit 1
+  }
+  before=$staged_before
+elif [[ $old == *"\"version\":\"$version\""* ]]; then
+  echo "$version is already serving."
+  exit 0
+else
+  case "$old" in
+    *'"version":"0.13.4"'*) before=0.13.4;;
+    *'"version":"0.13.3"'*) before=0.13.3;;
+    *'"version":"0.13.2"'*) before=0.13.2;;
+    *'"version":"0.13.1"'*) before=0.13.1;;
+    *'"version":"0.13.0"'*) before=0.13.0;;
+    *'"version":"0.12.14"'*) before=0.12.14;;
+    *'"version":"0.12.13"'*) before=0.12.13;;
+    *'"version":"0.12.12"'*) before=0.12.12;;
+    *'"version":"0.12.11"'*) before=0.12.11;;
+    *'"version":"0.11.0"'*) before=0.11.0;;
+    *'"version":"0.12.0"'*) before=0.12.0;;
+    *'"version":"0.12.1"'*) before=0.12.1;;
+    *'"version":"0.12.2"'*) before=0.12.2;;
+    *'"version":"0.12.3"'*) before=0.12.3;;
+    *'"version":"0.12.4"'*) before=0.12.4;;
+    *'"version":"0.12.5"'*) before=0.12.5;;
+    *'"version":"0.12.6"'*) before=0.12.6;;
+    *'"version":"0.12.7"'*) before=0.12.7;;
+    *'"version":"0.12.8"'*) before=0.12.8;;
+    *'"version":"0.12.9"'*) before=0.12.9;;
+    *'"version":"0.12.10"'*) before=0.12.10;;
+    *'"version":"0.10.4"'*) before=0.10.4;;
+    *'"version":"0.10.3"'*) before=0.10.3;;
+    *'"version":"0.10.2"'*) before=0.10.2;;
+    *'"version":"0.10.1"'*) before=0.10.1;;
+    *'"version":"0.10.0"'*) before=0.10.0;;
+    *'"version":"0.9.2"'*) before=0.9.2;;
+    *'"version":"0.9.1"'*) before=0.9.1;;
+    *'"version":"0.9.0"'*) before=0.9.0;;
+    *'"version":"0.8.0"'*) before=0.8.0;;
+    *'"version":"0.7.0"'*) before=0.7.0;;
+    *'"version":"0.6.0"'*) before=0.6.0;;
+    *'"version":"0.5.0"'*) before=0.5.0;;
+    *) echo 'This upgrade supports a running 0.5.0, 0.6.0, 0.7.0, 0.8.0, 0.9.0, 0.9.1, 0.9.2, 0.10.0, 0.10.1, 0.10.2, 0.10.3, 0.10.4, 0.11.0, 0.12.0, 0.12.1, 0.12.2, 0.12.3, 0.12.4, 0.12.5, 0.12.6, 0.12.7, 0.12.8, 0.12.9, 0.12.10, 0.12.11, 0.12.12, 0.12.13, 0.12.14, 0.13.0, 0.13.1, 0.13.2, 0.13.3 or 0.13.4 installation.' >&2; exit 1;;
+  esac
+fi
 release=$(mktemp -d "$base/releases/build.XXXXXXXX")
 bash "$root/scripts/build-console-release.sh" "$release"
 chmod -R a+rX "$release"
@@ -82,7 +106,7 @@ wait_health(){
   return 1
 }
 wait_health "http://127.0.0.1:$port/api/health" "$instance" &&
-curl -fsS --max-time 3 "http://127.0.0.1:$port/api/health" | grep -Fq '"version":"0.14.0"' &&
+curl -fsS --max-time 3 "http://127.0.0.1:$port/api/health" | grep -Fq "\"version\":\"$version\"" &&
 curl -fsS --max-time 3 -o /dev/null "http://127.0.0.1:$port/inboxes/operator" || {
   echo 'Candidate preflight failed. Current server is still serving.' >&2
   # The log is root's own regular file. Show a bounded printable excerpt. The daemon logs the
@@ -126,11 +150,13 @@ confirm_stopped(){
 show_logs(){
   journalctl -u "$check" -u "$service" --no-pager -n 30 -o cat 2>/dev/null | sed 's/^/  | /' >&2 || true
 }
-[[ -f $db ]] || { echo "No store at $db. Current server is still serving." >&2; exit 1; }
-used=$(( $(stat -c %s "$db") + $(stat -c %s "$db-wal" 2>/dev/null || echo 0) ))
+runuser -u openagentinbox -- test -f "$db" || { echo "No store at $db. Current server is still serving." >&2; exit 1; }
+main_bytes=$(runuser -u openagentinbox -- stat -c %s "$db")
+wal_bytes=$(runuser -u openagentinbox -- stat -c %s "$db-wal" 2>/dev/null || echo 0)
+used=$(( main_bytes + wal_bytes ))
 avail=$(df --output=avail -B1 "$data" | tail -n 1)
 (( avail > 2 * used )) || { echo 'Not enough free disk space for a pre-upgrade copy. Current server is still serving.' >&2; exit 1; }
-install -d -m 0700 -o openagentinbox -g openagentinbox "$snaps"
+runuser -u openagentinbox -- install -d -m 0700 "$snaps"
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 snap="$snaps/pre-$before-to-$version-$stamp.sqlite"
 failed="$data/failed-upgrade-$stamp"
@@ -160,14 +186,14 @@ fi
 # holds this very file (an interrupted earlier run), the remaining sidecars join it.
 archive_failed_store(){
   local db=$1 dir=$2 n=0 target='' a f
-  install -d -m 0700 -o openagentinbox -g openagentinbox "$dir"
+  install -d -m 0700 "$dir"
   for a in "$dir"/attempt.*; do
     [[ -e $a/console.sqlite && $db -ef $a/console.sqlite ]] && target=$a
   done
   if [[ -z $target ]]; then
     while [[ -e $dir/attempt.$n ]]; do n=$((n+1)); done
     target=$dir/attempt.$n
-    install -d -m 0700 -o openagentinbox -g openagentinbox "$target"
+    install -d -m 0700 "$target"
     ln "$db" "$target/console.sqlite"
   fi
   for f in "$db-wal" "$db-shm"; do [[ ! -e $f ]] || mv -n "$f" "$target/$(basename "$f")"; done
@@ -176,10 +202,10 @@ archive_failed_store(){
 archive_stray_sidecars(){
   local db=$1 dir=$2 n=0 target f
   [[ -e $db-wal || -e $db-shm ]] || return 0
-  install -d -m 0700 -o openagentinbox -g openagentinbox "$dir"
+  install -d -m 0700 "$dir"
   while [[ -e $dir/attempt.$n ]]; do n=$((n+1)); done
   target=$dir/attempt.$n
-  install -d -m 0700 -o openagentinbox -g openagentinbox "$target"
+  install -d -m 0700 "$target"
   for f in "$db-wal" "$db-shm"; do [[ ! -e $f ]] || mv -n "$f" "$target/$(basename "$f")"; done
 }
 # restore_store DB FAILED-DIR SNAPSHOT SNAPSHOT-SHA256 STAGING: console.sqlite is never absent.
@@ -194,10 +220,13 @@ restore_store(){
     return 0
   fi
   archive_failed_store "$db" "$dir"
-  install -m 0600 -o openagentinbox -g openagentinbox "$snap" "$staging"
+  install -m 0600 "$snap" "$staging"
   mv -T "$staging" "$db"
 }
 # END restore_store
+store_digest(){
+  runuser -u openagentinbox -- sha256sum -- "$1" | cut -d' ' -f1
+}
 # The service reads this record from outside its data directory.
 record_upgrade(){
   local rolled_back=$1 state=$base/state temporary at
@@ -226,14 +255,15 @@ rollback(){
     exit 1
   fi
   # The copy must still match the checksum taken when it was written.
-  if [[ $(sha256sum < "$snap" | cut -d' ' -f1) != "$snap_sha" ]]; then
+  if [[ $(store_digest "$snap") != "$snap_sha" ]]; then
     echo "The pre-upgrade copy $snap no longer matches its checksum, so the store was not touched. Do not restore it." >&2
     exit 1
   fi
   trap '' INT TERM HUP
-  restore_store "$db" "$failed" "$snap" "$snap_sha" "$data/.restore.$stamp"
+  runuser -u openagentinbox -- /bin/bash -euc "$(declare -f archive_failed_store archive_stray_sidecars restore_store)
+restore_store \"\$@\"" restore "$db" "$failed" "$snap" "$snap_sha" "$data/.restore.$stamp"
   trap - INT TERM HUP
-  if [[ $(sha256sum < "$db" | cut -d' ' -f1) != "$snap_sha" ]]; then
+  if [[ $(store_digest "$db") != "$snap_sha" ]]; then
     echo "The restored store does not match the pre-upgrade copy $snap. The previous release was not started. The failed store is in $failed." >&2
     exit 1
   fi
@@ -267,7 +297,7 @@ systemd-run --quiet --unit="$check" --collect --property=User=openagentinbox --p
   INBOX_DATA="$data" INBOX_LISTEN=127.0.0.1 INBOX_PORT="$cport" INBOX_DEPLOY_INSTANCE="$cinstance" \
   "$release/openagentinboxd" serve || rollback
 wait_health "http://127.0.0.1:$cport/api/health" "$cinstance" "$check" &&
-curl -fsS --max-time 3 "http://127.0.0.1:$cport/api/health" | grep -Fq '"version":"0.14.0"' || rollback
+curl -fsS --max-time 3 "http://127.0.0.1:$cport/api/health" | grep -Fq "\"version\":\"$version\"" || rollback
 confirm_stopped "$check" || rollback
 activate "$release"
 # Once the installer has attempted to start the service on the public port, the candidate may have accepted
@@ -275,7 +305,7 @@ activate "$release"
 # failure from here on is never rolled back automatically: the service is stopped, the store
 # and the pre-upgrade copy are kept, and the manual restore steps are printed. Automatic
 # restore applies only to failures before this point, in the private check.
-wait_public(){ wait_health "$health" '"version":"0.14.0"' "$service"; }
+wait_public(){ wait_health "$health" "\"version\":\"$version\"" "$service"; }
 public_failure(){
   local state='The service is stopped'
   show_logs
@@ -289,11 +319,13 @@ To go back to $before and lose anything written since the copy, run as root:
   (
     set -eu
     systemctl stop $service
-    echo "$snap_sha  $snap" | sha256sum -c -
-    dest=$data/failed-by-hand-\$(date -u +%Y%m%dT%H%M%SZ)-\$\$
-    mkdir "\$dest"
-    for f in $db $db-wal $db-shm; do [ ! -e \$f ] || mv \$f "\$dest"/; done
-    install -m 0600 -o openagentinbox -g openagentinbox $snap $db
+    runuser -u openagentinbox -- /bin/bash -euc '
+      echo "$snap_sha  $snap" | sha256sum -c -
+      dest=$data/failed-by-hand-\$(date -u +%Y%m%dT%H%M%SZ)-\$\$
+      mkdir "\$dest"
+      for f in $db $db-wal $db-shm; do [ ! -e "\$f" ] || mv "\$f" "\$dest"/; done
+      install -m 0600 $snap $db
+    '
     ln -sfn $previous $base/active
     systemctl start $service
   )
@@ -307,8 +339,10 @@ if systemctl start "$service" && wait_public; then
   note_upgrade false
   echo "Serving $version. Previous release retained at $previous. Pre-upgrade copy: $snap"
   # Keep the newest three copies. Failed stores are never removed here.
-  mapfile -t stale < <(ls -1t "$snaps"/pre-*.sqlite 2>/dev/null | tail -n +4)
-  (( ${#stale[@]} == 0 )) || rm -f -- "${stale[@]}"
+  runuser -u openagentinbox -- /bin/bash -c '
+    mapfile -t stale < <(ls -1t "$1"/pre-*.sqlite 2>/dev/null | tail -n +4)
+    (( ${#stale[@]} == 0 )) || rm -f -- "${stale[@]}"
+  ' prune "$snaps" || echo 'Warning: could not prune older upgrade copies.' >&2
 else
   public_failure
 fi

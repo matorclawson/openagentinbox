@@ -14,35 +14,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/rodriveracom/openagentinbox/internal/releaseupdate"
 )
-
-const stagedReleaseSchema = "openagentinbox.staged-release/v1"
-const stagedArchiveName = "release.tar.gz"
-const stagedRecordName = "staged-release.json"
-
-type stagedRelease struct {
-	Schema  string `json:"schema"`
-	Attempt string `json:"attempt"`
-	Version string `json:"version"`
-	SHA256  string `json:"sha256"`
-	Size    int64  `json:"size"`
-}
-
-func newerRelease(want string) bool {
-	if len(want) > 64 || !releaseTag.MatchString(want) {
-		return false
-	}
-	installed := strings.Split(runningVersion, ".")
-	for i, part := range strings.Split(want[1:], ".") {
-		if len(part) != len(installed[i]) {
-			return len(part) > len(installed[i])
-		}
-		if part != installed[i] {
-			return part > installed[i]
-		}
-	}
-	return false
-}
 
 func upgradeDownloadClient() *http.Client {
 	return &http.Client{
@@ -77,9 +50,9 @@ func (s *server) startUpgrade(w http.ResponseWriter, r *http.Request) (any, erro
 	return object{"state": "staged", "attempt": record.Attempt}, nil
 }
 
-func (s *server) stageUpgrade(ctx context.Context, version string, discovery, download *http.Client) (stagedRelease, error) {
-	var empty stagedRelease
-	if !newerRelease(version) {
+func (s *server) stageUpgrade(ctx context.Context, version string, discovery, download *http.Client) (releaseupdate.Staged, error) {
+	var empty releaseupdate.Staged
+	if !releaseupdate.Newer(version, RunningVersion) {
 		return empty, failure{400, "Select a newer stable release"}
 	}
 	if !s.upgradeMu.TryLock() {
@@ -114,7 +87,7 @@ func (s *server) stageUpgrade(ctx context.Context, version string, discovery, do
 	if err != nil {
 		return empty, failure{503, "Release check unavailable"}
 	}
-	if release.Latest != version || release.packageAsset == nil {
+	if release.Latest != version || !release.PackageAvailable {
 		return empty, failure{409, "The selected release package is no longer available"}
 	}
 	work, err := os.MkdirTemp(root, ".download-")
@@ -123,11 +96,20 @@ func (s *server) stageUpgrade(ctx context.Context, version string, discovery, do
 	}
 	defer os.RemoveAll(work)
 	asset := *release.packageAsset
-	if err := downloadRelease(ctx, download, asset, filepath.Join(work, stagedArchiveName)); err != nil {
-		return empty, failure{503, "Could not download and verify the release package"}
+	for _, file := range []struct {
+		name  string
+		asset releaseAsset
+	}{
+		{releaseupdate.Archive, asset},
+		{releaseupdate.Manifest, *release.manifestAsset},
+		{releaseupdate.Signature, *release.signatureAsset},
+	} {
+		if err := downloadRelease(ctx, download, file.asset, filepath.Join(work, file.name)); err != nil {
+			return empty, failure{503, "Could not download and verify the release package"}
+		}
 	}
-	record := stagedRelease{
-		Schema: stagedReleaseSchema, Attempt: uuid.NewString(), Version: version,
+	record := releaseupdate.Staged{
+		Schema: releaseupdate.Schema, Attempt: uuid.NewString(), Version: version,
 		SHA256: strings.TrimPrefix(asset.Digest, "sha256:"), Size: asset.Size,
 	}
 	if err := commitStagedRelease(ctx, work, root, pending, record); err != nil {
@@ -136,26 +118,33 @@ func (s *server) stageUpgrade(ctx context.Context, version string, discovery, do
 	return record, nil
 }
 
-func stagedUpgradeRecord(dir string) (stagedRelease, error) {
-	var record stagedRelease
+func stagedUpgradeRecord(dir string) (releaseupdate.Staged, error) {
+	var record releaseupdate.Staged
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() {
 		return record, errors.New("invalid staged release directory")
 	}
-	path := filepath.Join(dir, stagedRecordName)
+	path := filepath.Join(dir, releaseupdate.Record)
 	info, err = os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > 1024 {
 		return record, errors.New("invalid staged release record")
 	}
 	data, err := os.ReadFile(path)
-	if err != nil || json.Unmarshal(data, &record) != nil || record.Schema != stagedReleaseSchema ||
-		uuid.Validate(record.Attempt) != nil || !releaseTag.MatchString(record.Version) ||
-		!releaseSHA256.MatchString("sha256:"+record.SHA256) || record.Size <= 0 || record.Size > maxReleasePackageBytes {
-		return stagedRelease{}, errors.New("invalid staged release record")
+	if err != nil || json.Unmarshal(data, &record) != nil || !record.Valid() {
+		return releaseupdate.Staged{}, errors.New("invalid staged release record")
 	}
-	archive, err := os.Lstat(filepath.Join(dir, stagedArchiveName))
-	if err != nil || !archive.Mode().IsRegular() || archive.Size() != record.Size {
-		return stagedRelease{}, errors.New("invalid staged release archive")
+	for _, file := range []struct {
+		name     string
+		min, max int64
+	}{
+		{releaseupdate.Archive, record.Size, record.Size},
+		{releaseupdate.Manifest, 1, releaseupdate.MaxManifest},
+		{releaseupdate.Signature, releaseupdate.SignatureSize, releaseupdate.SignatureSize},
+	} {
+		info, err := os.Lstat(filepath.Join(dir, file.name))
+		if err != nil || !info.Mode().IsRegular() || info.Size() < file.min || info.Size() > file.max {
+			return releaseupdate.Staged{}, errors.New("invalid staged release file")
+		}
 	}
 	return record, nil
 }
@@ -190,8 +179,8 @@ func downloadRelease(ctx context.Context, client *http.Client, asset releaseAsse
 	return archive.Sync()
 }
 
-func commitStagedRelease(ctx context.Context, work, root, pending string, record stagedRelease) error {
-	file, err := os.OpenFile(filepath.Join(work, stagedRecordName), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+func commitStagedRelease(ctx context.Context, work, root, pending string, record releaseupdate.Staged) error {
+	file, err := os.OpenFile(filepath.Join(work, releaseupdate.Record), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err
 	}

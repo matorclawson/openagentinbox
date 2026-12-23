@@ -39,7 +39,8 @@ func (f failure) Error() string { return f.msg }
 
 type handler func(http.ResponseWriter, *http.Request) (any, error)
 
-const runningVersion = "0.14.0"
+// RunningVersion is the version of the installed daemon.
+const RunningVersion = "0.14.0"
 
 type server struct {
 	resolver                                                     dnsResolver
@@ -227,7 +228,7 @@ func Run() error {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
-		json.NewEncoder(w).Encode(object{"product": "openagentinbox", "version": runningVersion, "instance": instance, "setup": n == 0})
+		json.NewEncoder(w).Encode(object{"product": "openagentinbox", "version": RunningVersion, "instance": instance, "setup": n == 0})
 	})
 	s.live.draining = make(chan struct{})
 	s.routes(mux)

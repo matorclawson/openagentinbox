@@ -3,7 +3,7 @@ import {Monitor,Sun,Moon,Server} from "lucide-react";
 
 const choices=[["system","System",Monitor],["light","Light",Sun],["dark","Dark",Moon]] as const;
 
-type Release = {latest: string; changelog?: string; packageAvailable: boolean};
+type Release = {latest: string; changelog?: string; packageAvailable: boolean; upgradesEnabled: boolean};
 type UpgradeRecord = {from: string; to: string; at: number; rolledBack: boolean};
 const stableVersion = /^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 function compareVersions(left: string, right: string) {
@@ -32,7 +32,8 @@ export function SettingsPage(){
   const latest = release?.latest ?? "";
   const comparison = compareVersions(latest, version);
   const packageMissing = comparison === 1 && !release?.packageAvailable;
-  const updateAvailable = comparison === 1 && release?.packageAvailable === true;
+  const updateAvailable = comparison === 1 && release?.packageAvailable === true && release.upgradesEnabled;
+  const updatesDisabled = comparison === 1 && release?.packageAvailable === true && !release.upgradesEnabled;
   async function upgrade(){
     if(!updateAvailable || upgradeState!=="idle")return;
     setUpgradeState("submitting");setConfirm(false);
@@ -89,6 +90,7 @@ export function SettingsPage(){
           latest:data.latest,
           changelog:typeof data.changelog==="string" ? data.changelog.trim() : undefined,
           packageAvailable:data.packageAvailable===true,
+          upgradesEnabled:data.upgradesEnabled===true,
         });
       }).catch(()=>{if(!abort.signal.aborted)failRelease(true)});
     return ()=>abort.abort();
@@ -109,16 +111,17 @@ export function SettingsPage(){
       </> : historyFailed ? "Unavailable" : history===null ? "No upgrade recorded" : "Checking…"}</output></div>
       {comparison===0 && <p>Up to date.</p>}
       {comparison===-1 && <p>The installed version is newer than the latest published release.</p>}
-      {packageMissing && <p>The upgrade package for {latest} is unavailable.</p>}
+      {packageMissing && <p>The signed upgrade package for {latest} is unavailable.</p>}
+      {updatesDisabled && <p>One-click upgrades are disabled on this installation.</p>}
       {release?.changelog && <details className="release-notes">
         <summary>Release notes</summary>
         <p>{release.changelog}</p>
       </details>}
-      {(failed || releaseFailed || historyFailed || packageMissing) && <button onClick={()=>retry(n=>n+1)}>Check again</button>}
+      {(failed || releaseFailed || historyFailed || packageMissing || updatesDisabled || upgradeState==="staged" || upgradeState==="unknown") && <button onClick={()=>retry(n=>n+1)}>Check again</button>}
       {updateAvailable && upgradeState==="idle" && !confirm && <button onClick={()=>setConfirm(true)}>Upgrade to {latest}</button>}
       {updateAvailable && confirm && <div><p>Prepare {latest} for upgrade?</p><button onClick={()=>void upgrade()}>Confirm upgrade</button> <button onClick={()=>setConfirm(false)}>Cancel</button></div>}
       {upgradeState==="submitting" && <p role="status">Starting upgrade…</p>}
-      {upgradeState==="staged" && <p role="status">Release downloaded and verified. Installation is pending.</p>}
+      {upgradeState==="staged" && <p role="status">Release downloaded. The installation service will verify the signature before applying it.</p>}
       {upgradeState==="accepted" && <p role="status">Upgrade accepted. The service may briefly disconnect.</p>}
       {upgradeState==="unknown" && <p role="alert">The upgrade outcome is unknown. Check the installation before trying again.</p>}
     </div>

@@ -116,6 +116,7 @@ async function waitForFixture(url, instance, processError) {
         : route.fulfill({json:{
           latest:latestRelease,changelog:"Improved mailbox search.\n<strong>Notes remain text.</strong>",
           packageAvailable:releaseChecks>2,
+          upgradesEnabled:releaseChecks>3,
         }});
     });
     let lastUpgrade=null;
@@ -138,8 +139,11 @@ async function waitForFixture(url, instance, processError) {
     await notes.getByText("Improved mailbox search.",{exact:false}).waitFor();
     await notes.getByText("<strong>Notes remain text.</strong>",{exact:false}).waitFor();
     if(await notes.locator("strong").count())throw Error("Release notes were interpreted as HTML");
-    await installation.getByText("The upgrade package for v1.2.3 is unavailable.",{exact:true}).waitFor();
+    await installation.getByText("The signed upgrade package for v1.2.3 is unavailable.",{exact:true}).waitFor();
     if(await installation.getByRole("button",{name:/^Upgrade to/}).count())throw Error("Settings offered an upgrade without a package");
+    await installation.getByRole("button",{name:"Check again"}).click();
+    await installation.getByText("One-click upgrades are disabled on this installation.",{exact:true}).waitFor();
+    if(await installation.getByRole("button",{name:/^Upgrade to/}).count())throw Error("Settings offered an upgrade while disabled");
     await installation.getByRole("button",{name:"Check again"}).click();
     await installation.getByRole("button",{name:"Upgrade to v1.2.3"}).waitFor();
     // Exercise the owner action with a fake helper response; no real upgrade is run.
@@ -190,7 +194,7 @@ async function waitForFixture(url, instance, processError) {
     await page.route("**/api/desk/upgrade", route => route.fulfill({json:{state:"staged",attempt:"fixture-stage"}}));
     await installation.getByRole("button",{name:"Upgrade to v1.2.3"}).click();
     await installation.getByRole("button",{name:"Confirm upgrade"}).click();
-    await installation.getByRole("status").getByText("Release downloaded and verified. Installation is pending.").waitFor();
+    await installation.getByRole("status").getByText("Release downloaded. The installation service will verify the signature before applying it.").waitFor();
     await page.unroute("**/api/desk/upgrade");
     latestRelease="v"+fixtureVersion.replace(/^v/,"");
     await page.getByRole("button",{name:"Agents",exact:true}).click();

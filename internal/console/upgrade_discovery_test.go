@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/rodriveracom/openagentinbox/internal/releaseupdate"
 )
 
 type releaseRoundTrip func(*http.Request) (*http.Response, error)
@@ -60,6 +62,11 @@ func TestReleaseDiscoveryDoesNotFollowRedirect(t *testing.T) {
 	}
 }
 
+func releaseFixtureAsset(tag, name, contents string) releaseAsset {
+	return releaseAsset{Name: name, State: "uploaded", Size: int64(len(contents)),
+		Digest: "sha256:" + hash(contents), DownloadURL: releaseDownloadBase + tag + "/" + name}
+}
+
 func TestLatestReleasePackageAvailability(t *testing.T) {
 	const tag = "v1.2.3"
 	const name = "openagentinbox-1.2.3-release.tar.gz"
@@ -91,7 +98,7 @@ func TestLatestReleasePackageAvailability(t *testing.T) {
 			return []releaseAsset{a}
 		}, false},
 		{"oversize", func(a releaseAsset) []releaseAsset {
-			a.Size = maxReleasePackageBytes + 1
+			a.Size = releaseupdate.MaxArchive + 1
 			return []releaseAsset{a}
 		}, false},
 		{"mismatched path", func(a releaseAsset) []releaseAsset {
@@ -102,7 +109,9 @@ func TestLatestReleasePackageAvailability(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			body, err := json.Marshal(object{
 				"tag_name": tag, "body": "Published notes", "draft": false, "prerelease": false,
-				"assets": test.assets(published),
+				"assets": append(test.assets(published),
+					releaseFixtureAsset(tag, releaseupdate.Manifest, "{}"),
+					releaseFixtureAsset(tag, releaseupdate.Signature, strings.Repeat("s", releaseupdate.SignatureSize))),
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -117,7 +126,7 @@ func TestLatestReleasePackageAvailability(t *testing.T) {
 			if test.want && (got.packageAsset == nil || *got.packageAsset != published) {
 				t.Fatalf("unexpected package: %+v", got.packageAsset)
 			}
-			got.packageAsset = nil
+			got.packageAsset, got.manifestAsset, got.signatureAsset = nil, nil, nil
 			want := releaseInfo{Latest: tag, Changelog: "Published notes", PackageAvailable: test.want}
 			if err != nil || got != want {
 				t.Fatalf("got %+v, %v, want %+v", got, err, want)

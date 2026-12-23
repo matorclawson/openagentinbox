@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"os"
+
+	"github.com/rodriveracom/openagentinbox/internal/releaseupdate"
 )
 
 const upgradeRecordPath = "/opt/openagentinbox/state/upgrade.json"
@@ -42,7 +44,7 @@ func readUpgradeRecord(path string) (*upgradeRecord, error) {
 	}
 	var record upgradeRecord
 	if len(data) > upgradeRecordLimit || json.Unmarshal(data, &record) != nil ||
-		!releaseTag.MatchString("v"+record.From) || !releaseTag.MatchString("v"+record.To) ||
+		!releaseupdate.Tag.MatchString("v"+record.From) || !releaseupdate.Tag.MatchString("v"+record.To) ||
 		record.From == record.To || record.At <= 0 || record.At > 253402300799 || record.RolledBack == nil {
 		return nil, errors.New("invalid upgrade record")
 	}
