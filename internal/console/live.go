@@ -149,6 +149,7 @@ func (c *changes) watchers() map[string]bool {
 }
 func (s *server) liveRoutes(add func(string, handler)) {
 	add("GET /api/desk/live", s.workspace)
+	add("GET /api/desk/overdue-requests", s.overdueRequests)
 	add("POST /api/desk/batch", s.batch)
 	add("POST /api/desk/roster", s.grant)
 	add("POST /api/desk/roster/cancel", s.cancelRoster)
@@ -176,7 +177,7 @@ func (s *server) workspace(_ http.ResponseWriter, r *http.Request) (any, error) 
 	for key, query := range map[string]string{
 		"probes":    "SELECT c.label,p.confirmed,p.incident,(SELECT count(*) FROM onboarding WHERE host=c.id AND verified>0),c.id FROM host_probes p JOIN paired_cli c ON c.id=p.host ORDER BY p.incident DESC,c.label LIMIT 512",
 		"listeners": "SELECT a.name,coalesce(l.at,0),coalesce(l.mode,'unknown') FROM agents a LEFT JOIN listener_checks l ON a.name=l.seat WHERE a.key IS NOT NULL AND NOT EXISTS(SELECT 1 FROM archived_boxes z WHERE z.box=a.name) ORDER BY a.name",
-		"overdue":   "SELECT r.id,r.seat,r.due,r.state,m.subject,m.created_at FROM mail_receipts r JOIN messages m ON m.id=r.id WHERE r.due IS NOT NULL AND r.escalated=r.due AND r.state IN ('pending','accepted','deferred') ORDER BY r.seat,r.due LIMIT " + strconv.Itoa(overdueShown),
+		"overdue":   overdueSelect + overdueFrom + overdueOrder + " LIMIT " + strconv.Itoa(closeLimit),
 		"requests":  "SELECT state,count(*) FROM mail_receipts WHERE state IN ('pending','accepted','deferred') GROUP BY state ORDER BY state",
 		"onboarding": `SELECT o.name,c.label,o.owner,o.verified,o.expires,o.problem,o.host,
             EXISTS(SELECT 1 FROM addresses a JOIN agents g ON g.name=a.box
@@ -207,6 +208,9 @@ func (s *server) workspace(_ http.ResponseWriter, r *http.Request) (any, error) 
 		"mail":     "SELECT m.subject,m.sender,d.seat,m.created_text,m.id FROM messages m JOIN deliveries d USING(seq) ORDER BY m.seq DESC LIMIT 8",
 		"roster":   "SELECT substr(host,instr(host,'/')+1),count(*),min(expires),host,coalesce((SELECT ip FROM roster_binding b WHERE b.host=roster.host),'Reauthorize roster') FROM roster WHERE host NOT LIKE 'cli:%' AND expires>?1 GROUP BY host ORDER BY host",
 	} {
+		if key == "overdue" && r.URL.Query().Get("overdue") == "0" {
+			continue
+		}
 		var args []any
 		if key == "pending" || key == "roster" || key == "clients" {
 			args = []any{now()}
@@ -247,12 +251,14 @@ func (s *server) workspace(_ http.ResponseWriter, r *http.Request) (any, error) 
 	}
 	data["stale"] = stale
 	data["staleBatch"] = staleBatch
-	// All overdue requests, of which the list above may show only the first overdueShown.
-	var overdue int
-	if e := s.store.Reader().QueryRowContext(r.Context(), "SELECT count(*) FROM mail_receipts r JOIN messages m ON m.id=r.id WHERE r.due IS NOT NULL AND r.escalated=r.due AND r.state IN ('pending','accepted','deferred')").Scan(&overdue); e != nil {
-		return nil, e
+	// Keep the original snapshot fields for clients that still consume them.
+	if r.URL.Query().Get("overdue") != "0" {
+		var overdue int
+		if e := s.store.Reader().QueryRowContext(r.Context(), "SELECT count(*)"+overdueFrom).Scan(&overdue); e != nil {
+			return nil, e
+		}
+		data["overdueTotal"] = overdue
 	}
-	data["overdueTotal"] = overdue
 	return data, nil
 }
 

@@ -72,7 +72,7 @@ async function freePort() {
       return { status: r.status, body: await r.json() };
     }, [route, body]);
     const tokens = {};
-    for (const name of ["worker", "gone", "fresh"]) {
+    for (const name of ["worker", "gone", "fresh", "zz-overdue"]) {
       const made = await api("agents", { name });
       if (made.status !== 200) throw Error("could not create " + name + ": " + JSON.stringify(made));
       tokens[name] = made.body.credential;
@@ -109,6 +109,8 @@ async function freePort() {
     const table = panel.getByRole("table");
     await table.getByRole("link", {name: "Review the plan"}).waitFor();
     await panel.getByLabel("Inbox").selectOption("worker");
+    await table.getByRole("link", {name: "Recent question"}).waitFor({state: "detached"});
+    await table.getByRole("link", {name: "Approve the spec"}).waitFor();
     if (await table.getByRole("row").count() !== 3) throw Error("The inbox filter did not isolate the worker requests");
     if (shots) await page.screenshot({ path: path.join(shots, "activity-before-cleanup.png"), fullPage: true });
     await table.getByRole("button", {name: "Resolve Review the plan"}).click();
@@ -125,8 +127,8 @@ async function freePort() {
     if (shots) await page.screenshot({ path: path.join(shots, "activity-after-cleanup.png"), fullPage: true });
     // The agent's button closes exactly the overdue requests it lists, after saying so.
     await panel.getByLabel("Inbox").selectOption("fresh");
-    await panel.getByRole("button", {name: "Expire all 1 listed for fresh"}).click();
-    await panel.getByText(/This closes the 1 overdue requests listed for fresh/).waitFor();
+    await panel.getByRole("button", {name: "Expire 1 request for fresh"}).click();
+    await panel.getByText(/This closes the 1 overdue request for fresh/).waitFor();
     await panel.getByRole("button", {name: "Confirm", exact: true}).click();
     await summary.getByText(/0 overdue/).waitFor();
     await summary.getByText(/1 pending/).waitFor();
@@ -143,13 +145,33 @@ async function freePort() {
     const pagingStore = new DatabaseSync(path.join(data, "console.sqlite"));
     const markOverdue = pagingStore.prepare("UPDATE mail_receipts SET due=?,escalated=? WHERE id=?");
     paginationIds.forEach((id, index) => markOverdue.run(nowMs - day + index, nowMs - day + index, id));
+    // Put a second inbox beyond the old 500-row cutoff. Seed the extra rows in one transaction.
+    const addMessage = pagingStore.prepare("INSERT INTO messages(id,sender,subject,created_at,bytes,body) VALUES(?,'owner',?,?,0,x'')");
+    const addReceipt = pagingStore.prepare("INSERT INTO mail_receipts(id,seat,state,due,escalated) VALUES(?,?,'pending',?,?)");
+    pagingStore.exec("BEGIN");
+    for (let i = 21; i <= 500; i++) {
+      const id = randomUUID(), due = nowMs - day + i;
+      addMessage.run(id, "Pagination fixture " + i, nowMs);
+      addReceipt.run(id, i === 500 ? "zz-overdue" : "worker", due, due);
+    }
+    pagingStore.exec("COMMIT");
     pagingStore.close();
     await page.reload();
     const pages = panel.getByRole("navigation", {name: "Overdue request pages"});
-    await pages.getByText("Page 1 of 2").waitFor();
+    await pages.getByText("Page 1 of 26").waitFor();
+    await panel.getByLabel("Inbox").selectOption("zz-overdue");
+    await table.getByRole("link", {name: "Pagination fixture 500", exact: true}).waitFor();
+    if (await table.getByRole("row").count() !== 2) throw Error("The filter did not find the inbox beyond the first batch");
+    await panel.getByLabel("Inbox").selectOption("");
+    await pages.getByText("Page 1 of 26").waitFor();
     await pages.getByRole("button", {name: "Next"}).click();
     await table.getByRole("link", {name: "Pagination fixture 20"}).waitFor();
-    if (await table.getByRole("row").count() !== 2) throw Error("The second page should contain one request");
+    for (let number = 3; number <= 26; number++) {
+      await pages.getByRole("button", {name: "Next"}).click();
+      await pages.getByText("Page " + number + " of 26", {exact: true}).waitFor();
+    }
+    await table.getByRole("link", {name: "Pagination fixture 500", exact: true}).waitFor();
+    if (await table.getByRole("row").count() !== 2) throw Error("The final page should contain one request");
     // Listener check-ins reach the open page without a reload, and a seat that stopped checking in turns Offline.
     const report = async (name, mode) => {
       const r = await fetch(url + "/api/agent/listener", { method: "POST", body: JSON.stringify({ mode }),

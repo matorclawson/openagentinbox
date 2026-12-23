@@ -1,7 +1,7 @@
 "use client";
 import type {Receipt} from "./onboarding-status";
 import { useEffect, useState } from "react";
-import { RequestsPanel, type OverdueRequest } from "./requests-panel";
+import { RequestsPanel } from "./requests-panel";
 import type {InboxEntry} from "./workspace-nav";
 import { Confirm } from "./confirm";
 import { listenerStatus, snapshotExpiry } from "./listener-status";
@@ -9,11 +9,9 @@ import { Activity, ArrowUpRight, Mail, Radio, UserRoundPlus, Users } from "lucid
 
 export type Live = {
   probes?:[string,number,number,number,string][];
-  overdue?:OverdueRequest[];
   requests?:[string,number][];
   stale?:number;
   staleBatch?:number;
-  overdueTotal?:number;
   listeners?:[string,number,string][];
   now:number;
   cursor: string;
@@ -43,7 +41,7 @@ export function useWorkspace(owner?: string|null) {
       while (!abort.signal.aborted) {
         try {
           if(Date.now()>=expiry)cursor="";
-          const r=await fetch("/api/desk/live?compact=1&after="+encodeURIComponent(cursor),{signal:abort.signal,cache:"no-store"});
+          const r=await fetch("/api/desk/live?compact=1&overdue=0&after="+encodeURIComponent(cursor),{signal:abort.signal,cache:"no-store"});
           if(r.status===401){setData(null);setConnection("Session ended");return}
           if(!r.ok) throw Error("disconnected");
           const snapshot:Live & {unchanged?:boolean}=await r.json();
@@ -103,7 +101,7 @@ export function Workspace({data,connection,review,openBox}:{data:Live|null;conne
    {probeMessage&&<p role="alert">{probeMessage}</p>}
    <details><summary>Seat listener checks</summary>{data?.listeners?.map(([seat,at,mode])=><p key={seat}>{seat} · {listenerStatus(at,mode,data.now)} · {at?new Date(at).toLocaleTimeString():"—"}</p>)}</details>
    </section>
-   <section className="stream"><h2>Overdue requests</h2><RequestsPanel overdue={data?.overdue??[]} total={data?.overdueTotal??0} open={data?.requests??[]} stale={data?.stale??0} batch={data?.staleBatch??0}/></section>
+   <section className="stream"><h2>Overdue requests</h2><RequestsPanel cursor={data?.cursor} open={data?.requests??[]} stale={data?.stale??0} batch={data?.staleBatch??0}/></section>
    <details className="stream" open><summary>Recent activity</summary><ol>{feed.slice(0,5).map((v,i)=><li key={v.at+"-"+i}>{v.mail?<Mail size={16}/>:<Users size={16}/>}<div>{v.mail?<button onClick={()=>openBox(v.box)}>{v.title}</button>:<b>{v.title}</b>}<small>{v.detail}</small></div><time title={new Date(v.at).toLocaleString()}>{new Date(v.at).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}</time></li>)}</ol>{!feed.length&&<p>{data?"Activity will appear when someone joins or sends mail.":"Connecting to your workspace…"}</p>}</details>
  </section>
 }
