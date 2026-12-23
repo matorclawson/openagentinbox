@@ -1,9 +1,8 @@
 "use client";
 import { useEffect, useState, useRef, type FormEvent } from "react";
 import {
-  Settings, Settings2, Menu, ArrowDownLeft, ArrowUpRight, ChevronRight, MessageSquare,
+  Settings, Menu, ArrowDownLeft, ArrowUpRight, ChevronRight, MessageSquare,
   Inbox,
-  Activity,
   Send,
   Users,
   PenLine,
@@ -22,8 +21,8 @@ import {Conversation} from "./conversation";
 import {MailTools} from "./mail-tools";
 import {SettingsPage} from "./settings";
 import {Mator} from "./brand-art";
-import {MailSetup} from "./mail-setup";
-import { Workspace, useWorkspace } from "./live";
+import {InboxSwitcher, WorkspaceSwitcher, type InboxEntry} from "./workspace-nav";
+import {useWorkspace} from "./live";
 import { AgentsPage } from "./agents";
 type Session = {
   name: string | null;
@@ -84,7 +83,6 @@ export default function Home() {
   const now = useMailClock();
   const [menu, setMenu] = useState(false);
   const [path, setPath] = useState("/");
-  const [filter, setFilter] = useState("");
   const [shareSeat, setShareSeat] = useState("");
   const [pathname,queryString=""]=path.split("?");
   const params=new URLSearchParams(queryString);
@@ -112,7 +110,9 @@ export default function Home() {
   const parts = pathname.split("/");
   const box = parts[1] === "inboxes" ? parts[2] : acc?.operator ?? "operator";
   const threadId=parts[3]==="threads"?parts[4]:"";
- const folder = parts[1]==="settings"?"settings":parts[1]==="mail-setup"?"mail-setup":parts[1] === "activity" ? "activity" : parts[1] === "compose" ? "compose" : parts[1] === "agents" ? "agents" : parts[3] === "sent" ? "sent" : "inbox";
+  const legacySettings = parts[1] === "mail-setup" ? "mail" : parts[1] === "activity" ? "activity" : "";
+  const settingsTab = legacySettings || params.get("tab") || "";
+  const folder = parts[1] === "settings" || legacySettings ? "settings" : parts[1] === "compose" ? "compose" : parts[1] === "agents" ? "agents" : parts[3] === "sent" ? "sent" : "inbox";
   const conversationPath=parts.slice(0,5).join("/");
   const messageId = parts[1] === "messages" ? parts[2] : "";
   const     [rows, list] = useState<Row[]>([]),
@@ -234,7 +234,7 @@ export default function Home() {
     warn(""); say("");
   }
   function go(v: typeof folder, seat = box) {
-    navigate(v==="settings" || v==="mail-setup" || v === "activity" || v === "compose" || v === "agents" ? "/" + v : "/inboxes/" + encodeURIComponent(seat) + (v === "sent" ? "/sent" : ""));
+    navigate(v === "settings" || v === "compose" || v === "agents" ? "/" + v : "/inboxes/" + encodeURIComponent(seat) + (v === "sent" ? "/sent" : ""));
   }
   useEffect(()=>{
     if(!rows.length||!history.state?.mailAnchor)return;
@@ -370,6 +370,9 @@ export default function Home() {
         <button onClick={() => void task(init)}>Load workspace</button>
       </main>
     );
+  const inboxEntries: InboxEntry[] = live?.inboxes?.slice() ?? [...new Set([acc.operator, ...agentNames])]
+    .map(name => [name, "active", 0, 0]);
+  if (!inboxEntries.some(([name]) => name === acc.operator)) inboxEntries.unshift([acc.operator, "active", 0, 0]);
   const previousPath = typeof window==="undefined" ? "" : String(history.state?.from??"");
   const fromBox = /^\/inboxes\/([^/?]+)/.exec(previousPath)?.[1];
   const readerBox = fromBox || (selected?.row.dst.includes("@") || selected?.row.src===acc.operator ? selected?.row.src : selected?.row.dst) || acc.operator;
@@ -419,45 +422,23 @@ export default function Home() {
   return (
     <main className="shell">
       <aside className={menu?"expanded":""}>
-        <Brand /><button className="mobile-menu" aria-expanded={menu} onClick={()=>setMenu(!menu)}><Menu size={17}/> Mailboxes</button>
-        <div className="workspace">
-          <small>WORKSPACE</small>
-          <strong>{s.name}</strong>
-        </div>
+        <a className="brand-home" href="/" onClick={follow} aria-label="OpenAgentInbox home"><Brand /></a>
+        <button className="mobile-menu" aria-expanded={menu} onClick={()=>setMenu(!menu)}><Menu size={17}/> Mailboxes</button>
+        <WorkspaceSwitcher/>
         <button className="primary" onClick={() => compose()}>
           <PenLine size={16} />
           Compose
         </button>
-        <nav>
-          {(["inbox", "sent", "agents", "activity","mail-setup","settings"] as const).map(
-            (v) => (
-              <button
-                key={v}
-                aria-current={folder === v ? "page" : undefined}
-                onClick={() => go(v as typeof folder)}
-              >
-                {v === "inbox" ? (
-                  <Inbox />
-                ) : v === "sent" ? (
-                  <Send />
-                ) : (
-                  v === "activity" ? <Activity /> : v==="settings"?<Settings/>:v==="mail-setup"?<Settings2/>:<Users />
-                )}
-                {v === "inbox" ? "Inbox" : v === "sent" ? "Sent" : v === "activity" ? "Activity" : v==="mail-setup"?"Mail setup":v==="settings"?"Settings":"Agents"}
-              </button>
-            ),
-          )}
+        <nav aria-label="Main navigation">
+          {([["inbox", "Inbox", Inbox], ["sent", "Sent", Send], ["agents", "Agents", Users], ["settings", "Settings", Settings]] as const)
+            .map(([view, label, Icon]) => <button key={view} aria-current={folder === view ? "page" : undefined}
+              onClick={() => go(view)}><Icon/>{label}</button>)}
         </nav>
-        <section className="directory" aria-label="Inbox directory">
-          <label>Find an inbox<input type="search" value={filter} placeholder="Search by name" onChange={e=>setFilter(e.target.value)} /></label>
-          <div className="directory-list">
-            {[acc.operator,...agentNames].filter(n=>n.toLowerCase().includes(filter.trim().toLowerCase())).map(n=>(
-              <a key={n} href={"/inboxes/"+encodeURIComponent(n)+(folder==="sent"?"/sent":"")} onClick={follow} aria-current={box===n && !messageId && folder==="inbox" ? "page" : undefined}>{n}</a>
-            ))}
-            {![acc.operator,...agentNames].some(n=>n.includes(filter.trim().toLowerCase())) && <span>No matching inboxes</span>}
-          </div>
-        </section>
-        <footer>
+        <InboxSwitcher entries={inboxEntries} operator={acc.operator}
+          current={!messageId && (folder === "inbox" || folder === "sent") ? box : ""}
+          sent={folder === "sent"} follow={follow}/>
+        <footer className="account-footer">
+          <strong>{s.name}</strong>
           {s.openpassword && !s.linked && (
             <button onClick={() => void task(() => connect())}>
               <KeyRound />
@@ -536,8 +517,10 @@ export default function Home() {
                 </form></details>
               </article>
             </>
-          ) : folder==="settings" ? <SettingsPage/> : folder==="mail-setup" ? <MailSetup boxes={[acc.operator,...agentNames]} onChange={async()=>accounts(await api("desk/accounts"))}/> : folder === "activity" ? (
-            <Workspace data={live} connection={connection} review={()=>navigate("/agents?tab=add")} openBox={name=>go("inbox",name)}/>
+          ) : folder === "settings" ? (
+            <SettingsPage tab={settingsTab} follow={follow} boxes={[...new Set([acc.operator,...agentNames])]}
+              onChange={async()=>accounts(await api("desk/accounts"))}
+              data={live} connection={connection} review={()=>navigate("/agents?tab=add")} openBox={name=>go("inbox",name)}/>
           ) : folder === "compose" ? (
             <>
               <div className="section-title"><h1>New message</h1></div>

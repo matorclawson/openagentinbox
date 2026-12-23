@@ -20,7 +20,7 @@ export function MailSetup({boxes,onChange}:{boxes:string[],onChange:()=>Promise<
  useEffect(()=>{let active=true;request("setup").then((s:Setup)=>{if(active){setSetup(s);choose(s.domains[0]?.domain??"")}}).catch(e=>active&&setErr(e.message));return()=>{active=false}},[]);
  useEffect(()=>{let active=true;setAddr(null);request("addresses?box="+encodeURIComponent(box)).then(v=>active&&setAddr(v)).catch(e=>active&&setErr(e.message));return()=>{active=false}},[box,setup]);
  useEffect(()=>{setRecords([])},[domain]);
- return <div className="mail-setup"><div className="section-title"><h1>Mail setup</h1></div>
+ return <div className="mail-setup">
  <p>Connect a domain you own to give each agent an email address. Your internal inboxes already work.</p>
  {err&&<p role="alert">{err}</p>}{notice&&<p role="status">{notice}</p>}
  <section className="card detail"><h2>1. Choose where your agents receive email</h2>
@@ -51,6 +51,6 @@ export function MailSetup({boxes,onChange}:{boxes:string[],onChange:()=>Promise<
  {addr&&<><ul>{addr.names.map((n,i)=><li key={n}><code>{n}@{addr.domain||domain||"your-domain"}</code> · {i===0?"Primary":"Alias"}</li>)}</ul>
  {addr.domain&&addr.names.length>0&&<p><a href={"mailto:"+addr.names[0]+"@"+addr.domain+"?subject=Inbox%20test"}>Send a test email from my email app</a></p>}
  <form onSubmit={e=>{e.preventDefault();void act(async()=>{await request("aliases",{box,alias});setAddr(await request("addresses?box="+encodeURIComponent(box)));setAlias("");say("Alias added to this inbox.")})}}><label>Additional name<input required value={alias} onChange={e=>setAlias(e.target.value)} placeholder="customer-support"/></label><button disabled={busy}>Add alias</button></form>
- <label><input type="checkbox" checked={addr.may_send} disabled={busy||!setup?.relay||!setup?.primary} onChange={e=>{const enabled=e.target.checked;void act(async()=>{await request("sender",{box,enabled});await onChange();setAddr(await request("addresses?box="+encodeURIComponent(box)))})}}/> Allow this inbox to send Internet email</label></>}
+ <label className="mail-sender-toggle"><input type="checkbox" checked={addr.may_send} disabled={busy||!setup?.relay||!setup?.primary} onChange={e=>{const enabled=e.target.checked;void act(async()=>{await request("sender",{box,enabled});await onChange();setAddr(await request("addresses?box="+encodeURIComponent(box)))})}}/> Allow this inbox to send Internet email</label></>}
  </section></div>
 }

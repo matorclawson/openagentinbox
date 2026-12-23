@@ -1,92 +1,140 @@
 "use client";
-import { useState } from "react";
+import {useEffect, useState} from "react";
 
 // id, seat, due, state, subject, created (Unix ms)
-export type OverdueRequest = [string, string, number, string, string, number];
+type OverdueRequest = [string, string, number, string, string, number];
 
-const HOUR = 3600000, DAY = 24 * HOUR;
+type OverdueBatch = {
+  rows: OverdueRequest[];
+  seats: string[];
+  total: number;
+  filtered: number;
+  batch: number;
+  batchSize: number;
+};
+
+const pageSize = 20;
+const hour = 3600000, day = 24 * hour;
 function age(ms: number) {
   const span = Math.max(0, Date.now() - ms);
-  return span >= DAY ? Math.floor(span / DAY) + " d" : Math.max(1, Math.floor(span / HOUR)) + " h";
+  return span >= day ? Math.floor(span / day) + " d" : Math.max(1, Math.floor(span / hour)) + " h";
 }
 async function post(path: string, body: object) {
-  const r = await fetch("/api/desk/" + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  const v = await r.json();
-  if (!r.ok) throw Error(v.error || "Request failed");
-  return v;
+  const response = await fetch("/api/desk/" + path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const result = await response.json();
+  if (!response.ok) throw Error(result.error || "Request failed");
+  return result;
 }
 
-// What needs the owner, first; overdue requests by seat with their age, collapsed; one click to close them.
-// The page updates by itself: closing a request changes the live data and the lists redraw.
-export function RequestsPanel({ overdue, total, open, stale, batch }: { overdue: OverdueRequest[]; total: number; open: [string, number][]; stale: number; batch: number }) {
-  const [busy, setBusy] = useState(false), [message, setMessage] = useState(""), [confirm, setConfirm] = useState(false);
-  const [confirmSeat, setConfirmSeat] = useState("");
-  // One run closes at most a batch of the stale requests.
+export function RequestsPanel({cursor, open, stale, batch}: {
+  cursor?: string; open: [string, number][]; stale: number; batch: number;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState("");
+  const [confirm, setConfirm] = useState<"stale" | string[] | null>(null);
+  const [seat, setSeat] = useState("");
+  const [page, setPage] = useState(0);
+  const [refresh, setRefresh] = useState(0);
+  const [result, setResult] = useState<{seat: string; data: OverdueBatch} | null>(null);
+  // A server batch contains whole table pages and fits one per-inbox expiry call.
+  const batchSize = result?.data.batchSize ?? pageSize;
+  const requestedBatch = Math.floor(page * pageSize / batchSize);
+
+  useEffect(() => {
+    if (!cursor) return;
+    const controller = new AbortController();
+    const query = new URLSearchParams({seat, batch: String(requestedBatch)});
+    async function load() {
+      setLoadError("");
+      try {
+        const response = await fetch("/api/desk/overdue-requests?" + query, {
+          cache: "no-store", signal: controller.signal,
+        });
+        if (!response.ok) throw Error();
+        const data: OverdueBatch = await response.json();
+        if (controller.signal.aborted) return;
+        setResult({seat, data});
+        setPage(current => Math.min(current, Math.max(0, Math.ceil(data.filtered / pageSize) - 1)));
+      } catch {
+        if (!controller.signal.aborted) setLoadError("Could not load overdue requests.");
+      }
+    }
+    void load();
+    return () => controller.abort();
+  }, [cursor, refresh, requestedBatch, seat]);
+
+  const seats = result?.data.seats ?? [];
+  const filtered = cursor && result?.seat === seat ? result.data : null;
+  const current = filtered?.batch === requestedBatch ? filtered : null;
+  const pageCount = Math.max(1, Math.ceil((filtered?.filtered ?? 0) / pageSize));
+  const index = Math.min(page, pageCount - 1);
+  const offset = index * pageSize - requestedBatch * batchSize;
+  const visible = current?.rows.slice(offset, offset + pageSize) ?? [];
   const closing = batch > 0 ? Math.min(stale, batch) : stale;
-  async function act(fn: () => Promise<unknown>) {
+  const totals = open.map(([state, n]) => n + " " + state).join(", ");
+
+  async function act(path: string, body: object) {
     setBusy(true);
-    setMessage("");
+    setError("");
     try {
-      await fn();
-    } catch (e) {
-      setMessage((e as Error).message);
+      await post(path, body);
+      setRefresh(value => value + 1);
+    } catch (error) {
+      setError((error as Error).message);
     } finally {
       setBusy(false);
-      setConfirm(false);
-      setConfirmSeat("");
+      setConfirm(null);
     }
   }
-  const bySeat = new Map<string, OverdueRequest[]>();
-  for (const row of overdue) bySeat.set(row[1], [...(bySeat.get(row[1]) ?? []), row]);
-  const totals = open.map(([state, n]) => n + " " + state).join(", ");
-  return (
-    <section aria-label="Requests" className="requests-panel">
-      <p role="status">
-        <strong>{total} overdue</strong> · {stale} stale
-        {totals ? " · Open: " + totals : " · No open requests"}
-      </p>
-      {stale > 0 && !confirm && (
-        <button disabled={busy} onClick={() => setConfirm(true)}>Expire {closing < stale ? closing + " of " + stale : stale} stale requests</button>
-      )}
-      {confirm && (
-        <p>
-          This closes {closing} requests that are open more than 72 hours or addressed to a retired seat, and tells their senders and recipients.{closing < stale ? " The other " + (stale - closing) + " stay until you run it again." : ""}{" "}
-          <button disabled={busy} onClick={() => void act(() => post("expire-requests", { apply: true }))}>Confirm</button>{" "}
-          <button disabled={busy} onClick={() => setConfirm(false)}>Cancel</button>
-        </p>
-      )}
-      {message && <p role="alert">{message}</p>}
-      {overdue.length === 0 && <p>No overdue requests.</p>}
-      {total > overdue.length && <p>Listing {overdue.length} of {total} overdue requests.</p>}
-      {[...bySeat.entries()].map(([seat, rows]) => (
-        <details key={seat}>
-          <summary>
-            <strong>{seat}</strong> · {rows.length} overdue · oldest {age(Math.min(...rows.map((r) => r[5])))}
-          </summary>
-          <p>
-            {confirmSeat !== seat && (
-              <button disabled={busy} onClick={() => setConfirmSeat(seat)}>
-                Expire all {rows.length} for {seat}
-              </button>
-            )}
-            {confirmSeat === seat && (
-              <>
-                This closes the {rows.length} overdue requests listed here for {seat}. Other open requests stay open.{" "}
-                <button disabled={busy} onClick={() => void act(() => post("close-request", { seat, ids: rows.map((r) => r[0]), action: "expire" }))}>Confirm</button>{" "}
-                <button disabled={busy} onClick={() => setConfirmSeat("")}>Cancel</button>
-              </>
-            )}
-          </p>
-          {rows.map(([id, , due, state, subject, created]) => (
-            <p key={id}>
-              <a href={"/messages/" + encodeURIComponent(id)}>{subject || id}</a> · {state} · {age(created)} old · was due{" "}
-              {new Date(due).toLocaleDateString()}{" "}
-              <button aria-label={"Resolve " + subject} disabled={busy} onClick={() => void act(() => post("close-request", { seat, ids: [id], action: "resolve" }))}>Resolve</button>{" "}
-              <button aria-label={"Expire " + subject} disabled={busy} onClick={() => void act(() => post("close-request", { seat, ids: [id], action: "expire" }))}>Expire</button>
-            </p>
-          ))}
-        </details>
-      ))}
-    </section>
-  );
+
+  return <section aria-label="Requests" className="requests-panel">
+    <p role="status"><strong>{result ? result.data.total : "—"} overdue</strong> · {stale} stale{totals ? " · Open: " + totals : " · No open requests"}</p>
+    <div className="requests-toolbar">
+      {(seats.length > 0 || seat) && <label>Inbox
+        <select disabled={busy || !!confirm} value={seat} onChange={event => {setSeat(event.target.value); setPage(0); setConfirm(null);}}>
+          <option value="">All inboxes</option>
+          {seat && !seats.includes(seat) && <option>{seat}</option>}
+          {seats.map(name => <option key={name}>{name}</option>)}
+        </select>
+      </label>}
+      {stale > 0 && <button disabled={busy || !!confirm} onClick={() => setConfirm("stale")}>Bulk expire stale requests</button>}
+      {seat && current && current.rows.length > 0 && <button disabled={busy || !!confirm}
+        onClick={() => setConfirm(current.rows.map(row => row[0]))}>
+        Expire {current.rows.length} {current.rows.length === 1 ? "request" : "requests"} for {seat}{current.filtered > current.rows.length ? " in this batch" : ""}
+      </button>}
+    </div>
+    {confirm && <div className="request-confirmation">
+      <p>{confirm === "stale"
+        ? "This closes " + closing + " requests open more than 72 hours or addressed to a retired seat, and notifies the senders and recipients." + (closing < stale ? " There will be " + (stale - closing) + " stale requests left." : "")
+        : "This closes the " + confirm.length + (confirm.length === 1 ? " overdue request for " : " overdue requests for ") + seat + "."}</p>
+      <button disabled={busy || (confirm === "stale" && closing === 0)}
+        onClick={() => void (confirm === "stale" ? act("expire-requests", {apply: true})
+          : act("close-request", {seat, ids: confirm, action: "expire"}))}>Confirm</button>{" "}
+      <button disabled={busy} onClick={() => setConfirm(null)}>Cancel</button>
+    </div>}
+    {error && <p role="alert">{error}</p>}
+    {loadError && <p role="alert">{loadError} <button onClick={() => setRefresh(value => value + 1)}>Retry</button></p>}
+    {!current ? (!loadError && <p>Loading overdue requests…</p>) :
+      visible.length === 0 ? <p>{seat ? "No overdue requests for this inbox." : "No overdue requests."}</p> :
+      <div className="requests-table">
+        <table>
+          <thead><tr><th scope="col">Request</th><th scope="col">Inbox</th><th scope="col">Status</th><th scope="col">Due</th><th scope="col">Age</th><th scope="col">Actions</th></tr></thead>
+          <tbody>{visible.map(([id, mailbox, due, state, subject, created]) => <tr key={mailbox + "/" + id}>
+            <td><a href={"/messages/" + encodeURIComponent(id)}>{subject || id}</a></td>
+            <td>{mailbox}</td><td>{state}</td><td><time dateTime={new Date(due).toISOString()}>{new Date(due).toLocaleDateString()}</time></td><td>{age(created)}</td>
+            <td><div className="request-actions">{(["resolve", "expire"] as const).map(action => {
+              const label = action === "resolve" ? "Resolve" : "Expire";
+              return <button key={action} aria-label={label + " " + (subject || id)} disabled={busy || !!confirm}
+                onClick={() => void act("close-request", {seat: mailbox, ids: [id], action})}>{label}</button>;
+            })}</div></td>
+          </tr>)}</tbody>
+        </table>
+      </div>}
+    {pageCount > 1 && <nav className="requests-pagination" aria-label="Overdue request pages">
+      <button disabled={busy || !!confirm || index === 0} onClick={() => setPage(index - 1)}>Previous</button>
+      <span>Page {index + 1} of {pageCount}</span>
+      <button disabled={busy || !!confirm || index + 1 === pageCount} onClick={() => setPage(index + 1)}>Next</button>
+    </nav>}
+  </section>;
 }
