@@ -4,6 +4,7 @@ import {Monitor,Sun,Moon,Server} from "lucide-react";
 const choices=[["system","System",Monitor],["light","Light",Sun],["dark","Dark",Moon]] as const;
 
 type Release = {latest: string; changelog?: string};
+type UpgradeRecord = {from: string; to: string; at: number; rolledBack: boolean};
 const stableVersion = /^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 function compareVersions(left: string, right: string) {
   const first = stableVersion.exec(left)?.slice(1);
@@ -24,6 +25,8 @@ export function SettingsPage(){
   const [failed,fail]=useState(false);
   const [release,setRelease]=useState<Release | null>(null);
   const [releaseFailed,failRelease]=useState(false);
+  const [history,setHistory]=useState<UpgradeRecord | null>();
+  const [historyFailed,failHistory]=useState(false);
   const [confirm,setConfirm]=useState(false);
   const [upgradeState,setUpgradeState]=useState<"idle"|"submitting"|"accepted"|"unknown">("idle");
   const latest = release?.latest ?? "";
@@ -63,6 +66,19 @@ export function SettingsPage(){
   },[attempt]);
   useEffect(()=>{
     const abort=new AbortController();
+    failHistory(false);setHistory(undefined);
+    fetch("/api/desk/upgrade-history",{cache:"no-store",signal:abort.signal})
+      .then(async response=>{
+        if(!response.ok)throw Error();
+        const {last} = await response.json();
+        if(last!==null && (!last || typeof last.from!=="string" || typeof last.to!=="string" ||
+          !Number.isInteger(last.at) || last.at<=0 || last.at>253402300799 || typeof last.rolledBack!=="boolean"))throw Error();
+        if(!abort.signal.aborted)setHistory(last);
+      }).catch(()=>{if(!abort.signal.aborted)failHistory(true)});
+    return ()=>abort.abort();
+  },[attempt]);
+  useEffect(()=>{
+    const abort=new AbortController();
     failRelease(false);setRelease(null);setConfirm(false);
     fetch("/api/desk/release",{cache:"no-store",signal:abort.signal})
       .then(async res=>{if(!res.ok)throw Error();const data=await res.json();
@@ -81,13 +97,17 @@ export function SettingsPage(){
     <div className="card installation"><h2><Server size={18}/>Installation</h2>
       <div><span>Installed server version</span><output aria-live="polite">{version || (failed?"Unavailable":"Checking…")}</output></div>
       <div><span>Latest published release</span><output aria-live="polite">{latest || (releaseFailed?"Unavailable":"Checking…")}</output></div>
+      <div><span>Last upgrade</span><output aria-live="polite">{history ? <>
+        {history.rolledBack ? "Rolled back from " + history.to + " to " + history.from : history.from + " → " + history.to}
+        {" · "}<time dateTime={new Date(history.at*1000).toISOString()}>{new Date(history.at*1000).toLocaleString()}</time>
+      </> : historyFailed ? "Unavailable" : history===null ? "No upgrade recorded" : "Checking…"}</output></div>
       {comparison===0 && <p>Up to date.</p>}
       {comparison===-1 && <p>The installed version is newer than the latest published release.</p>}
       {release?.changelog && <details className="release-notes">
         <summary>Release notes</summary>
         <p>{release.changelog}</p>
       </details>}
-      {(failed || releaseFailed) && <button onClick={()=>retry(n=>n+1)}>Check again</button>}
+      {(failed || releaseFailed || historyFailed) && <button onClick={()=>retry(n=>n+1)}>Check again</button>}
       {updateAvailable && upgradeState==="idle" && !confirm && <button onClick={()=>setConfirm(true)}>Upgrade to {latest}</button>}
       {updateAvailable && confirm && <div><p>Upgrade to {latest}? The service may briefly disconnect.</p><button onClick={()=>void upgrade()}>Confirm upgrade</button> <button onClick={()=>setConfirm(false)}>Cancel</button></div>}
       {upgradeState==="submitting" && <p role="status">Starting upgrade…</p>}

@@ -198,6 +198,23 @@ restore_store(){
   mv -T "$staging" "$db"
 }
 # END restore_store
+# The service reads this record from outside its data directory.
+record_upgrade(){
+  local rolled_back=$1 state=$base/state temporary at
+  [[ ! -L $state ]] && install -d -o root -g root -m 0755 "$state" || return 1
+  at=$(date +%s) || return 1
+  temporary=$(mktemp "$state/.upgrade.XXXXXXXX") || return 1
+  if printf '{"from":"%s","to":"%s","at":%s,"rolledBack":%s}\n' "$before" "$version" "$at" "$rolled_back" >"$temporary" &&
+     chmod 0644 "$temporary" && sync -d "$temporary" && mv -Tf "$temporary" "$state/upgrade.json"; then
+    sync -f "$state"
+  else
+    rm -f -- "$temporary"
+    return 1
+  fi
+}
+note_upgrade(){
+  record_upgrade "$1" || echo 'Warning: could not record the upgrade outcome.' >&2
+}
 # Undo a failed upgrade: confirm nothing else holds the store, keep the failed store for
 # reconciliation, restore the copy by atomic rename, and start the previous release.
 # If this process dies partway, the copy is intact; stop both units and copy it over
@@ -222,6 +239,7 @@ rollback(){
   fi
   activate "$previous"
   if systemctl start "$service" && wait_health "$health" "\"version\":\"$before\"" "$service"; then
+    note_upgrade true
     echo "Upgrade failed. Restored the previous running release and its data from $snap. The failed store is kept in $failed; it holds anything the candidate wrote after the copy." >&2
   else
     echo "Rollback readiness failed. The pre-upgrade copy is $snap and the failed store is in $failed. Inspect journalctl -u openagentinbox." >&2
@@ -286,6 +304,7 @@ MSG
   exit 1
 }
 if systemctl start "$service" && wait_public; then
+  note_upgrade false
   echo "Serving $version. Previous release retained at $previous. Pre-upgrade copy: $snap"
   # Keep the newest three copies. Failed stores are never removed here.
   mapfile -t stale < <(ls -1t "$snaps"/pre-*.sqlite 2>/dev/null | tail -n +4)

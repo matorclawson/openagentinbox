@@ -115,14 +115,20 @@ async function waitForFixture(url, instance, processError) {
       return releaseChecks===1 ? route.fulfill({status:503,json:{error:"Release check unavailable"}})
         : route.fulfill({json:{latest:latestRelease,changelog:"Improved mailbox search.\n<strong>Notes remain text.</strong>"}});
     });
+    let lastUpgrade=null;
+    await page.route("**/api/desk/upgrade-history", route => route.fulfill({json:{last:lastUpgrade}}));
     await page.getByRole("button",{name:"Settings",exact:true}).click();
     const installation=page.locator(".installation");
     const installedRow=installation.locator("div").filter({has:page.getByText("Installed server version",{exact:true})});
     const releaseRow=installation.locator("div").filter({has:page.getByText("Latest published release",{exact:true})});
     await releaseRow.getByText("Unavailable",{exact:true}).waitFor();
     await installedRow.getByText(fixtureVersion,{exact:true}).waitFor();
+    const historyRow=installation.locator("div").filter({has:page.getByText("Last upgrade",{exact:true})});
+    await historyRow.getByText("No upgrade recorded",{exact:true}).waitFor();
+    lastUpgrade={from:"0.13.4",to:"0.14.0",at:1798038000,rolledBack:false};
     await installation.getByRole("button",{name:"Check again"}).click();
     await releaseRow.getByText("v1.2.3",{exact:true}).waitFor();
+    await historyRow.getByText(/0\.13\.4 → 0\.14\.0/).waitFor();
     if(releaseChecks!==2)throw Error("Release retry did not make exactly one new check");
     const notes=installation.locator("details").filter({hasText:"Release notes"});
     await notes.getByText("Release notes",{exact:true}).click();
@@ -178,11 +184,14 @@ async function waitForFixture(url, instance, processError) {
     await installation.getByText("Up to date.",{exact:true}).waitFor();
     if(await installation.getByRole("button",{name:/^Upgrade to/}).count())throw Error("Settings offered a reinstall");
     latestRelease="v0.0.0";
+    lastUpgrade={...lastUpgrade,to:"1.2.3",rolledBack:true};
     await page.getByRole("button",{name:"Agents",exact:true}).click();
     await page.getByRole("button",{name:"Settings",exact:true}).click();
     await installation.getByText("The installed version is newer than the latest published release.",{exact:true}).waitFor();
+    await historyRow.getByText(/Rolled back from 1\.2\.3 to 0\.13\.4/).waitFor();
     if(await installation.getByRole("button",{name:/^Upgrade to/}).count())throw Error("Settings offered a downgrade");
     await page.unroute("**/api/desk/release");
+    await page.unroute("**/api/desk/upgrade-history");
     await page.getByRole("button",{name:"Agents",exact:true}).click();
     // Agents is three pages: the list, adding, and settings.
     const agentsTab=name=>page.getByRole("navigation",{name:"Agent pages"}).getByRole("link",{name}).click();

@@ -215,6 +215,21 @@ rows.append("user_version="+str(c.execute("pragma user_version").fetchone()[0]))
 print(hashlib.sha256("\n".join(rows).encode()).hexdigest())' "$1"
 }
 installer_fn(){ sed -n "/^# BEGIN $1\$/,/^# END $1\$/p" "$work/forced/web/deploy/upgrade-native.sh"; }
+check_upgrade_record(){
+  local target=$1 rolled_back=$2 record=/opt/openagentinbox/state/upgrade.json
+  [[ $(stat -c '%u:%a' "$record") == 0:644 ]] || die 'the upgrade record is not root-owned and read-only to the service'
+  python3 - "$record" "$old" "$target" "$rolled_back" <<'PY'
+import json
+import sys
+
+path, previous, target, rolled_back = sys.argv[1:]
+with open(path, encoding="utf-8") as source:
+    record = json.load(source)
+assert record["from"] == previous and record["to"] == target, record
+assert type(record["at"]) is int and record["at"] > 0, record
+assert record["rolledBack"] is (rolled_back == "true"), record
+PY
+}
 direct_checks(){
   local u=oai-stop-test d=$work/restore a b
   echo 'direct: stop proof' >&2
@@ -270,6 +285,7 @@ forced_failure(){
   systemctl is-active --quiet openagentinbox.service || die "$mode: service is not active after rollback"
   [[ $(version_of) == "$old" ]] || die "$mode: service does not answer on $old"
   [[ $(readlink -e /opt/openagentinbox/active) == "$before_target" ]] || die "$mode: active release is not the previous one"
+  check_upgrade_record "$(sed -n 's/^version=//p' "$work/forced/web/deploy/upgrade-native.sh")" true
   login_ok || die "$mode: owner login failed after rollback"
   [[ $(status /api/setup '{"username":"x","password":"another-long-password","code":"x"}') != 200 ]] || die "$mode: a fresh setup was accepted: data was lost"
   [[ $(status /api/login "{\"username\":\"owner\",\"password\":\"wrong-$password\"}") != 200 ]] || die "$mode: wrong password accepted"
@@ -423,6 +439,7 @@ bash "$candidate_installer" --upgrade >&2
 new=$(sed -n 's/^version=//p' "$work/forced/web/deploy/upgrade-native.sh")
 wait_version "$new" || die "unmodified candidate is not serving $new"
 login_ok || die 'owner login failed after the real upgrade'
+check_upgrade_record "$new" false
 [[ $(count_matches '/var/lib/openagentinbox/upgrade-snapshots/pre-*.sqlite') -le 3 ]] || die 'old pre-upgrade copies were not pruned to three'
 [[ $(count_matches '/var/lib/openagentinbox/failed-upgrade-*') == 1 ]] || die 'a failed store was removed'
 
