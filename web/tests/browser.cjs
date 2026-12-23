@@ -109,11 +109,11 @@ async function waitForFixture(url, instance, processError) {
     await page.getByRole("button", { name: "Add your first agent" }).waitFor();
     // Discovery can fail independently of the running server; a retry shows
     // the newly fetched tag without requiring the real GitHub service.
-    let releaseChecks=0;
+    let releaseChecks=0, latestRelease="v1.2.3";
     await page.route("**/api/desk/release", route => {
       releaseChecks++;
       return releaseChecks===1 ? route.fulfill({status:503,json:{error:"Release check unavailable"}})
-        : route.fulfill({json:{latest:"v1.2.3"}});
+        : route.fulfill({json:{latest:latestRelease,changelog:"Improved mailbox search.\n<strong>Notes remain text.</strong>"}});
     });
     await page.getByRole("button",{name:"Settings",exact:true}).click();
     const installation=page.locator(".installation");
@@ -124,6 +124,11 @@ async function waitForFixture(url, instance, processError) {
     await installation.getByRole("button",{name:"Check again"}).click();
     await releaseRow.getByText("v1.2.3",{exact:true}).waitFor();
     if(releaseChecks!==2)throw Error("Release retry did not make exactly one new check");
+    const notes=installation.locator("details").filter({hasText:"Release notes"});
+    await notes.getByText("Release notes",{exact:true}).click();
+    await notes.getByText("Improved mailbox search.",{exact:false}).waitFor();
+    await notes.getByText("<strong>Notes remain text.</strong>",{exact:false}).waitFor();
+    if(await notes.locator("strong").count())throw Error("Release notes were interpreted as HTML");
     // Exercise the owner action with a fake helper response; no real upgrade is run.
     let upgradeCalls=0;
     await page.route("**/api/desk/upgrade", route => {
@@ -167,6 +172,16 @@ async function waitForFixture(url, instance, processError) {
     await installation.getByRole("button",{name:"Confirm upgrade"}).click();
     await installation.getByRole("status").getByText("Upgrade accepted. The service may briefly disconnect.").waitFor();
     await page.unroute("**/api/desk/upgrade");
+    latestRelease="v"+fixtureVersion.replace(/^v/,"");
+    await page.getByRole("button",{name:"Agents",exact:true}).click();
+    await page.getByRole("button",{name:"Settings",exact:true}).click();
+    await installation.getByText("Up to date.",{exact:true}).waitFor();
+    if(await installation.getByRole("button",{name:/^Upgrade to/}).count())throw Error("Settings offered a reinstall");
+    latestRelease="v0.0.0";
+    await page.getByRole("button",{name:"Agents",exact:true}).click();
+    await page.getByRole("button",{name:"Settings",exact:true}).click();
+    await installation.getByText("The installed version is newer than the latest published release.",{exact:true}).waitFor();
+    if(await installation.getByRole("button",{name:/^Upgrade to/}).count())throw Error("Settings offered a downgrade");
     await page.unroute("**/api/desk/release");
     await page.getByRole("button",{name:"Agents",exact:true}).click();
     // Agents is three pages: the list, adding, and settings.

@@ -2,17 +2,35 @@ import {useEffect,useState} from "react";
 import {Monitor,Sun,Moon,Server} from "lucide-react";
 
 const choices=[["system","System",Monitor],["light","Light",Sun],["dark","Dark",Moon]] as const;
+
+type Release = {latest: string; changelog?: string};
+const stableVersion = /^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
+function compareVersions(left: string, right: string) {
+  const first = stableVersion.exec(left)?.slice(1);
+  const second = stableVersion.exec(right)?.slice(1);
+  if (!first || !second) return null;
+  for (const [index, component] of first.entries()) {
+    const a = BigInt(component);
+    const b = BigInt(second[index]);
+    if (a !== b) return a > b ? 1 : -1;
+  }
+  return 0;
+}
+
 export function SettingsPage(){
   const [theme,setTheme]=useState("system");
   const [version,setVersion]=useState("");
   const [attempt,retry]=useState(0);
   const [failed,fail]=useState(false);
-  const [latest,setLatest]=useState("");
+  const [release,setRelease]=useState<Release | null>(null);
   const [releaseFailed,failRelease]=useState(false);
   const [confirm,setConfirm]=useState(false);
   const [upgradeState,setUpgradeState]=useState<"idle"|"submitting"|"accepted"|"unknown">("idle");
+  const latest = release?.latest ?? "";
+  const comparison = compareVersions(latest, version);
+  const updateAvailable = comparison === 1;
   async function upgrade(){
-    if(!latest || upgradeState!=="idle")return;
+    if(!updateAvailable || upgradeState!=="idle")return;
     setUpgradeState("submitting");setConfirm(false);
     try{
       const response=await fetch("/api/desk/upgrade",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({version:latest})});
@@ -45,11 +63,11 @@ export function SettingsPage(){
   },[attempt]);
   useEffect(()=>{
     const abort=new AbortController();
-    failRelease(false);setLatest("");
+    failRelease(false);setRelease(null);setConfirm(false);
     fetch("/api/desk/release",{cache:"no-store",signal:abort.signal})
       .then(async res=>{if(!res.ok)throw Error();const data=await res.json();
         if(typeof data.latest!=="string" || !data.latest)throw Error();
-        if(!abort.signal.aborted)setLatest(data.latest);
+        if(!abort.signal.aborted)setRelease({latest:data.latest,changelog:typeof data.changelog==="string" ? data.changelog.trim() : undefined});
       }).catch(()=>{if(!abort.signal.aborted)failRelease(true)});
     return ()=>abort.abort();
   },[attempt]);
@@ -63,9 +81,15 @@ export function SettingsPage(){
     <div className="card installation"><h2><Server size={18}/>Installation</h2>
       <div><span>Installed server version</span><output aria-live="polite">{version || (failed?"Unavailable":"Checking…")}</output></div>
       <div><span>Latest published release</span><output aria-live="polite">{latest || (releaseFailed?"Unavailable":"Checking…")}</output></div>
+      {comparison===0 && <p>Up to date.</p>}
+      {comparison===-1 && <p>The installed version is newer than the latest published release.</p>}
+      {release?.changelog && <details className="release-notes">
+        <summary>Release notes</summary>
+        <p>{release.changelog}</p>
+      </details>}
       {(failed || releaseFailed) && <button onClick={()=>retry(n=>n+1)}>Check again</button>}
-      {latest && upgradeState==="idle" && !confirm && <button onClick={()=>setConfirm(true)}>Upgrade to {latest}</button>}
-      {confirm && <div><p>Upgrade to {latest}? The service may briefly disconnect.</p><button onClick={()=>void upgrade()}>Confirm upgrade</button> <button onClick={()=>setConfirm(false)}>Cancel</button></div>}
+      {updateAvailable && upgradeState==="idle" && !confirm && <button onClick={()=>setConfirm(true)}>Upgrade to {latest}</button>}
+      {updateAvailable && confirm && <div><p>Upgrade to {latest}? The service may briefly disconnect.</p><button onClick={()=>void upgrade()}>Confirm upgrade</button> <button onClick={()=>setConfirm(false)}>Cancel</button></div>}
       {upgradeState==="submitting" && <p role="status">Starting upgrade…</p>}
       {upgradeState==="accepted" && <p role="status">Upgrade accepted. The service may briefly disconnect.</p>}
       {upgradeState==="unknown" && <p role="alert">The upgrade outcome is unknown. Check the installation before trying again.</p>}

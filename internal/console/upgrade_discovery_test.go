@@ -15,18 +15,20 @@ func (f releaseRoundTrip) RoundTrip(r *http.Request) (*http.Response, error) { r
 
 func TestLatestRelease(t *testing.T) {
 	for _, tc := range []struct {
-		name, body, want string
-		status           int
+		name, body string
+		want       releaseInfo
+		status     int
 	}{
-		{"stable", `{"tag_name":"v1.2.3","draft":false,"prerelease":false}`, "v1.2.3", 200},
-		{"prerelease", `{"tag_name":"v1.2.3","draft":false,"prerelease":true}`, "", 200},
-		{"draft", `{"tag_name":"v1.2.3","draft":true,"prerelease":false}`, "", 200},
-		{"missing flags", `{"tag_name":"v1.2.3"}`, "", 200},
-		{"null flags", `{"tag_name":"v1.2.3","draft":null,"prerelease":false}`, "", 200},
-		{"invalid tag", `{"tag_name":"v1.2.3/../../x","draft":false,"prerelease":false}`, "", 200},
-		{"leading zero", `{"tag_name":"v01.2.3","draft":false,"prerelease":false}`, "", 200},
-		{"oversize", strings.Repeat(" ", 65537), "", 200},
-		{"redirect", ``, "", 302},
+		{"stable", `{"tag_name":"v1.2.3","draft":false,"prerelease":false,"body":"Release notes\nSecond line"}`, releaseInfo{Latest: "v1.2.3", Changelog: "Release notes\nSecond line"}, 200},
+		{"no notes", `{"tag_name":"v1.2.3","draft":false,"prerelease":false,"body":null}`, releaseInfo{Latest: "v1.2.3"}, 200},
+		{"prerelease", `{"tag_name":"v1.2.3","draft":false,"prerelease":true}`, releaseInfo{}, 200},
+		{"draft", `{"tag_name":"v1.2.3","draft":true,"prerelease":false}`, releaseInfo{}, 200},
+		{"missing flags", `{"tag_name":"v1.2.3"}`, releaseInfo{}, 200},
+		{"null flags", `{"tag_name":"v1.2.3","draft":null,"prerelease":false}`, releaseInfo{}, 200},
+		{"invalid tag", `{"tag_name":"v1.2.3/../../x","draft":false,"prerelease":false}`, releaseInfo{}, 200},
+		{"leading zero", `{"tag_name":"v01.2.3","draft":false,"prerelease":false}`, releaseInfo{}, 200},
+		{"oversize", strings.Repeat(" ", 65537), releaseInfo{}, 200},
+		{"redirect", ``, releaseInfo{}, 302},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			client := &http.Client{Transport: releaseRoundTrip(func(r *http.Request) (*http.Response, error) {
@@ -36,8 +38,8 @@ func TestLatestRelease(t *testing.T) {
 				return &http.Response{StatusCode: tc.status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(tc.body))}, nil
 			})}
 			got, err := latestRelease(context.Background(), client)
-			if tc.want == "" && err == nil || tc.want != "" && (err != nil || got != tc.want) {
-				t.Fatalf("got %q, %v", got, err)
+			if got != tc.want || (err != nil) != (tc.want.Latest == "") {
+				t.Fatalf("got %+v, %v, want %+v", got, err, tc.want)
 			}
 		})
 	}
