@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Prove the installer and wheel packaging is deterministic and independent of the tools and
-# state of the machine: the same staged files give the same installer and wheel bytes, whatever
+# Prove tarball, installer and wheel packaging is deterministic and independent of the tools and
+# state of the machine: the same staged files give the same bytes, whatever
 # their creation order, times, owner or umask. Uses Python's standard library only (no tar or
 # gzip binary is involved in writing the archives). Writes only to a temporary directory.
 set -euo pipefail
@@ -29,7 +29,7 @@ stage "$work/s2" reverse 077 202506151230
 mkdir "$work/o1" "$work/o2"
 python3 -I scripts/package-release.py "$work/s1" "$work/o1" 9.9.9 "$epoch" >/dev/null
 python3 -I scripts/package-release.py "$work/s2" "$work/o2" 9.9.9 "$epoch" >/dev/null
-for f in openagentinbox-install-9.9.9.sh openagentinbox-0.1.0-py3-none-any.whl; do
+for f in openagentinbox-9.9.9-release.tar.gz openagentinbox-install-9.9.9.sh openagentinbox-0.1.0-py3-none-any.whl; do
   [[ -f $work/o1/$f && -f $work/o2/$f ]] || fail "$f was not written"
   cmp -s "$work/o1/$f" "$work/o2/$f" || fail "$f differs between two packagings of the same files"
 done
@@ -39,6 +39,7 @@ python3 -I scripts/package-release.py "$work/s1" "$work/o3" 9.9.9 $((epoch + 2))
 ! cmp -s "$work/o1/openagentinbox-install-9.9.9.sh" "$work/o3/openagentinbox-install-9.9.9.sh" || fail 'the epoch does not reach the installer'
 # The payload lists sorted names with root ownership and fixed times.
 sed -n '/^base64 -d <<.INBOX_PAYLOAD./,/^INBOX_PAYLOAD$/p' "$work/o1/openagentinbox-install-9.9.9.sh" | sed '1d;$d' | base64 -d > "$work/payload.tgz"
+cmp -s "$work/o1/openagentinbox-9.9.9-release.tar.gz" "$work/payload.tgz" || fail 'the release tarball differs from the installer payload'
 python3 -I - "$work/payload.tgz" "$epoch" <<'PYEOF'
 import sys, tarfile
 t = tarfile.open(sys.argv[1])

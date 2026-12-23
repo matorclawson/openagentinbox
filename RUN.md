@@ -40,7 +40,8 @@ a local Cargo cache or through a vendored source configured in Cargo.
 ## Release artifacts
 
 `make release` builds the artifacts on ENG-UK into a new directory `build/release-COMMIT`: the
-installer `openagentinbox-install-VERSION.sh`, `openagentinbox-VERSION-source.zip`, the clients
+installer `openagentinbox-install-VERSION.sh`, its standalone payload
+`openagentinbox-VERSION-release.tar.gz`, `openagentinbox-VERSION-source.zip`, the clients
 for linux-arm64, linux-amd64 and darwin-arm64, the Python wheel, `MANIFEST.json` and
 `SHA256SUMS`. It prints the toolchain versions, the commit and every checksum.
 

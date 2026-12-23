@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Package a staged release tree into the installer script and the Python wheel.
+"""Package a staged release tree into the release tarball, installer script and Python wheel.
 
 Usage: package-release.py STAGE OUTDIR VERSION SOURCE_DATE_EPOCH
 
 STAGE holds install-openagentinbox.sh, scripts/build-console-release.sh, web/deploy/ and dist/.
-The installer is a shell script that carries the tree as a base64 gzip tar payload. Every
+The installer is a shell script that carries the release tarball in base64. Every
 archive here is written with sorted names, fixed times, root ownership and normalized modes,
 so the same inputs produce the same bytes. Standard library only.
 """
@@ -57,8 +57,8 @@ def payload(stage, epoch):
     return gz.getvalue()
 
 
-def installer(stage, out, version, epoch):
-    body = base64.encodebytes(payload(stage, epoch)).decode()
+def installer(archive, out, version):
+    body = base64.encodebytes(archive).decode()
     path = os.path.join(out, "openagentinbox-install-%s.sh" % version)
     with open(path, "w", newline="\n") as f:
         f.write(HEADER + body + FOOTER)
@@ -105,5 +105,10 @@ if __name__ == "__main__":
         sys.exit(__doc__)
     stage, out, version, epoch = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
     repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    print(installer(stage, out, version, epoch))
+    archive = payload(stage, epoch)
+    release = os.path.join(out, "openagentinbox-%s-release.tar.gz" % version)
+    with open(release, "wb") as f:
+        f.write(archive)
+    print(release)
+    print(installer(archive, out, version))
     print(wheel(repo, out, epoch))

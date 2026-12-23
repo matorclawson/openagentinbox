@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build the release artifacts from the exact committed tree into a NEW directory under build/.
 #   openagentinbox-install-VERSION.sh       the installer: daemons, static web app and deploy scripts
+#   openagentinbox-VERSION-release.tar.gz   the installer's raw gzip tar payload
 #   openagentinbox-VERSION-source.zip       git archive of the commit
 #   openagentinbox-client-VERSION-TARGET    the client for linux-arm64, linux-amd64 and darwin-arm64
 #   openagentinbox-0.1.0-py3-none-any.whl   the Python client
