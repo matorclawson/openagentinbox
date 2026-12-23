@@ -145,6 +145,7 @@ html[data-palette=light]{color-scheme:light}
 .composer { max-width: 48rem; }
 .composer fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .composer > fieldset { display: grid; gap: 14px; }
+.compose-body { display: grid; gap: 8px; }
 .composer .primary { justify-self: start; }
 .inline-composer { padding: 16px clamp(12px, 3vw, 28px); border-top: 1px solid var(--line); }
 .compose-address, .compose-attachment { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

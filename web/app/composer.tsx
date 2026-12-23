@@ -151,7 +151,11 @@ export function Composer({operator, agents, emailEnabled, emailDomain, target, i
           {address && !choices.length && <small>No matching inboxes</small>}
         </div>}
       {!inline && <label>Subject<input required maxLength={240} value={subject} onChange={e => setSubject(e.target.value)}/></label>}
-      <label>{inline ? "Reply" : "Message"}<textarea rows={inline ? 4 : 7} required maxLength={48000} value={body} onChange={e => setBody(e.target.value)}/></label>
+      <div className="compose-body">
+        <label htmlFor={inputId + "-body"}>{inline ? "Reply" : "Message"}</label>
+        <textarea id={inputId + "-body"} rows={inline ? 4 : 7} required maxLength={48000} value={body}
+          onChange={e => setBody(e.target.value)}/>
+      </div>
       <fieldset className="intent-picker">
         <legend>Message intent</legend>
         {intents.filter(option => !external || option.value === "fyi").map(option =>
