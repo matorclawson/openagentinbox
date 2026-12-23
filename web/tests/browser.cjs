@@ -113,7 +113,10 @@ async function waitForFixture(url, instance, processError) {
     await page.route("**/api/desk/release", route => {
       releaseChecks++;
       return releaseChecks===1 ? route.fulfill({status:503,json:{error:"Release check unavailable"}})
-        : route.fulfill({json:{latest:latestRelease,changelog:"Improved mailbox search.\n<strong>Notes remain text.</strong>"}});
+        : route.fulfill({json:{
+          latest:latestRelease,changelog:"Improved mailbox search.\n<strong>Notes remain text.</strong>",
+          packageAvailable:releaseChecks>2,
+        }});
     });
     let lastUpgrade=null;
     await page.route("**/api/desk/upgrade-history", route => route.fulfill({json:{last:lastUpgrade}}));
@@ -135,6 +138,10 @@ async function waitForFixture(url, instance, processError) {
     await notes.getByText("Improved mailbox search.",{exact:false}).waitFor();
     await notes.getByText("<strong>Notes remain text.</strong>",{exact:false}).waitFor();
     if(await notes.locator("strong").count())throw Error("Release notes were interpreted as HTML");
+    await installation.getByText("The upgrade package for v1.2.3 is unavailable.",{exact:true}).waitFor();
+    if(await installation.getByRole("button",{name:/^Upgrade to/}).count())throw Error("Settings offered an upgrade without a package");
+    await installation.getByRole("button",{name:"Check again"}).click();
+    await installation.getByRole("button",{name:"Upgrade to v1.2.3"}).waitFor();
     // Exercise the owner action with a fake helper response; no real upgrade is run.
     let upgradeCalls=0;
     await page.route("**/api/desk/upgrade", route => {

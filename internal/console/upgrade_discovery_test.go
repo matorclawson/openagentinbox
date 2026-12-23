@@ -2,6 +2,7 @@ package console
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -56,6 +57,68 @@ func TestReleaseDiscoveryDoesNotFollowRedirect(t *testing.T) {
 	})
 	if _, err := latestRelease(context.Background(), client); err == nil || calls != 1 {
 		t.Fatalf("redirect: calls=%d err=%v", calls, err)
+	}
+}
+
+func TestLatestReleasePackageAvailability(t *testing.T) {
+	const tag = "v1.2.3"
+	const name = "openagentinbox-1.2.3-release.tar.gz"
+	published := releaseAsset{
+		Name:        name,
+		State:       "uploaded",
+		Size:        4096,
+		Digest:      "sha256:" + strings.Repeat("0a", 32),
+		DownloadURL: "https://github.com/rodriveracom/openagentinbox/releases/download/v1.2.3/" + name,
+	}
+	for _, test := range []struct {
+		name   string
+		assets func(releaseAsset) []releaseAsset
+		want   bool
+	}{
+		{"published", func(a releaseAsset) []releaseAsset { return []releaseAsset{a} }, true},
+		{"missing", func(releaseAsset) []releaseAsset { return nil }, false},
+		{"duplicate", func(a releaseAsset) []releaseAsset { return []releaseAsset{a, a} }, false},
+		{"source archive", func(a releaseAsset) []releaseAsset {
+			a.Name = "openagentinbox-1.2.3-source.zip"
+			return []releaseAsset{a}
+		}, false},
+		{"still uploading", func(a releaseAsset) []releaseAsset {
+			a.State = "starter"
+			return []releaseAsset{a}
+		}, false},
+		{"missing digest", func(a releaseAsset) []releaseAsset {
+			a.Digest = ""
+			return []releaseAsset{a}
+		}, false},
+		{"oversize", func(a releaseAsset) []releaseAsset {
+			a.Size = maxReleasePackageBytes + 1
+			return []releaseAsset{a}
+		}, false},
+		{"mismatched path", func(a releaseAsset) []releaseAsset {
+			a.DownloadURL = strings.Replace(a.DownloadURL, "/v1.2.3/", "/v1.2.2/", 1)
+			return []releaseAsset{a}
+		}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			body, err := json.Marshal(object{
+				"tag_name": tag, "body": "Published notes", "draft": false, "prerelease": false,
+				"assets": test.assets(published),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			client := &http.Client{Transport: releaseRoundTrip(func(r *http.Request) (*http.Response, error) {
+				if r.URL.String() != latestReleaseURL {
+					t.Fatalf("unexpected discovery request: %s", r.URL)
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(body)))}, nil
+			})}
+			got, err := latestRelease(context.Background(), client)
+			want := releaseInfo{Latest: tag, Changelog: "Published notes", PackageAvailable: test.want}
+			if err != nil || got != want {
+				t.Fatalf("got %+v, %v, want %+v", got, err, want)
+			}
+		})
 	}
 }
 
