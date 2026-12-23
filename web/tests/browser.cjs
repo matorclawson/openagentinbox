@@ -333,6 +333,43 @@ async function waitForFixture(url, instance, processError) {
     await page.getByRole("button",{name:"Grant access"}).click();
     await page.getByText(seat+" can now read this message by ID.").waitFor();
     if(JSON.parse(seatCLI("read",messageID).stdout).id!==messageID || fs.existsSync(path.join(profiles,"../agent.json")))throw Error("Seat profile lookup failed");
+    await page.getByRole("button", {name: "Compose", exact: true}).click();
+    const recipient = page.getByRole("searchbox", {name: "To", exact: true});
+    await recipient.fill("research");
+    await recipient.press("Enter");
+    await page.getByRole("button", {name: "Remove research", exact: true}).waitFor();
+    await recipient.fill(seat);
+    await page.getByRole("button", {name: seat, exact: true}).click();
+    const removeSeat = page.getByRole("button", {name: "Remove " + seat, exact: true});
+    await removeSeat.click();
+    await removeSeat.waitFor({state: "detached"});
+    await recipient.fill(seat);
+    await recipient.press("Enter");
+    await removeSeat.waitFor();
+    await page.getByRole("radio", {name: "Request", exact: true}).check();
+    const deadline = await page.evaluate(() => {
+      const date = new Date(Date.now() + 60 * 60 * 1000);
+      date.setSeconds(0, 0);
+      const local = new Date(date.getTime() - date.getTimezoneOffset() * 60 * 1000);
+      return {input: local.toISOString().slice(0, 16), timestamp: date.getTime()};
+    });
+    await page.getByLabel("Reply due (optional)", {exact: true}).fill(deadline.input);
+    const groupSubject = "Review the reading list";
+    await page.getByLabel("Subject", {exact: true}).fill(groupSubject);
+    await page.getByLabel("Message", {exact: true}).fill("Compare your recommendations.");
+    await page.getByLabel("Message", {exact: true}).press("Control+Enter");
+    await page.getByText("Message sent.", {exact: true}).waitFor();
+    const researchDelivery = (await call("inbox")).rows.find(row => row.subject === groupSubject);
+    const seatDelivery = JSON.parse(seatCLI("inbox").stdout).rows.find(row => row.subject === groupSubject);
+    if (!researchDelivery || !seatDelivery || researchDelivery.id !== seatDelivery.id)
+      throw Error("Compose did not deliver the same request to both inboxes");
+    const researchReceipt = await call("receipt", researchDelivery.id);
+    const seatReceipt = JSON.parse(seatCLI("receipt", seatDelivery.id).stdout);
+    if (researchReceipt.recipient !== "research" || seatReceipt.recipient !== seat ||
+        [researchReceipt, seatReceipt].some(receipt => receipt.state !== "pending" || receipt.due !== deadline.timestamp))
+      throw Error("Compose did not preserve the deadline on both recipient receipts");
+    await page.goto(permalink);
+    await page.getByText("The reading list is ready.").waitFor();
     await page.keyboard.press("ControlOrMeta+k");
     const switcher = page.getByRole("dialog", {name: "Switch inbox"});
     await switcher.getByRole("searchbox", {name: "Find an inbox"}).fill(seat);
