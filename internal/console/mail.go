@@ -157,17 +157,38 @@ func (s *server) send(_ http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	q.Subject = strings.TrimSpace(q.Subject)
 	q.Body = strings.TrimSpace(q.Body)
-	route, e := s.resolveDelivery(r.Context(), src, &q)
-	if e != nil {
-		return nil, e
+	var route *deliveryRoute
+	if len(q.Recipients) == 0 {
+		route, e = s.resolveDelivery(r.Context(), src, &q)
+		if e != nil {
+			return nil, e
+		}
+		q.Recipients = []string{q.To}
+	} else if q.To != "" || len(q.Recipients) > deliverystore.MaxRecipients ||
+		q.ReplyTo != "" || q.FileName != "" || q.FileData != nil {
+		return nil, failure{400, "Recipient lists are for new inbox messages"}
 	}
-	if (route == nil && !nameRE.MatchString(q.To)) || len(q.Subject) == 0 || len([]rune(q.Subject)) > 240 || len(q.Body) == 0 || len([]rune(q.Body)) > 48000 || uuid.Validate(q.Key) != nil {
+	if len(q.Subject) == 0 || len([]rune(q.Subject)) > 240 || len(q.Body) == 0 || len([]rune(q.Body)) > 48000 || uuid.Validate(q.Key) != nil {
 		return nil, failure{400, "Invalid message fields"}
 	}
-
-	if route == nil && q.To != s.operator {
-		if e = s.store.Reader().QueryRowContext(r.Context(), "SELECT box FROM addresses WHERE address=?", q.To).Scan(&q.To); e != nil {
-			return nil, e
+	if route == nil {
+		seen := make(map[string]bool, len(q.Recipients))
+		for i, address := range q.Recipients {
+			if !nameRE.MatchString(address) {
+				return nil, failure{400, "Invalid inbox name"}
+			}
+			box := address
+			if address != s.operator {
+				e = s.store.Reader().QueryRowContext(r.Context(), "SELECT box FROM addresses WHERE address=?", address).Scan(&box)
+				if e != nil {
+					return nil, e
+				}
+			}
+			if seen[box] {
+				return nil, failure{400, "Select each inbox only once"}
+			}
+			seen[box] = true
+			q.Recipients[i] = box
 		}
 	}
 	priority := 1
@@ -180,17 +201,23 @@ func (s *server) send(_ http.ResponseWriter, r *http.Request) (any, error) {
 	default:
 		return nil, failure{400, "Unknown intent"}
 	}
+	if q.Due < 0 || q.Due > 253402300799999 || (q.Due != 0 && (q.Intent == "" || route != nil)) {
+		return nil, failure{400, "Use a valid deadline for an inbox request"}
+	}
 	timestamp := time.Now()
-	msg := deliverystore.Message{ID: uuid.NewString(), Sender: src, Subject: q.Subject, Recipients: []string{q.To}, Priority: priority, Intent: q.Intent, ParentID: q.ReplyTo, Body: []byte(q.Body)}
+	msg := deliverystore.Message{ID: uuid.NewString(), Sender: src, Subject: q.Subject, Recipients: q.Recipients, Priority: priority, Intent: q.Intent, Due: q.Due, ParentID: q.ReplyTo, Body: []byte(q.Body)}
 	if q.FileName != "" {
 		msg.ExternalPayloadDigest = attachmentDigest(q.FileName, q.FileData)
 	}
 	id, e := s.store.AcceptMail(r.Context(), "console/"+src+"/"+q.Key, msg, timestamp, func(tx *sql.Tx) error {
 		// Checked as the message is stored, so a revocation cannot slip in between.
 		// A retry of an accepted message does not come here and keeps its answer.
-		if route == nil && q.To != s.operator {
+		for _, recipient := range q.Recipients {
+			if route != nil || recipient == s.operator {
+				continue
+			}
 			var active, archived bool
-			if err := tx.QueryRow("SELECT key IS NOT NULL,EXISTS(SELECT 1 FROM archived_boxes WHERE box=name) FROM agents WHERE name=?", q.To).Scan(&active, &archived); err != nil {
+			if err := tx.QueryRow("SELECT key IS NOT NULL,EXISTS(SELECT 1 FROM archived_boxes WHERE box=name) FROM agents WHERE name=?", recipient).Scan(&active, &archived); err != nil {
 				return err
 			}
 			if archived {
@@ -205,7 +232,7 @@ func (s *server) send(_ http.ResponseWriter, r *http.Request) (any, error) {
 			if err := tx.QueryRow("SELECT m.sender FROM messages m JOIN deliveries d USING(seq) WHERE m.id=? AND d.seat=?", q.ReplyTo, src).Scan(&parent); err != nil {
 				return err
 			}
-			if parent != q.To && !(route != nil && parent == route.replyAddress) {
+			if parent != q.Recipients[0] && !(route != nil && parent == route.replyAddress) {
 				return failure{400, "Reply must go to the original sender"}
 			}
 			_, err := tx.Exec(`INSERT INTO mail_receipts(id,seat,replied) VALUES(?,?,?) ON CONFLICT(id,seat) DO UPDATE SET replied=coalesce(replied,excluded.replied),state=CASE WHEN state='fyi' THEN state ELSE 'resolved' END,due=NULL`, q.ReplyTo, src, timestamp.UnixMilli())
@@ -227,8 +254,18 @@ func (s *server) send(_ http.ResponseWriter, r *http.Request) (any, error) {
 		if priority == 0 {
 			delay = 2 * time.Minute
 		}
-		_, err := tx.Exec("INSERT INTO mail_receipts(id,seat,state,due) VALUES(?,?,'pending',?)", msg.ID, q.To, timestamp.Add(delay).UnixMilli())
-		return err
+		due := q.Due
+		if due == 0 {
+			due = timestamp.Add(delay).UnixMilli()
+		} else if due <= timestamp.UnixMilli() {
+			return failure{400, "Choose a future deadline"}
+		}
+		for _, recipient := range q.Recipients {
+			if _, err := tx.Exec("INSERT INTO mail_receipts(id,seat,state,due) VALUES(?,?,'pending',?)", msg.ID, recipient, due); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if errors.Is(e, deliverystore.ErrConflict) {
 		return nil, failure{409, "Request key already used for different content"}
@@ -237,7 +274,7 @@ func (s *server) send(_ http.ResponseWriter, r *http.Request) (any, error) {
 		if route != nil {
 			route.wake()
 		}
-		s.performance.observe(true, q.To, time.Since(started))
+		s.performance.observe(true, q.Recipients[0], time.Since(started))
 		s.live.signal()
 	}
 	return object{"id": id}, e

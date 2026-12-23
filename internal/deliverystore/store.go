@@ -325,6 +325,7 @@ type Message struct {
 
 	ID, Sender, ConversationID, ParentID, Subject string
 	Intent                                        string
+	Due                                           int64 // Optional console request deadline in Unix milliseconds.
 	Priority                                      int
 	Final                                         bool // the sender expects no answer: never owed
 	Recipients                                    []string
@@ -350,6 +351,9 @@ func digest(m Message) []byte {
 	}
 	if m.Intent != "" {
 		field([]byte("intent/" + m.Intent))
+	}
+	if m.Due != 0 {
+		field([]byte(fmt.Sprintf("due/%d", m.Due)))
 	}
 	if len(m.ExternalPayloadDigest) > 0 {
 		field([]byte("transport"))

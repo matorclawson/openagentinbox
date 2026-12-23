@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState, useRef, type FormEvent } from "react";
 import {
-  Settings, Settings2, Menu, Layers, ArrowDownLeft, ArrowUpRight, ChevronRight, MessageSquare,
+  Settings, Settings2, Menu, ArrowDownLeft, ArrowUpRight, ChevronRight, MessageSquare,
   Inbox,
   Activity,
   Send,
@@ -17,7 +17,8 @@ import {
 } from "lucide-react";
 import {BodyText, mailTitle, Avatar, Receipt, MailTime, MailList, useMailClock, type Envelope} from "./mail-ui";
 import {splitMail} from "./mail-text";
-import {ThreadTime,type Level} from "./thread-time";
+import {Composer} from "./composer";
+import {Conversation} from "./conversation";
 import {MailTools} from "./mail-tools";
 import {SettingsPage} from "./settings";
 import {Mator} from "./brand-art";
@@ -92,31 +93,27 @@ export default function Home() {
   useEffect(()=>{try{setCompact(localStorage.getItem("inbox-density")!=="comfortable")}catch{}},[]);
   function toggleDensity(){setCompact(!compact);try{localStorage.setItem("inbox-density",compact?"comfortable":"compact")}catch{}}
   const number=params.get("number")??"";
-  const requestedLevel=params.get("period")??"";
-  const level=(["all","month","week","day","band","hour"].includes(requestedLevel) && Number(params.get("start"))>=0 && Number(params.get("start"))<253402214400000?requestedLevel:"") as Level|"";
-  const zoom=level==="hour"?"hour":params.get("zoom")??"";
-  const start=params.get("start")??"";
-  const [revision,setRevision]=useState(0);
-  function chooseTime(period:Level,time:number,replace=false){
-    navigate(timelinePath+"?period="+period+(period==="all"?"":"&start="+time),replace)
-  }
   const after=params.get("after")??"", anchor=params.get("atSeq")??"";
+  const start=params.get("start")??"";
+  const zoom=params.get("zoom") ?? (params.get("period")==="hour" ? "hour" : "");
+  const timeWindow=!term && !anchor && !number && /^\d+$/.test(start) && ["hour","day","month"].includes(zoom);
   const [threadInfo,setThreadInfo]=useState({key:"",newer:"",title:"",received:0,sent:0});
   function browse(query:string,pending:boolean,page="",direction="before"){
     const params=new URLSearchParams();
     if(query)params.set("q",query);
     if(pending)params.set("view","requests");
     if(page)params.set(direction,page);
-    if(zoom && !query && page && (direction==="before"||direction==="after")){if(level)params.set("period",level);else params.set("zoom",zoom);params.set("start",start)}
-    navigate((isOutline && query?conversationPath:pathname)+(params.size?"?"+params:""));
+    if (threadId && timeWindow && !query && page) {
+      params.set("zoom",zoom);
+      params.set("start",start);
+    }
+    navigate((threadId ? conversationPath : pathname)+(params.size?"?"+params:""));
   }
   const parts = pathname.split("/");
   const box = parts[1] === "inboxes" ? parts[2] : acc?.operator ?? "operator";
   const threadId=parts[3]==="threads"?parts[4]:"";
  const folder = parts[1]==="settings"?"settings":parts[1]==="mail-setup"?"mail-setup":parts[1] === "activity" ? "activity" : parts[1] === "compose" ? "compose" : parts[1] === "agents" ? "agents" : parts[3] === "sent" ? "sent" : "inbox";
   const conversationPath=parts.slice(0,5).join("/");
-  const timelinePath=conversationPath+"/timeline";
-  const isOutline=(parts[5]==="timeline"||!!level)&&!!threadId&&!term&&!anchor&&!number&&!params.has("zoom")&&(!!level||(!before&&!after));
   const messageId = parts[1] === "messages" ? parts[2] : "";
   const     [rows, list] = useState<Row[]>([]),
     [cursor, next] = useState<string | null>(null);
@@ -124,8 +121,8 @@ export default function Home() {
     [busy, work] = useState(false),
     [error, warn] = useState(""),
     [notice, say] = useState("");
-  const [attachment,setAttachment]=useState<File|null>(null);
-  const [draft, write] = useState({ to: "", subject: "", body: "", key: "",intent:"fyi",replyTo:"" });
+  const [composeTarget, setComposeTarget] = useState<{to: string; subject: string; id?: string}>();
+  const [composeVersion, setComposeVersion] = useState(0);
   const [linked, setLinked] = useState("");
   const {data:live,connection}=useWorkspace(s?.name);
   const agentNames=live?.agents.map(([name])=>name)??acc?.agents??[];
@@ -170,14 +167,17 @@ export default function Home() {
     const q = new URLSearchParams({
       box,
       folder,
-      q:term,view:requests?"requests":"",before,after,atSeq:anchor,number,zoom,start,
+      q:term,view:requests?"requests":"",before,after,atSeq:anchor,number,
     });
-    if(isOutline && level!=="hour")q.set("outline","summary");
+    if (threadId && timeWindow) {
+      q.set("zoom",zoom);
+      q.set("start",start);
+    }
     const data = await api("desk/threads"+(threadId?"/"+threadId:"")+"?" + q);
     if (gen === generation.current) {
       list(data.rows??[]);
       if(number && data.anchor){
-        const permanent=pathname+"?atSeq="+encodeURIComponent(data.anchor);
+        const permanent=conversationPath+"?atSeq="+encodeURIComponent(data.anchor);
         history.replaceState(history.state,"",permanent);setPath(permanent);
       }
       setThreadInfo(previous=>{
@@ -252,9 +252,9 @@ export default function Home() {
     say(success);
   }
   function compose(to = "", subject = "", replyTo="") {
-    setAttachment(null);
+    setComposeTarget(to ? {to, subject, id: replyTo || undefined} : undefined);
+    setComposeVersion(version => version + 1);
     go("compose");
-    write({ to, subject, body: "", key: crypto.randomUUID(),intent:"fyi",replyTo });
   }
   async function connect(code = "") {
     const r = await api("connect", { code });
@@ -376,21 +376,38 @@ export default function Home() {
   const currentThread=threadInfo.key===pathname?threadInfo:null;
   const titleText=currentThread?.title.trim()??"";
   const title=splitMail(titleText).subject||titleText.split(/\r?\n/).find(line=>line.trim()&&!/^(?:Priority|Final|Kind|Record-Ref|Record-Branch|Probe|Auto): /.test(line))||"Untitled conversation";
-  function refreshMail(){setRevision(n=>n+1);void task(()=>load())}
+  function refreshMail(){void task(()=>load())}
+  const parent = threadId && box === acc.operator && !term && !threadInfo.newer
+    ? rows.find(row => row.dst === acc.operator && row.src !== acc.operator)
+    : undefined;
+  const replyTarget = parent && (!parent.src.startsWith("external:") || acc.operator_email_send)
+    ? {to: parent.src.replace(/^external:/, ""), subject: /^re:/i.test(parent.subject) ? parent.subject : "Re: " + parent.subject, id: parent.id}
+    : undefined;
+  const activeAgents = live?.agents.filter(([,active])=>active).map(([name])=>name) ?? agentNames;
+  const composerProps = {operator: acc.operator, agents: activeAgents, emailEnabled: acc.operator_email_send, emailDomain: acc.email_domain};
   function mailRows(){return <>
                 {threadId && (cursor||threadInfo.newer) && <nav className="thread-nav" aria-label="Messages in this window">
-                  <span>{term?"Search results":zoom?"Newest first":"All messages"}</span>
+                  <span>{term?"Search results":"Conversation pages"}</span>
                   <span className="thread-steps"><button disabled={!cursor||busy} onClick={()=>browse(term,false,cursor!)}>← Older</button>
                   <button disabled={!threadInfo.newer||busy} onClick={()=>browse(term,false,threadInfo.newer,"after")}>Newer →</button></span>
                 </nav>}
-                {!zoom && (threadId||term||requests||before) && <div className="results-line" role="status">{term?"Matches for “"+term+"”":requests?"Open requests":threadId?"Newest first":"Older conversations"} · {rows.length} on this page</div>}
-                <div className={!threadId&&compact?"compact-list":""}>
-                <MailList key={path} rows={rows} box={box} sent={folder==="sent"} timeline={!!threadId} query={term} anchor={anchor} now={now} follow={follow}/></div>
+                {(term||requests||(!threadId && before)) && <div className="results-line" role="status">{term?"Matches for “"+term+"”":requests?"Open requests":"Older conversations"} · {rows.length} on this page</div>}
+                {threadId && !term
+                  ? <Conversation key={path} rows={rows} anchor={anchor} now={now} agents={activeAgents} operator={composerProps.operator} follow={follow}/>
+                  : <div className={!threadId && compact ? "compact-list" : ""}>
+                      <MailList rows={rows} box={box} sent={folder==="sent"} inThread={!!threadId} query={term} now={now} follow={follow}/>
+                    </div>}
+                {replyTarget && <Composer key={threadId + "/" + replyTarget.id} {...composerProps} inline target={replyTarget} send={async message=>{
+                  await api("desk/send",message);
+                  if (anchor || before || after || timeWindow || pathname !== conversationPath) navigate(conversationPath);
+                  else void task(load);
+                  say(message.to?.includes("@") ? "Email queued for delivery." : "Reply sent.");
+                }}/>}
 
                 {!rows.length && (
                   <div className="empty">
                     <Mator pose="searching"/>
-                    <h2>{busy ? "Loading messages…" : term ? "No matching messages" : requests ? "No requests awaiting a reply" : zoom ? "No messages in this period" : "No messages yet"}</h2>
+                    <h2>{busy ? "Loading messages…" : term ? "No matching messages" : requests ? "No requests awaiting a reply" : "No messages yet"}</h2>
                     {!busy && !term && !requests && !agentNames.length && (
                       <button onClick={() => navigate("/agents?tab=add")}>
                         Add your first agent
@@ -524,67 +541,12 @@ export default function Home() {
           ) : folder === "compose" ? (
             <>
               <div className="section-title"><h1>New message</h1></div>
-              <form
-                className="card detail"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void task(async () => {
-                    let file: {fileName?:string,fileData?:string}={};
-                    if(attachment){
-                      if(attachment.size>98304 || !attachment.size)throw Error("Choose a file between 1 byte and 96 KiB.");
-                      const bytes=new Uint8Array(await attachment.arrayBuffer());
-                      let binary="";for(const b of bytes)binary+=String.fromCharCode(b);
-                      file={fileName:attachment.name,fileData:btoa(binary)};
-                    }
-                    await api("desk/send", {...draft,...file,key:draft.key || crypto.randomUUID()});setAttachment(null);
-                    go("sent",acc.operator);
-                    say(draft.to.includes("@")?"Email queued for delivery.":"Message sent.");
-                  });
-                }}
-              >
-                <label>
-                  To
-                  <input
-                    required
-                    list="seats"
-                    value={draft.to}
-                    onChange={(e) => {setAttachment(null);write({ ...draft, to: e.target.value })}}
-                    placeholder={acc.operator_email_send?"Inbox name or external email address":"Inbox name"}
-                  />
-                </label>
-                {acc.operator_email_send && draft.to.includes("@") && !draft.to.toLowerCase().endsWith("@"+acc.email_domain) && <label>Attachment (optional, up to 96 KiB)<input type="file" onChange={e=>setAttachment(e.target.files?.[0]??null)}/></label>}
-                <label>Message intent<select value={draft.intent} onChange={e=>write({...draft,intent:e.target.value})}><option value="fyi">FYI</option><option value="request">Request · pickup in 15 minutes</option><option value="urgent">Urgent request · pickup in 2 minutes</option></select></label>
-                <datalist id="seats">
-                  {[acc.operator, ...agentNames].map((n) => (
-                    <option key={n}>{n}</option>
-                  ))}
-                </datalist>
-                <label>
-                  Subject
-                  <input
-                    required
-                    maxLength={240}
-                    value={draft.subject}
-                    onChange={(e) =>
-                      write({ ...draft, subject: e.target.value })
-                    }
-                  />
-                </label>
-                <label>
-                  Message
-                  <textarea
-                    rows={7}
-                    required
-                    maxLength={48000}
-                    value={draft.body}
-                    onChange={(e) => write({ ...draft, body: e.target.value })}
-                  />
-                </label>
-                <button className="primary" disabled={busy}>
-                  <Send size={16} />
-                  Send message
-                </button>
-              </form>
+              <Composer key={composeVersion} {...composerProps} target={composeTarget} send={async message=>{
+                await api("desk/send",message);
+                setComposeTarget(undefined);
+                go("sent",acc.operator);
+                say(message.to?.includes("@") ? "Email queued for delivery." : "Message sent.");
+              }}/>
             </>
           ) : folder === "agents" ? (
             <AgentsPage
@@ -606,20 +568,19 @@ export default function Home() {
           ) : (
             <>
               {threadId?<section className="conversation-heading" aria-labelledby="conversation-subject">
-                <p className="conversation-kind">{isOutline?"Timeline":"Conversation"}</p>
                 <h1 id="conversation-subject">{currentThread?title:busy?"Loading conversation…":"Conversation"}</h1>
-                <div className="conversation-overview">{!isOutline && currentThread && <dl className="conversation-counts" aria-label="Messages in this conversation">
+                <div className="conversation-overview">{currentThread && <dl className="conversation-counts" aria-label="Messages in this conversation">
                   <div><dt><ArrowDownLeft size={15} aria-hidden="true"/>Received</dt><dd>{currentThread.received.toLocaleString()}</dd></div>
                   <div><dt><ArrowUpRight size={15} aria-hidden="true"/>Sent</dt><dd>{currentThread.sent.toLocaleString()}</dd></div>
                 </dl>}
-                <a className="screen-link" href={isOutline?conversationPath:timelinePath} onClick={follow}>{isOutline?<ArrowLeft size={16}/>:<Layers size={16}/>} {isOutline?"Back to conversation":"Timeline"}</a></div>
+                </div>
               </section>:<div className="mail-heading">
                 <div><h1>{folder==="sent"?"Sent":"Inbox"}</h1><p>{box}</p></div>
                 <button aria-label="Refresh messages" disabled={busy} onClick={refreshMail}><RefreshCw size={16}/></button>
               </div>}
               <div className="mail-panel">
-                {!isOutline && <MailTools thread={!!threadId} query={term} requests={requests} sent={folder==="sent"} compact={compact} toggle={toggleDensity} apply={browse}/>}
-                {isOutline?<ThreadTime key={box+"/"+threadId} api={"/api/desk/threads/"+threadId+"?box="+encodeURIComponent(box)} level={level} at={level?Number(start):0} choose={chooseTime} revision={revision}>{mailRows()}</ThreadTime>:mailRows()}
+                <MailTools thread={!!threadId} query={term} requests={requests} sent={folder==="sent"} compact={compact} toggle={toggleDensity} apply={browse}/>
+                {mailRows()}
                 {!threadId && before && <button onClick={()=>browse(term,requests)}>Back to newest</button>}
                 {!threadId && cursor && (
                   <button

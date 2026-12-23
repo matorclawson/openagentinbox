@@ -234,7 +234,8 @@ async function waitForFixture(url, instance, processError) {
       throw Error("enrollment not active");
     await page.getByRole("button", { name: "Compose" }).click();
     await page.getByLabel("To", { exact: true }).fill("research");
-    await page.getByLabel("Message intent").selectOption("request");
+    await page.getByRole("button", { name: "research", exact: true }).click();
+    await page.getByText("Request", { exact: true }).click();
     await page
       .getByLabel("Subject", { exact: true })
       .fill("Weekly reading list");
@@ -261,8 +262,22 @@ async function waitForFixture(url, instance, processError) {
     await page.locator(`a[data-message="${reply.id}"]`)
       .getByText("Your reading list", { exact: true }).click();
     await page.getByRole("heading", { name: "Weekly reading list", exact: true }).waitFor();
-    await page.getByRole("button", { name: /Your reading list/ }).click();
-    await page.getByRole("link", { name: /^Open message page/ }).click();
+    const latest = page.locator(`button[aria-controls="conversation-message-${reply.id}"]`);
+    if (await latest.getAttribute("aria-expanded") !== "true") throw Error("Latest reply did not open automatically");
+    const earlier = page.getByRole("button", { name: /Weekly reading list/ });
+    if (await earlier.getAttribute("aria-expanded") !== "false") throw Error("Earlier message opened automatically");
+    await earlier.click();
+    await page.getByText("Send me the three papers you recommend.", { exact: true }).waitFor();
+    await earlier.click();
+    await page.getByLabel("Reply", { exact: true }).fill("**Thanks** for the list. https://example.com/papers");
+    await page.getByLabel("Reply", { exact: true }).press("Control+Enter");
+    await page.getByText("Reply sent.", { exact: true }).waitFor();
+    await page.getByRole("link", { name: "https://example.com/papers", exact: true }).waitFor();
+    const linked = (await call("inbox")).rows[0];
+    if ((await call("read", linked.id)).thread !== mail.rows[0].id) throw Error("Inline reply left the conversation");
+    const incoming = latest.locator("..");
+    if (await latest.getAttribute("aria-expanded") === "false") await latest.click();
+    await incoming.getByRole("link", { name: "Open message page", exact: true }).click();
     await page.waitForURL(`**/messages/${reply.id}`);
     await page.getByText("The reading list is ready.").waitFor();
     const receipt=await call("receipt",mail.rows[0].id);
