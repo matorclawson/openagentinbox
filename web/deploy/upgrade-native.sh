@@ -19,16 +19,23 @@ if (( $# )); then
     exit 2
   fi
 fi
-exec 9>"$base/install.lock"
+if [[ -n $staged_before ]]; then
+  [[ /proc/$$/fd/3 -ef $base/install.lock ]] || {
+    echo 'The verified upgrade did not inherit the native installer lock.' >&2
+    exit 1
+  }
+  exec 9<&3 3<&-
+else
+  exec 9>"$base/install.lock"
+fi
 flock -n 9 || { echo 'Another installer is running.' >&2; exit 1; }
 previous=$(readlink -e "$base/active")
 [[ $previous == "$base/releases/"* && -x $previous/openagentinboxd ]] || exit 1
 systemctl is-active --quiet "$service"
 old=$(curl -fsS --max-time 3 "$health")
 if [[ -n $staged_before ]]; then
-  # The helper ran from the root-owned active release. Check that it still
-  # matches under the installer lock before relying on the live health check.
-  [[ $("$previous/openagentinboxd" version) == "$staged_before" && $old == *"\"version\":\"$staged_before\""* ]] || {
+  # The helper identifies the installed version under the native installer lock.
+  [[ $old == *"\"version\":\"$staged_before\""* ]] || {
     echo 'The active release changed while the upgrade was being prepared.' >&2
     exit 1
   }

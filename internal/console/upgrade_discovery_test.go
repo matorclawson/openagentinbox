@@ -135,6 +135,29 @@ func TestLatestReleasePackageAvailability(t *testing.T) {
 	}
 }
 
+func TestUnpublishedSignatureDisablesUpgrade(t *testing.T) {
+	const tag = "v1.2.3"
+	archive := releaseFixtureAsset(tag, releaseupdate.PackageName(tag), "archive")
+	manifest := releaseFixtureAsset(tag, releaseupdate.Manifest, "{}")
+	for _, signature := range [][]releaseAsset{
+		nil,
+		{releaseFixtureAsset(tag, releaseupdate.Signature, "truncated signature")},
+	} {
+		body, err := json.Marshal(object{"tag_name": tag, "draft": false, "prerelease": false,
+			"assets": append([]releaseAsset{archive, manifest}, signature...)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		client := &http.Client{Transport: releaseRoundTrip(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(body)))}, nil
+		})}
+		got, err := latestRelease(context.Background(), client)
+		if err != nil || got.Latest != tag || got.PackageAvailable {
+			t.Fatalf("unsigned release discovery = %+v, %v", got, err)
+		}
+	}
+}
+
 func TestReleaseDiscoveryRequiresOwnerSession(t *testing.T) {
 	s := archiveServer(t)
 	mux := http.NewServeMux()

@@ -17,8 +17,6 @@ const help = "OpenAgentInbox messaging server\n\nUsage: openagentinboxd serve\n 
 
 func main() {
 	switch {
-	case len(os.Args) == 2 && os.Args[1] == "version":
-		fmt.Println(console.RunningVersion)
 	case len(os.Args) == 3 && os.Args[1] == "validate-release-key":
 		key, err := os.ReadFile(os.Args[2])
 		if err != nil {

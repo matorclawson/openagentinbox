@@ -1,8 +1,6 @@
 package releaseupdate
 
 import (
-	"archive/tar"
-	"compress/gzip"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
@@ -12,9 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
-	"strings"
 
 	"golang.org/x/sys/unix"
 )
@@ -23,6 +19,7 @@ const (
 	dataDir   = "/var/lib/openagentinbox"
 	applyDir  = "/var/lib/openagentinbox-upgrade"
 	keyPath   = "/etc/openagentinbox/release-signing.pub"
+	lockPath  = "/opt/openagentinbox/install.lock"
 	directory = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
 )
 
@@ -31,6 +28,27 @@ const (
 func Apply(installed string) error {
 	if os.Geteuid() != 0 {
 		return errors.New("run the OpenAgentInbox upgrade apply service as root")
+	}
+	lock, err := os.OpenFile(lockPath, os.O_WRONLY|os.O_CREATE|unix.O_NOFOLLOW, 0600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil {
+		return fmt.Errorf("acquire native installer lock: %w", err)
+	}
+	active, err := os.Stat("/opt/openagentinbox/active/openagentinboxd")
+	if err != nil {
+		return err
+	}
+	running, err := os.Stat("/proc/self/exe")
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(active, running) {
+		// A manual install can replace active while this process waits for the
+		// lock. Leave the request for systemd to launch from the new release.
+		return nil
 	}
 	data, err := unix.Open(dataDir, directory, 0)
 	if err != nil {
@@ -48,27 +66,18 @@ func Apply(installed string) error {
 		return err
 	}
 	defer os.RemoveAll(work)
-	claimed := "." + filepath.Base(work)
-	if err := unix.Renameat(queue, "pending", queue, claimed); err != nil {
-		if errors.Is(err, unix.ENOENT) {
-			return nil
-		}
-		return fmt.Errorf("claim staged release: %w", err)
+	request, err := unix.Openat(queue, "pending", directory, 0)
+	if errors.Is(err, unix.ENOENT) {
+		return nil
 	}
-	request, err := unix.Openat(queue, claimed, directory, 0)
+	// Keep pending visible during the apply so a repeated owner request can
+	// return the same attempt. Move it aside when this service run exits, then
+	// remove only the known entries without following any daemon-owned links.
+	defer retireRequest(queue, "."+filepath.Base(work))
 	if err != nil {
-		_ = unix.Unlinkat(queue, claimed, 0)
 		return fmt.Errorf("staged release directory: %w", err)
 	}
-	defer func() {
-		// The daemon can mutate the claimed directory. Remove only the known
-		// handoff entries via the descriptor and never traverse its contents.
-		for _, name := range []string{Archive, Record, Manifest, Signature} {
-			_ = unix.Unlinkat(request, name, 0)
-		}
-		_ = unix.Close(request)
-		_ = unix.Unlinkat(queue, claimed, unix.AT_REMOVEDIR)
-	}()
+	defer unix.Close(request)
 
 	key, err := installedKey()
 	if err != nil {
@@ -107,6 +116,7 @@ func Apply(installed string) error {
 	fmt.Printf("Applying verified OpenAgentInbox release %s (attempt %s)\n", stage.Version, stage.Attempt)
 	cmd := exec.Command("/bin/bash", filepath.Join(payload, "web/deploy/upgrade-native.sh"),
 		"--staged-version", stage.Version[1:], installed)
+	cmd.ExtraFiles = []*os.File{lock}
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root", "LANG=C"}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	runErr := cmd.Run()
@@ -119,6 +129,22 @@ func Apply(installed string) error {
 		return err
 	}
 	return state.Sync()
+}
+
+func retireRequest(queue int, name string) {
+	if err := unix.Renameat(queue, "pending", queue, name); err != nil {
+		return
+	}
+	fd, err := unix.Openat(queue, name, directory, 0)
+	if err != nil {
+		_ = unix.Unlinkat(queue, name, 0)
+		return
+	}
+	for _, file := range []string{Archive, Record, Manifest, Signature} {
+		_ = unix.Unlinkat(fd, file, 0)
+	}
+	_ = unix.Close(fd)
+	_ = unix.Unlinkat(queue, name, unix.AT_REMOVEDIR)
 }
 
 func installedKey() (ed25519.PublicKey, error) {
@@ -215,66 +241,4 @@ func readRequestFile(dir int, name string, limit int64) ([]byte, error) {
 	}
 	defer f.Close()
 	return readBounded(f, limit)
-}
-
-func extractPackage(archive, destination string) error {
-	in, err := os.Open(archive)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	gz, err := gzip.NewReader(in)
-	if err != nil {
-		return err
-	}
-	defer gz.Close()
-	tape := tar.NewReader(gz)
-	const maxExpanded = 1 << 30
-	var expanded int64
-	for entries := 0; ; entries++ {
-		h, err := tape.Next()
-		if errors.Is(err, io.EOF) {
-			// Consume the tar padding and verify the gzip trailer without
-			// allowing unlimited decompression after the last tar entry.
-			n, err := io.Copy(io.Discard, io.LimitReader(gz, 64<<10))
-			if n == 64<<10 {
-				return errors.New("excess data after the release tar")
-			}
-			return err
-		}
-		if err != nil {
-			return err
-		}
-		name := h.Name
-		if h.Typeflag == tar.TypeDir {
-			name = strings.TrimSuffix(name, "/")
-		}
-		if entries >= 50000 || !filepath.IsLocal(name) || name == "." || name != path.Clean(name) ||
-			strings.Contains(name, "\\") || h.Size < 0 || h.Size > maxExpanded-expanded {
-			return errors.New("invalid or oversized release tar entry")
-		}
-		expanded += h.Size
-		target := filepath.Join(destination, name)
-		switch h.Typeflag {
-		case tar.TypeDir:
-			if err := os.Mkdir(target, 0755); err != nil {
-				return err
-			}
-		case tar.TypeReg:
-			mode := os.FileMode(0644)
-			if h.Mode&0111 != 0 {
-				mode = 0755
-			}
-			f, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
-			if err != nil {
-				return err
-			}
-			_, copyErr := io.Copy(f, tape)
-			if err := errors.Join(copyErr, f.Close()); err != nil {
-				return err
-			}
-		default:
-			return fmt.Errorf("unsupported release tar entry %q", name)
-		}
-	}
 }
