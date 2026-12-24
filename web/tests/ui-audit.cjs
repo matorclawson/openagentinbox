@@ -423,6 +423,26 @@ async function waitForFixture(url, instance, processError) {
       await activeMail.screenshot({path:path.join(output,`59-mail-active-${width}-${color}.png`),fullPage:true});
     }
     await activeMail.close();
+    const opPage=await context.newPage();
+    let opState={name:null,setup:true,openpassword:true,linked:false};
+    await opPage.route("**/api/session",route=>route.fulfill({json:opState}));
+    for (const width of [1440,390]) for (const color of ["light","dark"]) {
+      await opPage.setViewportSize({width,height:900}); await opPage.emulateMedia({colorScheme:color});
+      opState={name:null,setup:true,openpassword:true,linked:false};
+      await opPage.goto(url+"/");
+      await opPage.getByRole("button",{name:"Continue with OpenPassword",exact:true}).waitFor();
+      await opPage.screenshot({path:path.join(output,`60-openpassword-first-setup-${width}-${color}.png`),fullPage:true});
+      opState={name:null,setup:false,openpassword:true,linked:false};
+      await opPage.reload();
+      await opPage.getByRole("heading",{name:"Welcome back"}).waitFor();
+      await opPage.screenshot({path:path.join(output,`61-openpassword-signin-${width}-${color}.png`),fullPage:true});
+      opState={name:"Rod",setup:false,openpassword:true,linked:false};
+      await opPage.goto(url+"/inboxes/operator");
+      if(width===390) await opPage.getByRole("button",{name:"Mailboxes",exact:true}).click();
+      await opPage.getByRole("button",{name:"Link OpenPassword",exact:true}).waitFor();
+      await opPage.screenshot({path:path.join(output,`62-openpassword-link-${width}-${color}.png`),fullPage:true});
+    }
+    await opPage.close();
     for (const width of [1440,390]) for (const color of ["light","dark"]) {
       await page.setViewportSize({width,height:900}); await page.emulateMedia({colorScheme:color});
       await page.goto(url+"/inboxes/operator");
