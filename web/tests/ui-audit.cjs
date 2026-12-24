@@ -395,6 +395,38 @@ async function waitForFixture(url, instance, processError) {
       console.log("Replace confirmation", width, color, "focus after open", JSON.stringify(focusAfterOpen),
         "visible after Escape", replaceAfterEscape, "keyboard Cancel closed");
 
+      for (const [selectName, buttonName] of [
+        ["Agent", "Replace token…"],
+        ["Agent to revoke", "Revoke agent…"],
+      ]) {
+        const select = page.getByLabel(selectName, { exact: true });
+        await select.selectOption("research");
+        await select.focus();
+        await page.keyboard.press("Tab");
+        const trigger = page.getByRole("button", { name: buttonName, exact: true });
+        if (!await trigger.evaluate(element => element === document.activeElement)) {
+          throw Error("Tab did not focus " + buttonName);
+        }
+        await page.keyboard.press("Enter");
+        const confirm = page.getByRole("group", { name: "Confirm: " + buttonName });
+        await confirm.waitFor();
+        const openedFocus = await page.evaluate(() => ({
+          tag: document.activeElement?.tagName,
+          inside: !!document.activeElement?.closest('[role="group"]'),
+        }));
+        await page.keyboard.press("Tab");
+        const tabFocus = await page.evaluate(() => ({
+          tag: document.activeElement?.tagName,
+          text: document.activeElement?.textContent?.trim().slice(0, 60),
+          inside: !!document.activeElement?.closest('[role="group"]'),
+        }));
+        await confirm.getByRole("button", { name: "Cancel", exact: true }).focus();
+        await page.keyboard.press("Enter");
+        await confirm.waitFor({ state: "hidden" });
+        console.log("Keyboard confirmation", width, color, buttonName,
+          "focus after open", JSON.stringify(openedFocus), "after Tab", JSON.stringify(tabFocus));
+      }
+
       const revokeList = page.locator("details").filter({
         has: page.getByText("Revoke inbox access from a list", { exact: true }),
       });
