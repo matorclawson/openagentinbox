@@ -546,6 +546,9 @@ async function waitForFixture(url, instance, processError) {
 
       await errors.goto(url + "/agents");
       await errors.getByRole("button", { name: "Open inbox of research" }).waitFor();
+      await errors.getByLabel("Find an agent").fill("research");
+      await errors.getByRole("button", { name: "Open inbox of research" }).waitFor();
+      await errors.screenshot({ path: path.join(output, `90-agent-search-match-${width}-${color}.png`), fullPage: true });
       await errors.getByLabel("Find an agent").fill("no-such-fixture-agent");
       await errors.getByText("No matching agents.", { exact: true }).waitFor();
       await errors.screenshot({ path: path.join(output, `85-agent-search-empty-${width}-${color}.png`), fullPage: true });
