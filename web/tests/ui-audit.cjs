@@ -259,6 +259,24 @@ async function waitForFixture(url, instance, processError) {
         await page.getByRole("dialog",{name:"Switch inbox"}).waitFor({state:"hidden"});
       }
     }
+    for (const width of [1440,390]) for (const color of ["light","dark"]) {
+      await page.setViewportSize({width,height:900});
+      await page.emulateMedia({colorScheme:color});
+      await page.goto(url+"/inboxes/operator");
+      await page.getByLabel("Search messages",{exact:true}).waitFor();
+      await page.keyboard.press("ControlOrMeta+k");
+      const switcher=page.getByRole("dialog",{name:"Switch inbox"});
+      await switcher.getByLabel("Find an inbox").fill("no-such-fixture-inbox");
+      await switcher.getByText("No matching inboxes.",{exact:true}).waitFor();
+      await page.screenshot({path:path.join(output,`93-inbox-switcher-no-match-${width}-${color}.png`),fullPage:true});
+      await page.keyboard.press("Escape");
+      console.log("Switcher Escape with search text:",width,color,"open="+await switcher.isVisible(),"query="+JSON.stringify(await switcher.getByLabel("Find an inbox").inputValue()));
+      if(await switcher.isVisible()) {
+        await switcher.getByLabel("Find an inbox").fill("");
+        await page.keyboard.press("Escape");
+      }
+      await switcher.waitFor({state:"hidden"});
+    }
     await page.goto(url+"/agents?tab=add");
     await page.getByRole("button",{name:"Generate pairing token"}).click();
     const pairCode=await page.getByLabel("Pairing token",{exact:true}).inputValue();
