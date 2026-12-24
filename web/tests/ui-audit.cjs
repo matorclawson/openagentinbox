@@ -92,7 +92,8 @@ async function auditPaging(page, url, output) {
 
   const searchURL = url + "/inboxes/operator?q=Cursor+sample";
   const conversationPath = "/inboxes/operator/threads/" + root;
-  const timelineURL = zoom => url + conversationPath + "/timeline?" + new URLSearchParams({ zoom, start });
+  const timelineURL = (zoom, from = start, cursor) => url + conversationPath + "/timeline?" +
+    new URLSearchParams({ zoom, start: from, ...cursor });
   const mailboxSubjects = page.locator(".post-list .post-main strong");
   const oldestMail = mailboxSubjects.filter({ hasText: /^Cursor sample 1$/ });
   const newestMail = mailboxSubjects.filter({ hasText: /^Cursor sample 41$/ });
@@ -102,15 +103,35 @@ async function auditPaging(page, url, output) {
   const newer = page.getByRole("button", { name: "Newer →", exact: true });
   const postBody = page.locator(".message-markdown").getByText("Disposable pagination fixture.", { exact: true });
 
-  async function verifySavedPage(target, present, absent) {
+  async function verifySavedPage(target, present, absent, expected) {
+    async function checkTimelineResponse() {
+      const query = new URL(target).searchParams;
+      const response = await page.waitForResponse(candidate => {
+        const requested = new URL(candidate.url());
+        return requested.pathname === "/api/desk/threads/" + root &&
+          ["zoom", "start", "before", "after"].every(key =>
+            (requested.searchParams.get(key) || "") === (query.get(key) || ""));
+      });
+      if (!response.ok()) throw Error("Timeline request failed: HTTP " + response.status());
+      const { rows, buckets } = await response.json();
+      if (JSON.stringify(rows.map(row => row.id)) !== JSON.stringify(expected.ids) ||
+          buckets.length !== expected.buckets) {
+        throw Error("Unexpected timeline rows at the window boundary: " + target);
+      }
+    }
     await page.evaluate(() => fetch("/api/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }));
     await page.goto(target);
     await page.getByRole("heading", { name: "Welcome back" }).waitFor();
     await page.getByLabel("Username").fill("Rod");
     await page.getByLabel("Password", { exact: false }).fill("disposable-test-only");
-    await page.getByRole("button", { name: "Sign in", exact: true }).click();
     for (const stage of ["sign-in", "reload"]) {
-      if (stage === "reload") await page.reload();
+      const checked = expected && checkTimelineResponse();
+      await Promise.all([
+        checked,
+        stage === "sign-in"
+          ? page.getByRole("button", { name: "Sign in", exact: true }).click()
+          : page.reload(),
+      ]);
       await present.waitFor();
       if (page.url() !== target || await absent.isVisible()) {
         throw Error("Incorrect pagination destination or rows after " + stage + ": " + target);
@@ -176,6 +197,15 @@ async function auditPaging(page, url, output) {
       throw Error("Older timeline lost its time cursor or window");
     }
     await verifySavedPage(olderTimeline.href, oldestPost, newestPost);
+    const oldestQuery = new URLSearchParams(olderTimeline.search);
+    oldestQuery.set("box", "operator");
+    const oldestResponse = await page.request.get(url + "/api/desk/threads/" + root + "?" + oldestQuery);
+    if (!oldestResponse.ok()) throw Error("Could not read the oldest timeline row");
+    const { rows } = await oldestResponse.json();
+    const rootRow = rows.find(row => row.id === root);
+    if (!rootRow || !Number.isSafeInteger(rootRow.sent_ms) || !/^\d+$/.test(rootRow.position)) {
+      throw Error("Missing timeline root time or position");
+    }
     await postBody.waitFor();
     await capture("111-hour-timeline-older");
     await newer.press("Enter");
@@ -195,6 +225,21 @@ async function auditPaging(page, url, output) {
     await verifySavedPage(timelineURL("month"), newestPost, oldestPost);
     await postBody.waitFor();
     await capture("112-month-timeline");
+
+    const ms = rootRow.sent_ms;
+    const emptyPeriod = page.getByRole("heading", { name: "No messages in this period", exact: true });
+    const justAfterRoot = ms + "." + (BigInt(rootRow.position) + 1n);
+    await verifySavedPage(timelineURL("hour", ms, { before: justAfterRoot }), oldestPost, newestPost, { ids: [root], buckets: 12 });
+    await postBody.waitFor();
+    await capture("115-hour-timeline-includes-start");
+    await verifySavedPage(timelineURL("hour", ms - 3600000), emptyPeriod, oldestPost, { ids: [], buckets: 12 });
+    await capture("116-hour-timeline-excludes-end");
+    const rootDate = new Date(ms);
+    const monthStart = Date.UTC(rootDate.getUTCFullYear(), rootDate.getUTCMonth(), 1);
+    for (const zoom of ["week", "calendar-month"]) {
+      await verifySavedPage(timelineURL(zoom, monthStart - 1), emptyPeriod, oldestPost, { ids: [], buckets: 1 });
+    }
+    console.log("Saved hour included its exact start and excluded its exact end; week and calendar month ended at UTC rollover", width, color);
     console.log("Mailbox and timeline pagination retained rows and URLs after sign-in and reload", width, color,
       "window path", olderTimeline.pathname, "breadcrumb", JSON.stringify(await page.locator(".desk > header").innerText()));
   }
