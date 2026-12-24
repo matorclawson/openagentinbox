@@ -339,6 +339,48 @@ async function waitForFixture(url, instance, processError) {
       await page.screenshot({path:path.join(output,`49-dns-results-${width}-${color}.png`),fullPage:true});
       await page.unroute("**/api/desk/email/domains/agents.example.com/check");
     }
+    await page.route("**/api/desk/accounts",async route=>{
+      const response=await route.fetch(); const data=await response.json();
+      await route.fulfill({response,json:{...data,operator_email_send:true,email_domain:"agents.example.com"}});
+    });
+    for (const width of [1440,390]) for (const color of ["light","dark"]) {
+      await page.setViewportSize({width,height:900}); await page.emulateMedia({colorScheme:color});
+      await page.goto(url+"/compose");
+      await page.getByLabel("To",{exact:true}).fill("reader@example.net");
+      await page.getByLabel("To",{exact:true}).press("Enter");
+      await page.getByRole("button",{name:"Attach file",exact:true}).waitFor();
+      await page.screenshot({path:path.join(output,`50-external-compose-${width}-${color}.png`),fullPage:true});
+      await page.locator('input[type="file"]').setInputFiles({name:"example.txt",mimeType:"text/plain",buffer:Buffer.from("Disposable attachment fixture")});
+      await page.getByText("example.txt",{exact:true}).waitFor();
+      await page.screenshot({path:path.join(output,`51-external-attachment-${width}-${color}.png`),fullPage:true});
+    }
+    await page.unroute("**/api/desk/accounts");
+    await page.goto(url+"/compose");
+    for (const recipient of ["research","onboarding-demo"]) {
+      await page.getByLabel("To",{exact:true}).fill(recipient);
+      await page.getByLabel("To",{exact:true}).press("Enter");
+      await page.getByRole("button",{name:"Remove "+recipient,exact:true}).waitFor();
+    }
+    await page.getByRole("radio",{name:"Request",exact:true}).check();
+    await page.getByLabel("Subject",{exact:true}).fill("Group review");
+    await page.getByLabel("Message",{exact:true}).fill("Please review the draft.");
+    for (const width of [1440,390]) for (const color of ["light","dark"]) {
+      await page.setViewportSize({width,height:900}); await page.emulateMedia({colorScheme:color});
+      await page.screenshot({path:path.join(output,`52-multi-recipient-compose-${width}-${color}.png`),fullPage:true});
+    }
+    const delivered=page.waitForResponse(response=>response.url().includes("/api/desk/send") && response.request().method()==="POST");
+    await page.getByRole("button",{name:"Send message",exact:true}).click();
+    const deliveredResponse=await delivered;
+    if(!deliveredResponse.ok())throw Error("Group send failed");
+    const group=await deliveredResponse.json();
+    if(!group.id)throw Error("Group send returned no ID");
+    for (const width of [1440,390]) for (const color of ["light","dark"]) {
+      await page.setViewportSize({width,height:900}); await page.emulateMedia({colorScheme:color});
+      await page.goto(url+"/messages/"+group.id);
+      await page.getByText("Delivery details",{exact:true}).click();
+      await page.getByRole("list",{name:"Recipient receipts",exact:true}).waitFor();
+      await page.screenshot({path:path.join(output,`53-multi-recipient-receipts-${width}-${color}.png`),fullPage:true});
+    }
     for (const width of [1440,390]) for (const color of ["light","dark"]) {
       await page.setViewportSize({width,height:900}); await page.emulateMedia({colorScheme:color});
       await page.goto(url+"/inboxes/operator");
