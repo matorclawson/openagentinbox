@@ -799,6 +799,14 @@ async function waitForFixture(url, instance, processError) {
       await expireConfirm.waitFor({ state: "hidden" });
       console.log("Bulk expiry confirmation", width, color, "visible after Escape", expireAfterEscape,
         "keyboard opening focus", JSON.stringify(expireFocus), "next Tab", JSON.stringify(expireNext), "Cancel closed");
+      const requestsPanel = fleet.getByRole("region", { name: "Requests" });
+      await requestsPanel.getByRole("combobox").selectOption("fleet-agent-00");
+      await requestsPanel.getByRole("button", { name: "Expire 1 request for fleet-agent-00", exact: true }).click();
+      await requestsPanel.getByText("This closes the 1 overdue request for fleet-agent-00.", { exact: true }).waitFor();
+      await fleet.screenshot({ path: path.join(output, `108-inbox-expiry-confirm-${width}-${color}.png`), fullPage: true });
+      await requestsPanel.locator(".request-confirmation").getByRole("button", { name: "Cancel", exact: true }).click();
+      await requestsPanel.locator(".request-confirmation").waitFor({ state: "hidden" });
+      await requestsPanel.getByRole("combobox").selectOption("");
       await fleet.getByRole("button",{name:"Remove host fixture-host",exact:true}).click();
       await fleet.getByRole("button",{name:"Yes, remove this host",exact:true}).waitFor();
       await fleet.screenshot({path:path.join(output,`58-host-removal-confirm-${width}-${color}.png`),fullPage:true});
