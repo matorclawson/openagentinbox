@@ -693,6 +693,26 @@ async function waitForFixture(url, instance, processError) {
         throw Error("Deep link destination changed during sign-in or reload: " + target);
       }
     }
+    await page.goto(url+"/inboxes/operator");
+    await page.getByLabel("Search messages",{exact:true}).waitFor();
+    await page.locator("body").click({position:{x:5,y:5}});
+    await page.keyboard.press("/");
+    const searchFocused=await page.getByLabel("Search messages",{exact:true}).evaluate(el=>el===document.activeElement);
+    await page.keyboard.type("/");
+    const slashInSearch=await page.getByLabel("Search messages",{exact:true}).inputValue();
+    console.log("Mailbox slash shortcut: focused="+searchFocused+" input="+JSON.stringify(slashInSearch));
+    if(!searchFocused || slashInSearch!=="/")throw Error("Mailbox slash shortcut or text entry failed");
+    await page.goto(url+"/compose");
+    const draft=page.getByLabel("Message",{exact:true});
+    await draft.fill("Draft / sentinel");
+    await draft.focus();
+    await page.keyboard.press("ControlOrMeta+k");
+    await page.getByRole("dialog",{name:"Switch inbox"}).waitFor();
+    await page.keyboard.press("Escape");
+    await page.getByRole("dialog",{name:"Switch inbox"}).waitFor({state:"hidden"});
+    const draftAfterSwitcher=await draft.inputValue();
+    console.log("Compose switcher Escape: draft retained="+(draftAfterSwitcher==="Draft / sentinel"));
+    if(draftAfterSwitcher!=="Draft / sentinel")throw Error("Inbox switcher dismissal lost compose draft");
     await page.goto(url+"/compose");
     await page.getByLabel("Message",{exact:true}).fill("Unsaved draft sentinel");
     let promptSeen=false;
