@@ -102,7 +102,7 @@ async function waitForFixture(url, instance, processError) {
     page.on("pageerror", console.error);
     const output = process.env.INBOX_AUDIT_DIR;
     if (!output) throw Error("Set INBOX_AUDIT_DIR");
-    fs.mkdirSync(output, {recursive:true});
+    fs.mkdirSync(output);
     for (const width of [1440,390]) for (const color of ["light","dark"]) {
       await page.setViewportSize({width,height:900});
       await page.emulateMedia({colorScheme:color});
@@ -387,9 +387,11 @@ async function waitForFixture(url, instance, processError) {
     const snapshot=await page.evaluate(async()=>await (await fetch("/api/desk/live")).json());
     const names=Array.from({length:30},(_,i)=>"fleet-agent-"+String(i).padStart(2,"0"));
     const now=Date.now();
-    const roster={...snapshot,now,agents:names.map(name=>[name,1,name]),watching:{},listeners:[],agent_mail_times:[],pending:[],onboarding:names.map((name,i)=>[name,"fixture-host","owner",i<26?now-i*1000:0,now+600000,i===26?"profile-conflict":"","fixture-cli"])};
+    const roster={...snapshot,now,agents:names.map(name=>[name,1,name]),watching:{},listeners:[],agent_mail_times:[],pending:[],probes:[["fixture-host",0,1,0,"fixture-cli"]],requests:[["pending",2]],stale:1,staleBatch:1,onboarding:names.map((name,i)=>[name,"fixture-host","owner",i<26?now-i*1000:0,now+600000,i===26?"profile-conflict":"","fixture-cli"])};
     const fleet=await context.newPage();
     await fleet.route("**/api/desk/live**",route=>route.fulfill({json:roster}));
+    await fleet.route("**/api/desk/overdue-requests?**",route=>route.fulfill({json:{rows:[["fixture-message","fleet-agent-00",now-3600000,"pending","Review draft",now-86400000]],seats:["fleet-agent-00"],total:1,filtered:1,batch:0,batchSize:20}}));
+    await fleet.route("**/api/desk/performance",route=>route.fulfill({json:{successful_sends:{count:20,p95_upper_ms:42},successful_body_reads:{count:10,p95_upper_ms:16},estimated_recipient_mailboxes:30}}));
     for (const width of [1440,390]) for (const color of ["light","dark"]) {
       await fleet.setViewportSize({width,height:900}); await fleet.emulateMedia({colorScheme:color});
       await fleet.goto(url+"/agents");
@@ -398,6 +400,17 @@ async function waitForFixture(url, instance, processError) {
       await fleet.goto(url+"/agents?tab=add");
       await fleet.getByText("Profile conflict",{exact:true}).waitFor();
       await fleet.screenshot({path:path.join(output,`55-fleet-onboarding-attention-${width}-${color}.png`),fullPage:true});
+      await fleet.goto(url+"/settings?tab=activity");
+      await fleet.getByText("Review draft",{exact:true}).waitFor();
+      await fleet.getByText("Mail performance since restart",{exact:true}).click();
+      await fleet.getByText("Estimated distinct recipient inboxes",{exact:false}).waitFor();
+      await fleet.screenshot({path:path.join(output,`56-activity-overdue-${width}-${color}.png`),fullPage:true});
+      await fleet.getByRole("button",{name:"Bulk expire stale requests",exact:true}).click();
+      await fleet.getByText(/This closes 1 requests open more than 72 hours/).waitFor();
+      await fleet.screenshot({path:path.join(output,`57-expire-confirm-${width}-${color}.png`),fullPage:true});
+      await fleet.getByRole("button",{name:"Remove host fixture-host",exact:true}).click();
+      await fleet.getByRole("button",{name:"Yes, remove this host",exact:true}).waitFor();
+      await fleet.screenshot({path:path.join(output,`58-host-removal-confirm-${width}-${color}.png`),fullPage:true});
     }
     await fleet.close();
     for (const width of [1440,390]) for (const color of ["light","dark"]) {
