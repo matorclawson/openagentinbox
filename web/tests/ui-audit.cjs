@@ -97,6 +97,16 @@ async function waitForFixture(url, instance, processError) {
     const page = await context.newPage();
     page.setDefaultTimeout(10000);
     page.on("pageerror", console.error);
+    const output = process.env.INBOX_AUDIT_DIR;
+    if (!output) throw Error("Set INBOX_AUDIT_DIR");
+    fs.mkdirSync(output, {recursive:true});
+    for (const width of [1440,390]) for (const color of ["light","dark"]) {
+      await page.setViewportSize({width,height:900});
+      await page.emulateMedia({colorScheme:color});
+      await page.goto(url);
+      await page.getByLabel("Setup code").waitFor();
+      await page.screenshot({path:path.join(output,`12-setup-${width}-${color}.png`),fullPage:true});
+    }
     await page.goto(url);
     await page
       .getByLabel("Setup code")
@@ -107,9 +117,6 @@ async function waitForFixture(url, instance, processError) {
       .fill("disposable-test-only");
     await page.getByRole("button", { name: "Create account" }).click();
     await page.getByRole("button", { name: "Add your first agent" }).waitFor();
-    const output = process.env.INBOX_AUDIT_DIR;
-    if (!output) throw Error("Set INBOX_AUDIT_DIR to a new output directory");
-    fs.mkdirSync(output, {recursive:true});
     const routes = [
       ["01-inbox-empty", "/inboxes/operator"], ["02-sent-empty", "/inboxes/operator/sent"],
       ["03-compose", "/compose"], ["04-agents", "/agents"],
@@ -131,6 +138,35 @@ async function waitForFixture(url, instance, processError) {
       await page.getByRole("dialog",{name:"Switch inbox"}).waitFor();
       await page.screenshot({path:path.join(output,`11-inbox-switcher-${width}-${color}.png`),fullPage:true});
       await page.keyboard.press("Escape");
+    }
+    await page.goto(url+"/agents?tab=add");
+    await page.getByLabel("Agent names",{exact:true}).fill("research");
+    await page.getByRole("button",{name:"Add agent",exact:true}).click();
+    await page.getByText("Created research.",{exact:true}).waitFor();
+    await page.goto(url+"/compose");
+    await page.getByLabel("To",{exact:true}).fill("research");
+    await page.getByRole("button",{name:"research",exact:true}).click();
+    await page.getByText("Request",{exact:true}).click();
+    await page.getByLabel("Subject",{exact:true}).fill("Weekly reading list");
+    await page.getByLabel("Message",{exact:true}).fill("Please share the three papers you recommend.");
+    await page.getByRole("button",{name:"Send message",exact:true}).click();
+    await page.getByText("Message sent.",{exact:true}).waitFor();
+    await page.goto(url+"/inboxes/research");
+    await page.getByText("Weekly reading list",{exact:true}).first().click();
+    await page.getByRole("heading",{name:"Weekly reading list",exact:true}).waitFor();
+    const message=page.url();
+    await page.getByRole("link",{name:"View conversation",exact:true}).click();
+    await page.getByRole("heading",{name:"Weekly reading list",exact:true}).waitFor();
+    const conversation=page.url();
+    for (const width of [1440,390]) for (const color of ["light","dark"]) {
+      await page.setViewportSize({width,height:900});
+      await page.emulateMedia({colorScheme:color});
+      await page.goto(message);
+      await page.getByRole("heading",{name:"Weekly reading list",exact:true}).waitFor();
+      await page.screenshot({path:path.join(output,`13-message-${width}-${color}.png`),fullPage:true});
+      await page.goto(conversation);
+      await page.getByRole("heading",{name:"Weekly reading list",exact:true}).waitFor();
+      await page.screenshot({path:path.join(output,`14-conversation-${width}-${color}.png`),fullPage:true});
     }
     console.log("Captured route baseline in", output);
   } catch (error) {
