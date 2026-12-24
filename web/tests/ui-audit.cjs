@@ -151,6 +151,19 @@ async function waitForFixture(url, instance, processError) {
     await page.getByRole("button",{name:"Add agent",exact:true}).click();
     await page.getByText("Created research.",{exact:true}).waitFor();
     const token=(await page.getByLabel("Token for research",{exact:true}).textContent()).trim();
+
+    for (const width of [1440, 390]) for (const color of ["light", "dark"]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: color });
+      await page.goto(url + "/agents?tab=add");
+      await page.getByLabel("Agent names", { exact: true }).fill("research");
+      await page.getByRole("alert").getByText("Already taken: research", { exact: true }).waitFor();
+      if (await page.getByRole("button", { name: "Add agent", exact: true }).isEnabled()) {
+        throw Error("Already-taken agent name did not disable creation");
+      }
+      await page.screenshot({ path: path.join(output, `100-agent-name-taken-${width}-${color}.png`), fullPage: true });
+    }
+
     for (const width of [1440,390]) for (const color of ["light","dark"]) {
       await page.setViewportSize({width,height:900});
       await page.emulateMedia({colorScheme:color});
