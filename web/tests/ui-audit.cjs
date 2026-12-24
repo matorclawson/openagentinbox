@@ -1044,6 +1044,17 @@ async function auditPaging(page, url, output) {
       await errors.getByText("Could not load overdue requests.",{exact:false}).waitFor();
       await errors.screenshot({path:path.join(output,`69-overdue-load-error-${width}-${color}.png`),fullPage:true});
       await errors.unroute("**/api/desk/overdue-requests?**");
+      const requestsPanel = errors.getByRole("region", { name: "Requests" });
+      const retry = errors.waitForResponse(response =>
+        new URL(response.url()).pathname === "/api/desk/overdue-requests" && response.ok()
+      );
+      await requestsPanel.getByRole("button", { name: "Retry", exact: true }).click();
+      const retried = await retry;
+      const data = await retried.json();
+      if (!Array.isArray(data.rows)) throw Error("Overdue retry returned an invalid batch");
+      await requestsPanel.getByText("Could not load overdue requests.", { exact: false }).waitFor({ state: "hidden" });
+      if (data.rows.length === 0) await requestsPanel.getByText("No overdue requests.", { exact: true }).waitFor();
+      console.log("Overdue load retry recovered against daemon", width, color, "rows", data.rows.length);
       await errors.goto(url+"/settings?tab=mail");
       await errors.getByLabel("Email domain",{exact:true}).fill("invalid.example.com");
       await errors.getByLabel("Public IP of your mail server",{exact:true}).fill("127.0.0.1");
