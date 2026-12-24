@@ -1430,6 +1430,21 @@ async function auditPaging(page, url, output) {
         if (!response.ok) throw Error("Overdue fixture send failed: " + response.status);
         return response.json();
       }, { token: overdueToken, subject, key: randomUUID() });
+      const unrelated = await page.evaluate(async ({ token, subject, key }) => {
+        const response = await fetch("/api/agent/send", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+          body: JSON.stringify({ to: "operator", subject: subject + " unrelated", body: "Independent request.",
+            intent: "request", due: Date.now() + 3600000, key }),
+        });
+        if (!response.ok) throw Error("Independent request send failed: " + response.status);
+        return response.json();
+      }, { token: overdueToken, subject, key: randomUUID() });
+      async function stateOf(id) {
+        const result = await page.request.get(url + "/api/desk/message/" + id);
+        if (!result.ok()) throw Error("Could not read request state: " + result.status());
+        return result.json();
+      }
       await delay(8000);
       await page.goto(url + "/settings?tab=activity");
       const panel = page.getByRole("region", { name: "Requests" });
@@ -1440,6 +1455,7 @@ async function auditPaging(page, url, output) {
       await action.click();
       await panel.getByRole("alert").getByText("Request update unavailable (fixture)", { exact: true }).waitFor();
       await action.waitFor();
+      if ((await stateOf(sent.id)).state !== "pending") throw Error("Injected failure changed request state");
       await page.unroute("**/api/desk/close-request", reject);
       const response = page.waitForResponse(result =>
         new URL(result.url()).pathname === "/api/desk/close-request" && result.request().method() === "POST");
@@ -1456,7 +1472,11 @@ async function auditPaging(page, url, output) {
         return response.json();
       }, sent.id);
       if (repeat.closed !== 0) throw Error("Repeated close changed an already closed request");
-      console.log("Real overdue retry closed one request and repeat closed zero", width, color);
+      const resolved = await stateOf(sent.id);
+      const independent = await stateOf(unrelated.id);
+      if (resolved.state !== "resolved" || resolved.due !== 0) throw Error("Resolved request retained an open state or due time");
+      if (independent.state !== "pending" || !independent.due) throw Error("Independent request changed during retry");
+      console.log("Real overdue retry resolved request, retained unrelated request, and repeat closed zero", width, color);
     }
     await auditPaging(page, url, output);
     await browser.close();
