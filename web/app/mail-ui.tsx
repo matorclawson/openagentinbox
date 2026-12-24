@@ -2,6 +2,18 @@ import { Fragment, useEffect, useState } from "react";
 import {splitMail} from "./mail-text";
 import { MessagesSquare, CheckCheck, MailOpen, Mail, Send } from "lucide-react";
 
+export type DeliveryReceipt = {recipient: string; opened: number; replied: number; state: string; due: number};
+
+export function RecipientReceipts({receipts}: {receipts: DeliveryReceipt[]}) {
+  return <ul aria-label="Recipient receipts">{receipts.map(receipt => <li key={receipt.recipient}>
+    <strong>{receipt.recipient}</strong><br/>
+    Opened · {receipt.opened ? new Date(receipt.opened).toLocaleString() : "No recorded open"}<br/>
+    First linked reply · {receipt.replied ? new Date(receipt.replied).toLocaleString() : "No recorded reply"}
+    {receipt.state !== "fyi" && <><br/>Request · {receipt.state}
+      {receipt.due ? " · Due " + new Date(receipt.due).toLocaleString() : ""}</>}
+  </li>)}</ul>;
+}
+
 export type Envelope = {
   id:string; src:string; dst:string; subject:string; at:string; thread?:string;
   sent_ms?:number; excerpt?:string; thread_title?:string; position?:string; due?:number; display?:string; count?:number; conversation?:boolean; received?:number; opened?:number; replied?:number;

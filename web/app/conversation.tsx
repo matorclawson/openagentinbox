@@ -4,10 +4,10 @@ import {Fragment, useEffect, useState, type MouseEventHandler} from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {ChevronRight} from "lucide-react";
-import {Avatar, MailTime, Receipt, mailTitle, type Envelope} from "./mail-ui";
+import {Avatar, MailTime, Receipt, RecipientReceipts, mailTitle, type DeliveryReceipt, type Envelope} from "./mail-ui";
 import {splitMail} from "./mail-text";
 
-type Message = Envelope & {body: string; audience?: string[]; trust?: string; state?: string};
+type Message = Envelope & {body: string; audience?: string[]; receipts?: DeliveryReceipt[]; trust?: string; state?: string};
 type AgentList = {agents: string[]; operator: string};
 
 function Delivery({message, agents, operator}: AgentList & {message: Message}) {
@@ -17,9 +17,10 @@ function Delivery({message, agents, operator}: AgentList & {message: Message}) {
   return <details className="thread-delivery">
     <summary>Delivery &amp; share</summary>
     <p>To {(message.audience ?? [message.dst]).join(", ")}</p>
+    {message.receipts && <RecipientReceipts receipts={message.receipts}/>}
     {!message.audience && <p>Opened {message.opened ? new Date(message.opened).toLocaleString() : "· Awaiting first open"}
       <br/>First reply {message.replied ? new Date(message.replied).toLocaleString() : "· Awaiting first reply"}</p>}
-    {message.state && message.state !== "fyi" && <p>Request · {message.state}
+    {!message.receipts && message.state && message.state !== "fyi" && <p>Request · {message.state}
       {message.due ? " · Due " + new Date(message.due).toLocaleString() : ""}</p>}
     {agents.length > 0 && <form onSubmit={async event => {
       event.preventDefault();

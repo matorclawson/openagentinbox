@@ -401,6 +401,11 @@ func (s *server) detail(_ http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	if strings.Contains(audience, ", ") {
 		result["audience"] = strings.Split(audience, ", ")
+		if actor == src {
+			if err := s.addRecipientReceipts(r.Context(), result, id, actor); err != nil {
+				return nil, err
+			}
+		}
 	}
 	for _, adapter := range s.deliveryAdapters() {
 		if err := adapter.detail(r.Context(), result, id, src, dst, actor, desk); err != nil {

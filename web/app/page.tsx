@@ -14,7 +14,7 @@ import {
   ArrowRight,
   Plus,
 } from "lucide-react";
-import {BodyText, mailTitle, Avatar, Receipt, MailTime, MailList, useMailClock, type Envelope} from "./mail-ui";
+import {BodyText, mailTitle, Avatar, Receipt, RecipientReceipts, type DeliveryReceipt, MailTime, MailList, useMailClock, type Envelope} from "./mail-ui";
 import {splitMail} from "./mail-text";
 import {Composer} from "./composer";
 import {Conversation} from "./conversation";
@@ -32,7 +32,7 @@ type Session = {
 };
 type Accounts = { operator: string; agents: string[]; email_domain?: string;operator_email_send?: boolean };
 type Row = Envelope & {
- thread?:string; count?:number; audience?:string[];
+ thread?:string; count?:number; audience?:string[]; receipts?:DeliveryReceipt[];
   id: string;
   src: string;
   dst: string;
@@ -93,8 +93,11 @@ export default function Home() {
   const number=params.get("number")??"";
   const after=params.get("after")??"", anchor=params.get("atSeq")??"";
   const start=params.get("start")??"";
-  const zoom=params.get("zoom") ?? (params.get("period")==="hour" ? "hour" : "");
-  const timeWindow=!term && !anchor && !number && /^\d+$/.test(start) && ["hour","day","month"].includes(zoom);
+  const period=params.get("period")??"";
+  const legacyZoom=period==="month"?"calendar-month":period;
+  const zoom=params.get("zoom")??legacyZoom;
+  const timeWindow=!term && !anchor && !number && /^\d+$/.test(start)
+    && ["hour","band","day","week","month","calendar-month"].includes(zoom);
   const [threadInfo,setThreadInfo]=useState({key:"",newer:"",title:"",received:0,sent:0});
   function browse(query:string,pending:boolean,page="",direction="before"){
     const params=new URLSearchParams();
@@ -222,7 +225,11 @@ export default function Home() {
     if (!messageId || !live?.cursor || !s?.name) return;
     let active=true;
     void api("desk/receipt/"+messageId).then(receipt=>{
-      if(active)select(old=>old && !old.row.audience && encodeURIComponent(old.row.id)===messageId?{...old,row:{...old.row,...receipt,email_status:receipt.email?.state??old.row.email_status}}:old);
+      if(active)select(old=>{
+        if(!old || encodeURIComponent(old.row.id)!==messageId) return old;
+        if(old.row.audience) return receipt.receipts ? {...old,row:{...old.row,receipts:receipt.receipts}} : old;
+        return {...old,row:{...old.row,...receipt,email_status:receipt.email?.state??old.row.email_status}};
+      });
     }).catch(()=>{});
     return ()=>{active=false};
   },[live?.cursor,messageId,s?.name]);
@@ -410,7 +417,7 @@ export default function Home() {
                 {!rows.length && (
                   <div className="empty">
                     <Mator pose="searching"/>
-                    <h2>{busy ? "Loading messages…" : term ? "No matching messages" : requests ? "No requests awaiting a reply" : "No messages yet"}</h2>
+                    <h2>{busy ? "Loading messages…" : term ? "No matching messages" : timeWindow && threadId ? "No messages in this period" : requests ? "No requests awaiting a reply" : "No messages yet"}</h2>
                     {!busy && !term && !requests && !agentNames.length && (
                       <button onClick={() => navigate("/agents?tab=add")}>
                         Add your first agent
@@ -499,8 +506,8 @@ export default function Home() {
                   link.href=url;link.download=selected.row.id+".eml";link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
                 })}>Download original email (.eml)</button>}
                 {selected.row.email_status && <p>Email transport · {selected.row.email_status}{selected.row.email?.remote_action && <> · Destination reported {selected.row.email.remote_action} ({selected.row.email.remote_status})</>}</p>}
-                <details className="receipt-details"><summary>Delivery details</summary><p>Opened by {selected.row.dst} · {selected.row.opened?new Date(selected.row.opened).toLocaleString():"No recorded open"}<br/>First linked reply · {selected.row.replied?new Date(selected.row.replied).toLocaleString():"No recorded reply"}</p></details>
-                {selected.row.state&&selected.row.state!=="fyi"&&<p>Request · {selected.row.state}{selected.row.due?" · Due "+new Date(selected.row.due).toLocaleString():""}</p>}
+                <details className="receipt-details"><summary>Delivery details</summary>{selected.row.receipts ? <RecipientReceipts receipts={selected.row.receipts}/> : <p>Opened by {selected.row.dst} · {selected.row.opened?new Date(selected.row.opened).toLocaleString():"No recorded open"}<br/>First linked reply · {selected.row.replied?new Date(selected.row.replied).toLocaleString():"No recorded reply"}</p>}</details>
+                {!selected.row.receipts&&selected.row.state&&selected.row.state!=="fyi"&&<p>Request · {selected.row.state}{selected.row.due?" · Due "+new Date(selected.row.due).toLocaleString():""}</p>}
                 {selected.row.dst===acc.operator && ["pending","accepted","deferred"].includes(selected.row.state??"")&&<form onSubmit={e=>{e.preventDefault();const fields=new FormData(e.currentTarget);void task(async()=>{const until=String(fields.get("until")||"");await api("desk/request",{id:selected.row.id,action:fields.get("action"),until:until?new Date(until).getTime():0});const row=await api("desk/message/"+messageId);select({row,body:row.body})})}}>
                 <label>Request action<select name="action"><option value="accept">Accept</option><option value="defer">Defer until</option><option value="resolve">Resolve</option><option value="decline">Decline</option></select></label><label>Next update (local time)<input type="datetime-local" name="until"/></label><button>Update request</button></form>}
                 <div className="reference"><code>{selected.row.id}</code>

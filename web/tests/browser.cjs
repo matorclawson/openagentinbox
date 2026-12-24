@@ -407,6 +407,23 @@ async function waitForFixture(url, instance, processError) {
     await page.getByRole("link", { name: "https://example.com/papers", exact: true }).waitFor();
     const linked = (await call("inbox")).rows[0];
     if ((await call("read", linked.id)).thread !== mail.rows[0].id) throw Error("Inline reply left the conversation");
+    const conversation = new URL(page.url());
+    for (const period of ["month", "week", "day", "band"]) {
+      const saved = new URL(conversation);
+      saved.pathname += "/timeline";
+      saved.search = new URLSearchParams({period, start: String(Date.UTC(2024, 1, 1))});
+      const scale = period === "month" ? "calendar-month" : period;
+      const loaded = page.waitForResponse(response =>
+        response.url().includes("/api/desk/threads/") &&
+        new URL(response.url()).searchParams.get("zoom") === scale && response.ok());
+      await page.goto(saved.href);
+      await loaded;
+      await page.getByRole("heading", {name: "No messages in this period", exact: true}).waitFor();
+      if (await page.getByText("The reading list is ready.", {exact: true}).count())
+        throw Error("Saved " + period + " link showed a message outside its window");
+    }
+    await page.goto(conversation.href);
+    await page.getByRole("heading", {name: "Weekly reading list", exact: true}).waitFor();
     const incoming = latest.locator("..");
     if (await latest.getAttribute("aria-expanded") === "false") await latest.click();
     await incoming.getByRole("link", { name: "Open message page", exact: true }).click();
@@ -479,6 +496,13 @@ async function waitForFixture(url, instance, processError) {
     if (researchReceipt.recipient !== "research" || seatReceipt.recipient !== seat ||
         [researchReceipt, seatReceipt].some(receipt => receipt.state !== "pending" || receipt.due !== deadline.timestamp))
       throw Error("Compose did not preserve the deadline on both recipient receipts");
+    await page.goto(url + "/messages/" + researchDelivery.id);
+    await page.getByText("Delivery details", {exact: true}).click();
+    const recipientReceipts = page.getByRole("list", {name: "Recipient receipts", exact: true});
+    for (const name of ["research", seat]) {
+      await recipientReceipts.getByRole("listitem").filter({hasText: name}).filter({hasText: "Request · pending"}).waitFor();
+    }
+
     await page.goto(permalink);
     await page.getByText("The reading list is ready.").waitFor();
     await page.keyboard.press("ControlOrMeta+k");
