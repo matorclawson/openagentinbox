@@ -1466,6 +1466,10 @@ async function auditPaging(page, url, output) {
       await panel.getByRole("alert").getByText("Request update unavailable (fixture)", { exact: true }).waitFor();
       await action.waitFor();
       if ((await stateOf(sent.id)).state !== "pending") throw Error("Injected failure changed request state");
+      await page.screenshot({
+        path: path.join(output, `113-real-overdue-update-failed-${width}-${color}.png`),
+        fullPage: true,
+      });
       await page.unroute("**/api/desk/close-request", reject);
       const response = page.waitForResponse(result =>
         new URL(result.url()).pathname === "/api/desk/close-request" && result.request().method() === "POST");
