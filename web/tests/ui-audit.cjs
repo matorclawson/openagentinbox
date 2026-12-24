@@ -775,6 +775,30 @@ async function waitForFixture(url, instance, processError) {
       await fleet.getByRole("button",{name:"Bulk expire stale requests",exact:true}).click();
       await fleet.getByText(/This closes 1 requests open more than 72 hours/).waitFor();
       await fleet.screenshot({path:path.join(output,`57-expire-confirm-${width}-${color}.png`),fullPage:true});
+      const expireConfirm = fleet.locator(".request-confirmation");
+      await fleet.keyboard.press("Escape");
+      const expireAfterEscape = await expireConfirm.isVisible();
+      await expireConfirm.getByRole("button", { name: "Cancel", exact: true }).focus();
+      await fleet.keyboard.press("Enter");
+      await expireConfirm.waitFor({ state: "hidden" });
+      const expireTrigger = fleet.getByRole("button", { name: "Bulk expire stale requests", exact: true });
+      await expireTrigger.focus();
+      await fleet.keyboard.press("Enter");
+      await expireConfirm.waitFor();
+      const expireFocus = await fleet.evaluate(() => ({
+        tag: document.activeElement?.tagName,
+        text: document.activeElement?.textContent?.trim().slice(0, 60),
+      }));
+      await fleet.keyboard.press("Tab");
+      const expireNext = await fleet.evaluate(() => ({
+        text: document.activeElement?.textContent?.trim().slice(0, 60),
+        inside: !!document.activeElement?.closest(".request-confirmation"),
+      }));
+      await expireConfirm.getByRole("button", { name: "Cancel", exact: true }).focus();
+      await fleet.keyboard.press("Enter");
+      await expireConfirm.waitFor({ state: "hidden" });
+      console.log("Bulk expiry confirmation", width, color, "visible after Escape", expireAfterEscape,
+        "keyboard opening focus", JSON.stringify(expireFocus), "next Tab", JSON.stringify(expireNext), "Cancel closed");
       await fleet.getByRole("button",{name:"Remove host fixture-host",exact:true}).click();
       await fleet.getByRole("button",{name:"Yes, remove this host",exact:true}).waitFor();
       await fleet.screenshot({path:path.join(output,`58-host-removal-confirm-${width}-${color}.png`),fullPage:true});
