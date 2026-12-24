@@ -380,6 +380,33 @@ async function waitForFixture(url, instance, processError) {
       await page.getByRole("button",{name:"Replace token…",exact:true}).click();
       await page.getByRole("group",{name:"Confirm: Replace token…"}).waitFor();
       await page.screenshot({path:path.join(output,`23-replace-confirm-${width}-${color}.png`),fullPage:true});
+      const replaceConfirm = page.getByRole("group", { name: "Confirm: Replace token…" });
+      const focusAfterOpen = await page.evaluate(() => ({
+        tag: document.activeElement?.tagName,
+        text: document.activeElement?.textContent?.trim().slice(0, 60),
+      }));
+      await page.keyboard.press("Escape");
+      const replaceAfterEscape = await replaceConfirm.isVisible();
+      const cancelReplace = replaceConfirm.getByRole("button", { name: "Cancel", exact: true });
+      await cancelReplace.focus();
+      await page.keyboard.press("Enter");
+      await replaceConfirm.waitFor({ state: "hidden" });
+      await page.getByRole("button", { name: "Replace token…", exact: true }).waitFor();
+      console.log("Replace confirmation", width, color, "focus after open", JSON.stringify(focusAfterOpen),
+        "visible after Escape", replaceAfterEscape, "keyboard Cancel closed");
+
+      const revokeList = page.locator("details").filter({
+        has: page.getByText("Revoke inbox access from a list", { exact: true }),
+      });
+      await revokeList.locator("summary").focus();
+      await page.keyboard.press("Escape");
+      const previewAfterEscape = await page.getByText("1 credentials selected.", { exact: true }).isVisible();
+      await page.keyboard.press("Enter");
+      const previewAfterClose = await page.getByText("1 credentials selected.", { exact: true }).isVisible();
+      await page.keyboard.press("Enter");
+      const previewAfterReopen = await page.getByText("1 credentials selected.", { exact: true }).isVisible();
+      console.log("Roster preview", width, color, "visible after Escape", previewAfterEscape,
+        "after close", previewAfterClose, "after reopen", previewAfterReopen);
       await page.goto(url+"/inboxes/operator");
       await page.getByLabel("Search messages",{exact:true}).fill("unlikelyauditphrase");
       await page.getByRole("button",{name:"Search",exact:true}).click();
