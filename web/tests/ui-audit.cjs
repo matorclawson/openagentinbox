@@ -741,9 +741,17 @@ async function waitForFixture(url, instance, processError) {
     const roster={...snapshot,now,agents:names.map(name=>[name,1,name]),watching:{},listeners:[["fleet-agent-00",now,"available"]],inboxes:[["operator","active",0,now],["archived-agent","archived",0,0]],agent_mail_times:[],pending:[],probes:[["fixture-host",0,1,0,"fixture-cli"]],requests:[["pending",2]],stale:1,staleBatch:1,onboarding:names.map((name,i)=>[name,"fixture-host","owner",i<26?now-i*1000:0,i===27?now-60000:now+600000,i===26?"profile-conflict":"","fixture-cli"])};
     const fleet=await context.newPage();
     await fleet.route("**/api/desk/live**",route=>route.fulfill({json:roster}));
-    await fleet.route("**/api/desk/overdue-requests?**",route=>route.fulfill({json:{rows:[["fixture-message","fleet-agent-00",now-3600000,"pending","Review draft",now-86400000]],seats:["fleet-agent-00"],total:1,filtered:1,batch:0,batchSize:20}}));
+    let fixtureResolved = false;
+    await fleet.route("**/api/desk/overdue-requests?**", route => route.fulfill({
+      json: {
+        rows: fixtureResolved ? [] : [["fixture-message", "fleet-agent-00", now - 3600000, "pending", "Review draft", now - 86400000]],
+        seats: ["fleet-agent-00"], total: fixtureResolved ? 0 : 1,
+        filtered: fixtureResolved ? 0 : 1, batch: 0, batchSize: 20,
+      },
+    }));
     await fleet.route("**/api/desk/performance",route=>route.fulfill({json:{successful_sends:{count:20,p95_upper_ms:42},successful_body_reads:{count:10,p95_upper_ms:16},estimated_recipient_mailboxes:30}}));
     for (const width of [1440,390]) for (const color of ["light","dark"]) {
+      fixtureResolved = false;
       await fleet.setViewportSize({width,height:900}); await fleet.emulateMedia({colorScheme:color});
       await fleet.goto(url+"/agents");
       await fleet.getByRole("button",{name:"Open inbox of fleet-agent-00"}).waitFor();
@@ -812,6 +820,25 @@ async function waitForFixture(url, instance, processError) {
       await requestsPanel.getByRole("alert").getByText("Request update unavailable (fixture)", { exact: true }).waitFor();
       await fleet.screenshot({ path: path.join(output, `109-request-update-failed-${width}-${color}.png`), fullPage: true });
       await fleet.unroute("**/api/desk/close-request", rejectClose);
+      const acceptClose = async route => {
+        const payload = route.request().postDataJSON();
+        if (payload.seat !== "fleet-agent-00" || payload.action !== "resolve" ||
+            payload.ids?.length !== 1 || payload.ids[0] !== "fixture-message") {
+          throw Error("Retry sent unexpected request update");
+        }
+        fixtureResolved = true;
+        await route.fulfill({ json: { ok: true } });
+      };
+      await fleet.route("**/api/desk/close-request", acceptClose);
+      const refreshed = fleet.waitForResponse(response =>
+        new URL(response.url()).pathname === "/api/desk/overdue-requests" && response.ok()
+      );
+      await requestsPanel.getByRole("button", { name: "Resolve Review draft", exact: true }).click();
+      await refreshed;
+      await requestsPanel.getByText("No overdue requests for this inbox.", { exact: true }).waitFor();
+      await requestsPanel.getByRole("alert").waitFor({ state: "hidden" });
+      await fleet.unroute("**/api/desk/close-request", acceptClose);
+      console.log("Mock overdue request retry removed row and cleared error", width, color);
       await requestsPanel.getByRole("combobox").selectOption("");
       await fleet.getByRole("button",{name:"Remove host fixture-host",exact:true}).click();
       await fleet.getByRole("button",{name:"Yes, remove this host",exact:true}).waitFor();
