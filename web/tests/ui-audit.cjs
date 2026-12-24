@@ -381,6 +381,22 @@ async function waitForFixture(url, instance, processError) {
       await page.getByRole("list",{name:"Recipient receipts",exact:true}).waitFor();
       await page.screenshot({path:path.join(output,`53-multi-recipient-receipts-${width}-${color}.png`),fullPage:true});
     }
+    const snapshot=await page.evaluate(async()=>await (await fetch("/api/desk/live")).json());
+    const names=Array.from({length:30},(_,i)=>"fleet-agent-"+String(i).padStart(2,"0"));
+    const now=Date.now();
+    const roster={...snapshot,now,agents:names.map(name=>[name,1,name]),watching:{},listeners:[],agent_mail_times:[],pending:[],onboarding:names.map((name,i)=>[name,"fixture-host","owner",i<26?now-i*1000:0,now+600000,i===26?"profile-conflict":"","fixture-cli"])};
+    const fleet=await context.newPage();
+    await fleet.route("**/api/desk/live**",route=>route.fulfill({json:roster}));
+    for (const width of [1440,390]) for (const color of ["light","dark"]) {
+      await fleet.setViewportSize({width,height:900}); await fleet.emulateMedia({colorScheme:color});
+      await fleet.goto(url+"/agents");
+      await fleet.getByRole("button",{name:"Open inbox of fleet-agent-00"}).waitFor();
+      await fleet.screenshot({path:path.join(output,`54-fleet-agent-list-${width}-${color}.png`),fullPage:true});
+      await fleet.goto(url+"/agents?tab=add");
+      await fleet.getByText("Profile conflict",{exact:true}).waitFor();
+      await fleet.screenshot({path:path.join(output,`55-fleet-onboarding-attention-${width}-${color}.png`),fullPage:true});
+    }
+    await fleet.close();
     for (const width of [1440,390]) for (const color of ["light","dark"]) {
       await page.setViewportSize({width,height:900}); await page.emulateMedia({colorScheme:color});
       await page.goto(url+"/inboxes/operator");
