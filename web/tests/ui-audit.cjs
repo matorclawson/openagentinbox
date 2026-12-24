@@ -540,6 +540,61 @@ async function waitForFixture(url, instance, processError) {
       await errors.screenshot({path:path.join(output,`71-session-error-${width}-${color}.png`),fullPage:true});
       await errors.unroute("**/api/session");
     }
+    for (const width of [1440, 390]) for (const color of ["light", "dark"]) {
+      await errors.setViewportSize({ width, height: 900 });
+      await errors.emulateMedia({ colorScheme: color });
+
+      await errors.goto(url + "/agents");
+      await errors.getByRole("button", { name: "Open inbox of research" }).waitFor();
+      await errors.getByLabel("Find an agent").fill("no-such-fixture-agent");
+      await errors.getByText("No matching agents.", { exact: true }).waitFor();
+      await errors.screenshot({ path: path.join(output, `85-agent-search-empty-${width}-${color}.png`), fullPage: true });
+
+      let releaseFailure;
+      const failure = new Promise(resolve => { releaseFailure = resolve; });
+      const mockVersionFailure = async route => {
+        await failure;
+        await route.fulfill({ status: 503, json: { error: "Fixture health unavailable" } });
+      };
+      await errors.route("**/api/health", mockVersionFailure);
+      try {
+        await errors.goto(url + "/settings?tab=updates");
+        await errors.getByText("Checking…", { exact: true }).waitFor();
+        await errors.screenshot({ path: path.join(output, `86-version-checking-${width}-${color}.png`), fullPage: true });
+      } finally {
+        releaseFailure();
+      }
+      await errors.getByText("Unavailable", { exact: true }).waitFor();
+      await errors.screenshot({ path: path.join(output, `87-version-unavailable-${width}-${color}.png`), fullPage: true });
+      await errors.unroute("**/api/health", mockVersionFailure);
+      const versionResponse = errors.waitForResponse(response => new URL(response.url()).pathname === "/api/health" && response.ok());
+      await errors.getByRole("button", { name: "Check again", exact: true }).click();
+      const { version } = await (await versionResponse).json();
+      await errors.getByText(version, { exact: true }).and(errors.locator("output")).waitFor();
+
+      await errors.goto(url + "/agents?tab=add");
+      const pairing = errors.locator("details").filter({
+        has: errors.locator("summary").filter({ hasText: "Pair a CLI on a new machine" }),
+      });
+      if (await pairing.getAttribute("open") === null) await pairing.locator("summary").click();
+      const generate = pairing.getByRole("button", { name: "Generate pairing token" });
+      await generate.click();
+      const cancel = pairing.getByRole("button", { name: "Cancel pairing" });
+      await cancel.click();
+      await pairing.getByText("Pairing canceled.", { exact: true }).waitFor();
+      await cancel.waitFor({ state: "hidden" });
+      await pairing.getByLabel("Pairing token", { exact: true }).waitFor({ state: "hidden" });
+      await errors.screenshot({ path: path.join(output, `88-pairing-canceled-${width}-${color}.png`), fullPage: true });
+
+      await errors.route("**/api/desk/pair", route => route.fulfill({
+        json: { id: "fixture-expired-pair", code: "fixture-only", expires: 1 },
+      }));
+      await generate.click();
+      await pairing.getByText("Pairing token expired.", { exact: true }).waitFor();
+      await pairing.getByLabel("Pairing token", { exact: true }).waitFor({ state: "hidden" });
+      await errors.screenshot({ path: path.join(output, `89-pairing-expired-${width}-${color}.png`), fullPage: true });
+      await errors.unroute("**/api/desk/pair");
+    }
     await errors.close();
     const activeMail=await context.newPage();
     await activeMail.route("**/api/desk/email/setup",route=>route.fulfill({json:{domains:[{domain:"agents.example.com",mx:"mx.agents.example.com",ip:"192.0.2.1",selector:"mail",proof:"fixture-proof",active:true}],edge:true,relay:true,host_domain:"",primary:"agents.example.com"}}));
