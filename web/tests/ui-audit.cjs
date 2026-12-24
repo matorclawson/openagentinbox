@@ -164,9 +164,31 @@ async function waitForFixture(url, instance, processError) {
       await page.goto(message);
       await page.getByRole("heading",{name:"Weekly reading list",exact:true}).waitFor();
       await page.screenshot({path:path.join(output,`13-message-${width}-${color}.png`),fullPage:true});
+      await page.getByText("Delivery details",{exact:true}).click();
+      await page.screenshot({path:path.join(output,`15-message-delivery-${width}-${color}.png`),fullPage:true});
       await page.goto(conversation);
       await page.getByRole("heading",{name:"Weekly reading list",exact:true}).waitFor();
       await page.screenshot({path:path.join(output,`14-conversation-${width}-${color}.png`),fullPage:true});
+      await page.getByText("Delivery & share",{exact:true}).click();
+      await page.screenshot({path:path.join(output,`16-conversation-delivery-${width}-${color}.png`),fullPage:true});
+      await page.goto(url+"/agents?tab=settings");
+      await page.getByLabel("Agent to revoke",{exact:true}).selectOption("research");
+      await page.getByRole("button",{name:"Revoke agent…",exact:true}).click();
+      await page.getByRole("group",{name:"Confirm: Revoke agent…"}).waitFor();
+      await page.screenshot({path:path.join(output,`17-revoke-confirm-${width}-${color}.png`),fullPage:true});
+      await page.goto(url+"/agents?tab=add");
+      await page.getByLabel("Agent names",{exact:true}).fill("Invalid_Name");
+      await page.getByText("Not a valid name: Invalid_Name",{exact:true}).waitFor();
+      await page.screenshot({path:path.join(output,`18-agent-validation-${width}-${color}.png`),fullPage:true});
+      if (width === 390) {
+        await page.getByRole("button",{name:"Mailboxes",exact:true}).click();
+        await page.screenshot({path:path.join(output,`19-mobile-nav-${width}-${color}.png`),fullPage:true});
+        await page.keyboard.press("ControlOrMeta+k");
+        await page.getByRole("dialog",{name:"Switch inbox"}).waitFor();
+        await page.screenshot({path:path.join(output,`20-mobile-inbox-switcher-${width}-${color}.png`),fullPage:true});
+        await page.keyboard.press("Escape");
+        await page.getByRole("dialog",{name:"Switch inbox"}).waitFor({state:"hidden"});
+      }
     }
     console.log("Captured route baseline in", output);
   } catch (error) {
