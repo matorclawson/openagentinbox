@@ -1071,6 +1071,32 @@ async function waitForFixture(url, instance, processError) {
       await switcher.waitFor({ state: "hidden" });
       console.log("Conversation slash and switcher focus passed", width);
     }
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(inlineConversation);
+      const reply = page.getByLabel("Reply", { exact: true });
+      await reply.waitFor();
+      const body = "Inline keyboard / reply? " + width;
+      await reply.pressSequentially(body);
+      if (await reply.inputValue() !== body || await page.getByRole("dialog").count()) {
+        throw Error("Inline reply shortcuts interrupted text entry");
+      }
+      const sends = [];
+      const trackSend = request => {
+        if (new URL(request.url()).pathname === "/api/desk/send" && request.method() === "POST") sends.push(request);
+      };
+      page.on("request", trackSend);
+      const sent = page.waitForResponse(response =>
+        new URL(response.url()).pathname === "/api/desk/send" && response.request().method() === "POST"
+      );
+      await reply.press("ControlOrMeta+Enter");
+      if (!(await sent).ok()) throw Error("Inline keyboard send failed");
+      await page.getByText("Reply sent.", { exact: true }).waitFor();
+      await page.getByText(body, { exact: true }).waitFor();
+      if (sends.length !== 1) throw Error("Inline keyboard send made multiple requests");
+      page.off("request", trackSend);
+      console.log("Inline reply text and keyboard send passed", width);
+    }
     await page.setViewportSize({ width: 1440, height: 900 });
     const inlineReply = page.getByLabel("Reply", { exact: true });
     await inlineReply.fill("Unsaved inline reply sentinel");
