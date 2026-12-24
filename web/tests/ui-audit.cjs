@@ -168,6 +168,11 @@ async function waitForFixture(url, instance, processError) {
     await page.getByRole("link",{name:"View conversation",exact:true}).click();
     await page.getByRole("heading",{name:"Weekly reading list",exact:true}).waitFor();
     const conversation=page.url();
+    await page.goto(url+"/settings?tab=mail");
+    await page.getByLabel("Email domain",{exact:true}).fill("agents.example.com");
+    await page.getByLabel("Public IP of your mail server",{exact:true}).fill("192.0.2.1");
+    await page.getByRole("button",{name:"Save domain",exact:true}).click();
+    await page.getByText("Domain settings saved.",{exact:true}).waitFor();
     for (const width of [1440,390]) for (const color of ["light","dark"]) {
       await page.setViewportSize({width,height:900});
       await page.emulateMedia({colorScheme:color});
@@ -214,6 +219,8 @@ async function waitForFixture(url, instance, processError) {
       await page.goto(url+"/settings?tab=mail");
       await page.getByText("Custom mail hostname and DKIM selector",{exact:true}).click();
       await page.screenshot({path:path.join(output,`22-mail-advanced-${width}-${color}.png`),fullPage:true});
+      await page.getByRole("heading",{name:"2. Connect your mail server"}).waitFor();
+      await page.screenshot({path:path.join(output,`38-mail-domain-plan-${width}-${color}.png`),fullPage:true});
       await page.goto(url+"/agents?tab=add");
       const pair=page.locator("details").filter({has:page.getByText("Pair a CLI on a new machine",{exact:false})});
       if(await pair.getAttribute("open")===null) await pair.locator("summary").click();
@@ -222,6 +229,14 @@ async function waitForFixture(url, instance, processError) {
       await page.getByText("Rename inboxes from a roster",{exact:true}).click();
       await page.getByText("Revoke inbox access from a list",{exact:true}).click();
       await page.screenshot({path:path.join(output,`29-roster-tools-${width}-${color}.png`),fullPage:true});
+      await page.getByLabel("Existing address and current seat name").fill("research research-renamed");
+      await page.getByRole("button",{name:"Preview mappings"}).click();
+      await page.getByText("Ready to apply.",{exact:true}).waitFor();
+      await page.screenshot({path:path.join(output,`35-roster-preview-${width}-${color}.png`),fullPage:true});
+      await page.getByLabel("Current addresses to revoke").fill("research");
+      await page.getByRole("button",{name:"Preview revocation"}).click();
+      await page.getByText("1 credentials selected.",{exact:true}).waitFor();
+      await page.screenshot({path:path.join(output,`36-revoke-preview-${width}-${color}.png`),fullPage:true});
       await page.getByLabel("Agent",{exact:true}).selectOption("research");
       await page.getByRole("button",{name:"Replace token…",exact:true}).click();
       await page.getByRole("group",{name:"Confirm: Replace token…"}).waitFor();
@@ -248,6 +263,10 @@ async function waitForFixture(url, instance, processError) {
       await page.getByLabel(/^Switch workspace, current workspace /).click();
       await page.getByLabel("Workspace URL").waitFor();
       await page.screenshot({path:path.join(output,`25-workspace-switcher-${width}-${color}.png`),fullPage:true});
+      await page.getByLabel("Workspace URL").fill("http://example.test");
+      await page.getByRole("button",{name:"Add workspace",exact:true}).click();
+      await page.getByText("Enter an HTTPS workspace URL without a path.",{exact:true}).waitFor();
+      await page.screenshot({path:path.join(output,`37-workspace-error-${width}-${color}.png`),fullPage:true});
     }
     await page.goto(url+"/inboxes/operator");
     await page.setViewportSize({width:1440,height:900});
