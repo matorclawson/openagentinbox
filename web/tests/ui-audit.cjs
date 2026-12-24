@@ -403,6 +403,27 @@ async function waitForFixture(url, instance, processError) {
       await page.getByText("Unknown record",{exact:true}).waitFor();
       await page.screenshot({path:path.join(output,`65-inbox-unavailable-${width}-${color}.png`),fullPage:true});
     }
+    const incoming=await page.evaluate(async ({token,key})=>{
+      const r=await fetch("/api/agent/send",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({to:"operator",subject:"Please review",body:"Review requested.",intent:"request",key})});
+      if(!r.ok)throw Error("Incoming request failed: "+r.status);
+      return r.json();
+    },{token,key:randomUUID()});
+    for (const width of [1440,390]) for (const color of ["light","dark"]) {
+      await page.setViewportSize({width,height:900}); await page.emulateMedia({colorScheme:color});
+      await page.goto(url+"/messages/"+incoming.id);
+      await page.locator('select[name="action"]').waitFor();
+      await page.screenshot({path:path.join(output,`72-incoming-request-${width}-${color}.png`),fullPage:true});
+      await page.locator('select[name="action"]').selectOption("defer");
+      await page.screenshot({path:path.join(output,`73-request-defer-${width}-${color}.png`),fullPage:true});
+      await page.route("**/api/desk/message/"+incoming.id,async route=>{
+        const response=await route.fetch(); const data=await response.json();
+        await route.fulfill({response,json:{...data,trust:"external",src:"external:reader@example.net",body:"External email fixture.",original_available:true,email_status:"delivered"}});
+      });
+      await page.reload();
+      await page.getByText("Internet email · Sender supplied by the email header.",{exact:true}).waitFor();
+      await page.screenshot({path:path.join(output,`74-external-message-${width}-${color}.png`),fullPage:true});
+      await page.unroute("**/api/desk/message/"+incoming.id);
+    }
     const snapshot=await page.evaluate(async()=>await (await fetch("/api/desk/live")).json());
     const names=Array.from({length:30},(_,i)=>"fleet-agent-"+String(i).padStart(2,"0"));
     const now=Date.now();
