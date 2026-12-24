@@ -187,6 +187,11 @@ async function auditPaging(page, url, output) {
       throw Error("Newer timeline did not restore the newest rows within the hour window");
     }
 
+    for (const zoom of ["hour", "band", "day", "week", "calendar-month"]) {
+      await verifySavedPage(timelineURL(zoom), newestPost, oldestPost);
+      await postBody.waitFor();
+      console.log("Timeline window retained rows across sign-in and reload", zoom, width, color);
+    }
     await verifySavedPage(timelineURL("month"), newestPost, oldestPost);
     await postBody.waitFor();
     await capture("112-month-timeline");
