@@ -432,6 +432,32 @@ async function waitForFixture(url, instance, processError) {
       await fleet.screenshot({path:path.join(output,`58-host-removal-confirm-${width}-${color}.png`),fullPage:true});
     }
     await fleet.close();
+    const errors=await context.newPage();
+    for (const width of [1440,390]) for (const color of ["light","dark"]) {
+      await errors.setViewportSize({width,height:900}); await errors.emulateMedia({colorScheme:color});
+      await errors.route("**/api/desk/live**",route=>route.fulfill({status:503,json:{error:"offline"}}));
+      await errors.goto(url+"/settings?tab=activity");
+      await errors.getByText("Reconnecting",{exact:true}).waitFor();
+      await errors.screenshot({path:path.join(output,`68-activity-disconnected-${width}-${color}.png`),fullPage:true});
+      await errors.unroute("**/api/desk/live**");
+      await errors.route("**/api/desk/overdue-requests?**",route=>route.fulfill({status:503,json:{error:"offline"}}));
+      await errors.reload();
+      await errors.getByText("Could not load overdue requests.",{exact:false}).waitFor();
+      await errors.screenshot({path:path.join(output,`69-overdue-load-error-${width}-${color}.png`),fullPage:true});
+      await errors.unroute("**/api/desk/overdue-requests?**");
+      await errors.goto(url+"/settings?tab=mail");
+      await errors.getByLabel("Email domain",{exact:true}).fill("invalid.example.com");
+      await errors.getByLabel("Public IP of your mail server",{exact:true}).fill("127.0.0.1");
+      await errors.getByRole("button",{name:"Save domain",exact:true}).click();
+      await errors.getByText("Enter a domain, a mail hostname, a public server IP and a DKIM selector",{exact:true}).waitFor();
+      await errors.screenshot({path:path.join(output,`70-mail-domain-validation-${width}-${color}.png`),fullPage:true});
+      await errors.route("**/api/session",route=>route.fulfill({status:503,json:{error:"Session unavailable (fixture)"}}));
+      await errors.goto(url+"/");
+      await errors.getByText("Session unavailable (fixture)",{exact:true}).waitFor();
+      await errors.screenshot({path:path.join(output,`71-session-error-${width}-${color}.png`),fullPage:true});
+      await errors.unroute("**/api/session");
+    }
+    await errors.close();
     const activeMail=await context.newPage();
     await activeMail.route("**/api/desk/email/setup",route=>route.fulfill({json:{domains:[{domain:"agents.example.com",mx:"mx.agents.example.com",ip:"192.0.2.1",selector:"mail",proof:"fixture-proof",active:true}],edge:true,relay:true,host_domain:"",primary:"agents.example.com"}}));
     await activeMail.route("**/api/desk/email/addresses?**",route=>route.fulfill({json:{box:"operator",names:["operator","support"],domain:"agents.example.com",may_send:true}}));
@@ -501,7 +527,7 @@ async function waitForFixture(url, instance, processError) {
     await page.getByRole("link",{name:"Mail & Domains",exact:true}).waitFor();
     if(new URL(page.url()).searchParams.get("tab")!=="mail")throw Error("Reload lost settings destination");
     await page.setViewportSize({width:1440,height:900});
-    for (const target of ["/inboxes/operator","/inboxes/operator/sent","/compose","/agents?tab=add","/agents?tab=settings","/settings?tab=updates","/settings?tab=mail",new URL(message).pathname,new URL(conversation).pathname+new URL(conversation).search]) {
+    for (const target of ["/inboxes/operator","/inboxes/operator/sent","/compose","/agents?tab=add","/agents?tab=settings","/settings","/settings?tab=updates","/settings?tab=mail","/settings?tab=activity","/agents",new URL(message).pathname,new URL(conversation).pathname+new URL(conversation).search]) {
       await page.evaluate(async()=>{await fetch("/api/logout",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"})});
       await page.goto(url+target);
       await page.getByRole("heading",{name:"Welcome back"}).waitFor();
