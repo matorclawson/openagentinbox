@@ -149,6 +149,17 @@ async function waitForFixture(url, instance, processError) {
     await page.getByRole("button",{name:"Add agent",exact:true}).click();
     await page.getByText("Created research.",{exact:true}).waitFor();
     const token=(await page.getByLabel("Token for research",{exact:true}).textContent()).trim();
+    for (const width of [1440,390]) for (const color of ["light","dark"]) {
+      await page.setViewportSize({width,height:900});
+      await page.emulateMedia({colorScheme:color});
+      await page.goto(url+"/compose");
+      await page.getByLabel("To",{exact:true}).fill("rese");
+      await page.getByRole("list",{name:"Matching recipients"}).getByRole("button",{name:"research",exact:true}).waitFor();
+      await page.screenshot({path:path.join(output,`94-compose-recipient-match-${width}-${color}.png`),fullPage:true});
+      await page.getByLabel("To",{exact:true}).fill("no-such-fixture-recipient");
+      await page.getByText("No matching inboxes",{exact:true}).waitFor();
+      await page.screenshot({path:path.join(output,`95-compose-recipient-no-match-${width}-${color}.png`),fullPage:true});
+    }
     await page.goto(url+"/compose");
     await page.getByLabel("To",{exact:true}).fill("research");
     await page.getByRole("button",{name:"research",exact:true}).click();
