@@ -676,7 +676,7 @@ async function waitForFixture(url, instance, processError) {
     await page.getByRole("link",{name:"Mail & Domains",exact:true}).waitFor();
     if(new URL(page.url()).searchParams.get("tab")!=="mail")throw Error("Reload lost settings destination");
     await page.setViewportSize({width:1440,height:900});
-    for (const target of ["/inboxes/operator","/inboxes/operator/sent","/compose","/agents?tab=add","/agents?tab=settings","/settings","/settings?tab=updates","/settings?tab=mail","/settings?tab=activity","/agents",new URL(message).pathname,new URL(conversation).pathname+new URL(conversation).search]) {
+    for (const target of ["/inboxes/operator","/inboxes/operator/sent","/inboxes/operator?q=reading+list&view=requests","/inboxes/operator/sent?q=reading+list","/compose","/agents?tab=add","/agents?tab=settings","/settings","/settings?tab=updates","/settings?tab=mail","/settings?tab=activity","/agents",new URL(message).pathname,new URL(conversation).pathname+new URL(conversation).search]) {
       await page.evaluate(async()=>{await fetch("/api/logout",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"})});
       await page.goto(url+target);
       await page.getByRole("heading",{name:"Welcome back"}).waitFor();
