@@ -11,6 +11,8 @@ import (
 type sendFields struct {
 	To, Subject, Body, Key, Intent, ReplyTo, FileName string
 	FileData                                          []byte
+	Recipients                                        []string
+	Due                                               int64
 }
 
 // enqueue writes the transport obligation inside AcceptMail. wake is a lossy

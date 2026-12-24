@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Fixed UTC intervals make shared time links independent of the viewer's zone.
@@ -17,22 +18,39 @@ const timeMembers = " FROM messages m INDEXED BY message_sent_time CROSS JOIN th
 
 func (s *server) threadTime(r *http.Request, box, root string) (any, error) {
 	q := r.URL.Query()
+	start, err := strconv.ParseInt(q.Get("start"), 10, 64)
+	const maxMillis = 253402300799999
+	if err != nil || start < 0 || start > maxMillis || root == "" || q.Get("q") != "" || q.Get("before") != "" && q.Get("after") != "" {
+		return nil, failure{400, "Invalid time window"}
+	}
 	var span, width int64
 	switch q.Get("zoom") {
 	case "hour":
 		span, width = hourMillis, hourMillis/12
+	case "band":
+		span, width = 6*hourMillis, hourMillis
 	case "day":
 		span, width = dayMillis, hourMillis
+	case "week":
+		at := time.UnixMilli(start).UTC()
+		end := at.AddDate(0, 0, 7-(int(at.Weekday())+6)%7)
+		monthEnd := time.Date(at.Year(), at.Month()+1, 1, 0, 0, 0, 0, time.UTC)
+		if monthEnd.Before(end) {
+			end = monthEnd
+		}
+		span, width = end.UnixMilli()-start, dayMillis
+	case "calendar-month":
+		at := time.UnixMilli(start).UTC()
+		span, width = time.Date(at.Year(), at.Month()+1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()-start, dayMillis
 	case "month":
 		span, width = 30*dayMillis, dayMillis
 	default:
 		return nil, failure{400, "Unknown time scale"}
 	}
-	start, err := strconv.ParseInt(q.Get("start"), 10, 64)
-	if err != nil || start < 0 || start > 253402300799999-span || root == "" || q.Get("q") != "" || q.Get("before") != "" && q.Get("after") != "" {
+	end := start + span
+	if end > maxMillis {
 		return nil, failure{400, "Invalid time window"}
 	}
-	end := start + span
 	base := []any{root, start, end, box, box}
 	ctx := r.Context()
 	tx, err := s.store.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -40,7 +58,7 @@ func (s *server) threadTime(r *http.Request, box, root string) (any, error) {
 		return nil, err
 	}
 	defer tx.Rollback()
-	buckets := make([]int, span/width)
+	buckets := make([]int, (span+width-1)/width)
 	rows, err := tx.QueryContext(ctx, "SELECT (m.created_at-?)/?,count(*)"+timeMembers+" GROUP BY 1", append([]any{start, width}, base...)...)
 	if err != nil {
 		return nil, err

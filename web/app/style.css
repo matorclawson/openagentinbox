@@ -430,8 +430,6 @@ aside .brand span{color:#ffa477}
 .mail-status{border-radius:20px;padding:3px 8px;color:#655f50;background:#eee6d4}
 .status-opened{background:#daebe1;color:#2b6157}.status-replied{background:#e1f1e9;color:#2c6046}
 .conversation-cue,.reader-actions a{color:var(--accent)}
-.timeline .post-row::before{content:"";position:absolute;left:37px;top:0;bottom:0;width:1px;background:#c9c4a9}
-.timeline .person{z-index:1;outline:4px solid white}
 .mail-panel>button{margin:14px}
 .reader{padding:clamp(19px,4vw,48px);max-width:900px}
 .reader-kicker{display:flex;gap:8px;align-items:center;color:var(--accent);font-size:.82rem;font-weight:600;margin-bottom:14px}
@@ -456,14 +454,10 @@ aside .brand span{color:#ffa477}
   .post-row{grid-template-columns:30px minmax(0,1fr) auto;gap:8px;padding:13px 10px}
   .person{width:30px;height:30px;border-radius:10px;font-size:10px}
   .post-main strong{font-size:.9rem}.post-day{padding-left:12px}
-  .timeline .post-row::before{left:25px}
   .post-meta time,.mail-status{font-size:.69rem}
 }
 .desk button.post-row{width:100%;border:0;border-bottom:1px solid #e4dcc9;border-radius:0;padding:14px 20px;text-align:left;justify-content:stretch;line-height:inherit}
 .desk button.post-row[aria-expanded=true]{background:#f2e9d3}
-.thread-body{padding:8px 22px 20px clamp(22px,6vw,70px);background:#fff7e4;border-bottom:1px solid var(--line)}
-.thread-body pre{font:inherit;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere}
-.thread-body a{display:inline-flex;margin-top:12px;color:var(--accent);font-weight:550;font-size:.84rem}
 @media(max-width:740px){.desk button.post-row{padding:13px 10px}}
 .reader-actions .reply-action{margin:0}.mail-heading>div{min-width:0}.mail-heading h1{overflow-wrap:anywhere}
 @media(min-width:741px){.shell>aside{position:sticky;top:0;align-self:start;height:100dvh;overflow-y:auto}}
@@ -496,12 +490,12 @@ body :is(code,kbd,samp),.envelope-fields pre,.reader .reference code{font-family
 .post-meta time,.byline time{font: .72rem var(--code)}
 .reader{position:relative;border-top:4px solid var(--teal)}
 .reader-kicker{font:650 .78rem var(--display);text-transform:uppercase;letter-spacing:.085em;color:var(--teal)}
-.reader h1{max-width:32ch}.reader pre.letter-body,.thread-body pre.letter-body{font:400 clamp(17px,1.55vw,21px)/1.6 var(--prose);max-width:69ch;color:var(--charcoal)}
+.reader h1{max-width:32ch}.reader pre.letter-body{font:400 clamp(17px,1.55vw,21px)/1.6 var(--prose);max-width:69ch;color:var(--charcoal)}
 .reader .letter-body{white-space:pre-wrap;overflow-wrap:anywhere}.envelope-fields pre,.reader .envelope-fields pre{font:.82rem/1.55 var(--code)}
 .reader .reference{background:transparent}.byline small{font-family:var(--display)}
 .primary,.gate .primary{background:var(--orange);color:#fff8e8}
 .gate .auth{border-top:4px solid var(--teal);border-radius:5px}.gate .auth p,.connection p,.mail-setup p{font-family:var(--prose)}
-@media(max-width:740px){.mail-heading{min-height:116px;padding:16px}.orbit-illustration{right:7%;width:36%}.mail-heading>button{right:6px;bottom:6px}.mail-heading h1{font-size:clamp(28px,7vw,38px)}.mail-heading:has(h1):has(+.mail-panel .timeline)>div{width:80%}.mail-heading:has(+.mail-panel .timeline) .orbit-illustration{opacity:.16}.reader pre.letter-body{font-size:18px}}
+@media(max-width:740px){.mail-heading{min-height:116px;padding:16px}.orbit-illustration{right:7%;width:36%}.mail-heading>button{right:6px;bottom:6px}.mail-heading h1{font-size:clamp(28px,7vw,38px)}.reader pre.letter-body{font-size:18px}}
 
 .issued-credential{border-inline-start:3px solid var(--brass);padding:10px 14px;background:#f4e9cc;color:var(--charcoal)}
 .copy-value{display:flex;flex-direction:column;gap:8px;align-items:flex-start;margin-block:10px}
@@ -522,7 +516,7 @@ body :is(code,kbd,samp),.envelope-fields pre,.reader .reference code{font-family
 .shell .desk>header{background:var(--color-background);border-color:var(--line)}
 .shell :is(button,a,summary):focus-visible,.gate :focus-visible{outline-color:var(--color-ring)}
 .shell :is(.card,.agentrow,.overview,.mail-panel),.gate .card{background:var(--color-card);border:1px solid var(--color-border);border-radius:var(--radius-lg);box-shadow:var(--shadow-card)}
-.shell .reader,.shell .mail-panel,.shell .desk button.post-row,.shell .thread-body{background:var(--color-warm-white)}
+.shell .reader,.shell .mail-panel,.shell .desk button.post-row{background:var(--color-warm-white)}
 .shell .desk button,.mobile-menu,.shell>aside>.primary,.gate button{border-radius:var(--radius-md)}
 .mail-heading,.gate .auth{position:relative;isolation:isolate;overflow:hidden;background:var(--background-image-hero);border:1px solid var(--color-border);border-radius:var(--radius-2xl);box-shadow:var(--shadow-card);color:var(--color-foreground)}
 .mail-heading{min-height:172px;padding:24px clamp(20px,4vw,46px)}
@@ -546,7 +540,7 @@ body :is(code,kbd,samp),.envelope-fields pre,.reader .reference code{font-family
 .status-opened,.status-replied{background:color-mix(in srgb,var(--color-secondary) 17%,var(--color-background));color:var(--color-navy)}
 .urgent-mail{background:var(--color-primary);color:var(--ink)}
 .reader .reference,.reader .letter-body{border-color:var(--line)}.issued-credential{border-color:var(--color-accent)}
-@media(max-width:740px){.mail-heading{min-height:124px;padding:16px}.mail-heading>.mail-art{right:8%;width:33%}.mail-heading>button{right:5px;bottom:6px}.mail-heading:has(+.mail-panel .timeline)>div:not(.mail-art){width:68%}.mail-heading:has(+.mail-panel .timeline)>.mail-art{width:26%;right:4%}.reader-mator{width:34px;height:34px}}
+@media(max-width:740px){.mail-heading{min-height:124px;padding:16px}.mail-heading>.mail-art{right:8%;width:33%}.mail-heading>button{right:5px;bottom:6px}.reader-mator{width:34px;height:34px}}
 /* Brand-derived tints preserve sender distinction across the directory. */
 .person{color:var(--color-foreground)}
 .tint0{background:color-mix(in srgb,var(--color-secondary) 23%,var(--paper))}

@@ -255,7 +255,8 @@ async function waitForFixture(url, instance, processError) {
       throw Error("enrollment not active");
     await page.getByRole("button", { name: "Compose" }).click();
     await page.getByLabel("To", { exact: true }).fill("research");
-    await page.getByLabel("Message intent").selectOption("request");
+    await page.getByRole("button", { name: "research", exact: true }).click();
+    await page.getByText("Request", { exact: true }).click();
     await page
       .getByLabel("Subject", { exact: true })
       .fill("Weekly reading list");
@@ -282,8 +283,39 @@ async function waitForFixture(url, instance, processError) {
     await page.locator(`a[data-message="${reply.id}"]`)
       .getByText("Your reading list", { exact: true }).click();
     await page.getByRole("heading", { name: "Weekly reading list", exact: true }).waitFor();
-    await page.getByRole("button", { name: /Your reading list/ }).click();
-    await page.getByRole("link", { name: /^Open message page/ }).click();
+    const latest = page.locator(`button[aria-controls="conversation-message-${reply.id}"]`);
+    if (await latest.getAttribute("aria-expanded") !== "true") throw Error("Latest reply did not open automatically");
+    const earlier = page.getByRole("button", { name: /Weekly reading list/ });
+    if (await earlier.getAttribute("aria-expanded") !== "false") throw Error("Earlier message opened automatically");
+    await earlier.click();
+    await page.getByText("Send me the three papers you recommend.", { exact: true }).waitFor();
+    await earlier.click();
+    await page.getByLabel("Reply", { exact: true }).fill("**Thanks** for the list. https://example.com/papers");
+    await page.getByLabel("Reply", { exact: true }).press("Control+Enter");
+    await page.getByText("Reply sent.", { exact: true }).waitFor();
+    await page.getByRole("link", { name: "https://example.com/papers", exact: true }).waitFor();
+    const linked = (await call("inbox")).rows[0];
+    if ((await call("read", linked.id)).thread !== mail.rows[0].id) throw Error("Inline reply left the conversation");
+    const conversation = new URL(page.url());
+    for (const period of ["month", "week", "day", "band"]) {
+      const saved = new URL(conversation);
+      saved.pathname += "/timeline";
+      saved.search = new URLSearchParams({period, start: String(Date.UTC(2024, 1, 1))});
+      const scale = period === "month" ? "calendar-month" : period;
+      const loaded = page.waitForResponse(response =>
+        response.url().includes("/api/desk/threads/") &&
+        new URL(response.url()).searchParams.get("zoom") === scale && response.ok());
+      await page.goto(saved.href);
+      await loaded;
+      await page.getByRole("heading", {name: "No messages in this period", exact: true}).waitFor();
+      if (await page.getByText("The reading list is ready.", {exact: true}).count())
+        throw Error("Saved " + period + " link showed a message outside its window");
+    }
+    await page.goto(conversation.href);
+    await page.getByRole("heading", {name: "Weekly reading list", exact: true}).waitFor();
+    const incoming = latest.locator("..");
+    if (await latest.getAttribute("aria-expanded") === "false") await latest.click();
+    await incoming.getByRole("link", { name: "Open message page", exact: true }).click();
     await page.waitForURL(`**/messages/${reply.id}`);
     await page.getByText("The reading list is ready.").waitFor();
     const receipt=await call("receipt",mail.rows[0].id);
@@ -318,6 +350,50 @@ async function waitForFixture(url, instance, processError) {
     await page.getByRole("button",{name:"Grant access"}).click();
     await page.getByText(seat+" can now read this message by ID.").waitFor();
     if(JSON.parse(seatCLI("read",messageID).stdout).id!==messageID || fs.existsSync(path.join(profiles,"../agent.json")))throw Error("Seat profile lookup failed");
+    await page.getByRole("button", {name: "Compose", exact: true}).click();
+    const recipient = page.getByRole("searchbox", {name: "To", exact: true});
+    await recipient.fill("research");
+    await recipient.press("Enter");
+    await page.getByRole("button", {name: "Remove research", exact: true}).waitFor();
+    await recipient.fill(seat);
+    await page.getByRole("button", {name: seat, exact: true}).click();
+    const removeSeat = page.getByRole("button", {name: "Remove " + seat, exact: true});
+    await removeSeat.click();
+    await removeSeat.waitFor({state: "detached"});
+    await recipient.fill(seat);
+    await recipient.press("Enter");
+    await removeSeat.waitFor();
+    await page.getByRole("radio", {name: "Request", exact: true}).check();
+    const deadline = await page.evaluate(() => {
+      const date = new Date(Date.now() + 60 * 60 * 1000);
+      date.setSeconds(0, 0);
+      const local = new Date(date.getTime() - date.getTimezoneOffset() * 60 * 1000);
+      return {input: local.toISOString().slice(0, 16), timestamp: date.getTime()};
+    });
+    await page.getByLabel("Reply due (optional)", {exact: true}).fill(deadline.input);
+    const groupSubject = "Review the reading list";
+    await page.getByLabel("Subject", {exact: true}).fill(groupSubject);
+    await page.getByLabel("Message", {exact: true}).fill("Compare your recommendations.");
+    await page.getByLabel("Message", {exact: true}).press("Control+Enter");
+    await page.getByText("Message sent.", {exact: true}).waitFor();
+    const researchDelivery = (await call("inbox")).rows.find(row => row.subject === groupSubject);
+    const seatDelivery = JSON.parse(seatCLI("inbox").stdout).rows.find(row => row.subject === groupSubject);
+    if (!researchDelivery || !seatDelivery || researchDelivery.id !== seatDelivery.id)
+      throw Error("Compose did not deliver the same request to both inboxes");
+    const researchReceipt = await call("receipt", researchDelivery.id);
+    const seatReceipt = JSON.parse(seatCLI("receipt", seatDelivery.id).stdout);
+    if (researchReceipt.recipient !== "research" || seatReceipt.recipient !== seat ||
+        [researchReceipt, seatReceipt].some(receipt => receipt.state !== "pending" || receipt.due !== deadline.timestamp))
+      throw Error("Compose did not preserve the deadline on both recipient receipts");
+    await page.goto(url + "/messages/" + researchDelivery.id);
+    await page.getByText("Delivery details", {exact: true}).click();
+    const recipientReceipts = page.getByRole("list", {name: "Recipient receipts", exact: true});
+    for (const name of ["research", seat]) {
+      await recipientReceipts.getByRole("listitem").filter({hasText: name}).filter({hasText: "Request · pending"}).waitFor();
+    }
+
+    await page.goto(permalink);
+    await page.getByText("The reading list is ready.").waitFor();
     await page.keyboard.press("ControlOrMeta+k");
     const switcher = page.getByRole("dialog", {name: "Switch inbox"});
     await switcher.getByRole("searchbox", {name: "Find an inbox"}).fill(seat);

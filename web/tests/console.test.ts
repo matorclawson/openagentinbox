@@ -378,3 +378,65 @@ test("performance diagnostics count successful operations and keep concurrent op
   assert.equal(Math.round(stats.estimated_recipient_mailboxes),1);assert.ok(stats.successful_body_reads.p95_upper_ms>0);
  }finally{await a.close();rmSync(dir,{recursive:true})}
 });
+
+test("a composed request shares one delivery ID and deadline across inboxes", async () => {
+  const dir = fixture();
+  const a = await service({ dir, origin });
+  try {
+    const owner = cookie(await post(a, "/api/setup", {
+      username: "owner",
+      password: "temporary-password",
+      code: readFileSync(join(dir, "setup-code"), "utf8"),
+    }));
+    const headers = [];
+    for (const name of ["first", "second"]) {
+      const added = await post(a, "/api/desk/agents", {name}, owner);
+      assert.equal(added.statusCode, 200);
+      headers.push({authorization: "Bearer " + added.json().credential});
+    }
+    const letter = {
+      recipients: ["first", "second"],
+      intent: "request",
+      due: Date.now() + 3600000,
+      subject: "Review",
+      body: "Please review",
+      key: randomUUID(),
+    };
+    const send = (payload: object) => post(a, "/api/desk/send", payload, owner);
+    assert.equal((await send({...letter, recipients: ["first", "first"]})).statusCode, 400);
+    assert.equal((await send({...letter, due: Date.now() - 1000})).statusCode, 400);
+    const sent = await send(letter);
+    assert.equal(sent.statusCode, 200);
+    const {id} = sent.json();
+    assert.equal((await send(letter)).json().id, id);
+    assert.equal((await send({...letter, due: letter.due + 1000})).statusCode, 409);
+    for (const [index, auth] of headers.entries()) {
+      const inbox = await a.inject({url: "/api/agent/inbox", headers: auth});
+      assert.deepEqual(inbox.json().rows.map((row: {id: string}) => row.id), [id]);
+      const receipt = await a.inject({url: "/api/agent/receipt/" + id, headers: auth});
+      assert.equal(receipt.json().recipient, letter.recipients[index]);
+      assert.equal(receipt.json().due, letter.due);
+      assert.equal(receipt.json().state, "pending");
+    }
+    const opened = await a.inject({url: "/api/agent/message/" + id, headers: headers[0]});
+    assert.equal(opened.statusCode, 200);
+    assert.equal(opened.json().receipts, undefined);
+    const expected = [
+      {recipient: "first", opened: opened.json().opened, replied: 0, due: letter.due, state: "pending"},
+      {recipient: "second", opened: 0, replied: 0, due: letter.due, state: "pending"},
+    ];
+    assert.ok(expected[0].opened > 0);
+    for (const path of ["message", "receipt"]) {
+      const audit = await a.inject({url: "/api/desk/" + path + "/" + id, headers: {cookie: owner}});
+      assert.equal(audit.statusCode, 200);
+      assert.deepEqual(audit.json().receipts, expected);
+    }
+    await post(a, "/api/desk/revoke", {name: "second"}, owner);
+    assert.equal((await send({...letter, key: randomUUID()})).statusCode, 410);
+    const inbox = await a.inject({url: "/api/agent/inbox", headers: headers[0]});
+    assert.deepEqual(inbox.json().rows.map((row: {id: string}) => row.id), [id]);
+  } finally {
+    await a.close();
+    rmSync(dir, {recursive: true});
+  }
+});

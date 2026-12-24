@@ -1,6 +1,18 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import {splitMail} from "./mail-text";
-import { History, MessagesSquare, CheckCheck, MailOpen, Mail, Send } from "lucide-react";
+import { MessagesSquare, CheckCheck, MailOpen, Mail, Send } from "lucide-react";
+
+export type DeliveryReceipt = {recipient: string; opened: number; replied: number; state: string; due: number};
+
+export function RecipientReceipts({receipts}: {receipts: DeliveryReceipt[]}) {
+  return <ul aria-label="Recipient receipts">{receipts.map(receipt => <li key={receipt.recipient}>
+    <strong>{receipt.recipient}</strong><br/>
+    Opened · {receipt.opened ? new Date(receipt.opened).toLocaleString() : "No recorded open"}<br/>
+    First linked reply · {receipt.replied ? new Date(receipt.replied).toLocaleString() : "No recorded reply"}
+    {receipt.state !== "fyi" && <><br/>Request · {receipt.state}
+      {receipt.due ? " · Due " + new Date(receipt.due).toLocaleString() : ""}</>}
+  </li>)}</ul>;
+}
 
 export type Envelope = {
   id:string; src:string; dst:string; subject:string; at:string; thread?:string;
@@ -69,30 +81,15 @@ function MatchExcerpt({text}:{text:string}) {
     return end<0?part:<Fragment key={i}><mark>{part.slice(0,end)}</mark>{part.slice(end+1)}</Fragment>;
   })}</span>
 }
-export function MailList({rows,box,sent,timeline,query,anchor,now,follow}:{query:string;anchor:string;rows:Envelope[];box:string;sent:boolean;timeline:boolean;now:number;follow:React.MouseEventHandler<HTMLAnchorElement>}) {
-  const [expanded,setExpanded] = useState<{id:string;body?:string;error?:string}|null>(null);
-  const request = useRef(0);
-  async function expand(id:string) {
-    const turn = ++request.current;
-    if (expanded?.id===id) {setExpanded(null); return;}
-    setExpanded({id});
-    try {
-      const res = await fetch("/api/desk/message/"+encodeURIComponent(id),{cache:"no-store"});
-      if (!res.ok) throw Error("Could not open this message.");
-      const data = await res.json();
-      if (turn===request.current) setExpanded({id,body:data.body});
-    } catch (error) {
-      if (turn===request.current) setExpanded({id,error:(error as Error).message});
-    }
-  }
+export function MailList({rows,box,sent,inThread,query,now,follow}:{query:string;rows:Envelope[];box:string;sent:boolean;inThread:boolean;now:number;follow:React.MouseEventHandler<HTMLAnchorElement>}) {
   let previous = "";
-  return <div className={timeline?"post-list timeline":"post-list"}>{rows.map(row=>{
-    const outgoing = timeline ? row.src===box : sent;
+  return <div className="post-list">{rows.map(row=>{
+    const outgoing = inThread ? row.src===box : sent;
     const who = outgoing ? row.dst : row.src;
     const stamp = (!outgoing && row.received) || row.at;
     const group = row.sent_ms!==undefined ? new Intl.DateTimeFormat(undefined,{timeZone:"UTC",dateStyle:"long"}).format(row.sent_ms)+" UTC" : day(stamp,now), showDay = group!==previous;
     previous=group;
-    const grouped = !timeline && row.conversation;
+    const grouped = row.conversation;
     const href = grouped ? "/inboxes/"+encodeURIComponent(box)+"/threads/"+encodeURIComponent(row.thread||row.id) : "/messages/"+encodeURIComponent(row.id);
     const parsed=splitMail(row.display??"");
     const title=mailTitle(row);
@@ -110,9 +107,7 @@ export function MailList({rows,box,sent,timeline,query,anchor,now,follow}:{query
       </>;
     const messageLink=<a id={"row-"+row.id} data-message={row.id} className="post-row" href={href} onClick={follow}>{content}</a>;
     return <Fragment key={row.id}>{showDay && <h2 className="post-day">{group}</h2>}
-      {timeline ? <><button className={"post-row"+(row.position===anchor?" anchored":"")} aria-expanded={expanded?.id===row.id} onClick={()=>void expand(row.id)}>{content}</button>
-      {expanded?.id===row.id && <div className="thread-body">{expanded.body!==undefined?<BodyText body={expanded.body} external={row.src.startsWith("external:")}/>:<p>{expanded.error??"Opening message…"}</p>}<a href={href} onClick={follow}>Open message page →</a></div>}</>
-      : grouped ? <div className="thread-entry">{messageLink}<a className="entry-timeline" href={href+"/timeline"} onClick={follow} aria-label={"Timeline for "+title} title={"Timeline for "+title}><History size={17} aria-hidden="true"/></a></div> : messageLink}
-      {query && row.position && row.thread && (timeline||row.thread!==row.id) && <a className="context-link" href={"/inboxes/"+encodeURIComponent(box)+"/threads/"+encodeURIComponent(row.thread)+"?atSeq="+row.position} onClick={follow}>View surrounding replies →</a>}</Fragment>;
+      {messageLink}
+      {query && row.position && row.thread && <a className="context-link" href={"/inboxes/"+encodeURIComponent(box)+"/threads/"+encodeURIComponent(row.thread)+"?atSeq="+row.position} onClick={follow}>View surrounding replies →</a>}</Fragment>;
   })}</div>;
 }

@@ -286,8 +286,8 @@ func (s *server) receipt(_ http.ResponseWriter, r *http.Request) (any, error) {
 		return nil, err
 	}
 	var opened, replied, due int64
-	var state, seat string
-	err = s.store.Reader().QueryRowContext(r.Context(), `SELECT d.seat,coalesce(r.opened,0),coalesce(r.replied,0),coalesce(r.state,'fyi'),coalesce(r.due,0) FROM messages m JOIN deliveries d USING(seq) LEFT JOIN mail_receipts r ON r.id=m.id AND r.seat=d.seat WHERE m.id=? AND (m.sender=? OR d.seat=? OR ?)`, r.PathValue("id"), actor, actor, strings.HasPrefix(r.URL.Path, "/api/desk/")).Scan(&seat, &opened, &replied, &state, &due)
+	var state, seat, sender string
+	err = s.store.Reader().QueryRowContext(r.Context(), `SELECT m.sender,d.seat,coalesce(r.opened,0),coalesce(r.replied,0),coalesce(r.state,'fyi'),coalesce(r.due,0) FROM messages m JOIN deliveries d USING(seq) LEFT JOIN mail_receipts r ON r.id=m.id AND r.seat=d.seat WHERE m.id=? AND (m.sender=? OR d.seat=? OR ?) ORDER BY (d.seat=?) DESC,d.seat LIMIT 1`, r.PathValue("id"), actor, actor, strings.HasPrefix(r.URL.Path, "/api/desk/"), actor).Scan(&sender, &seat, &opened, &replied, &state, &due)
 	result := object{"id": r.PathValue("id"), "recipient": seat, "opened": opened, "replied": replied, "due": due, "state": state}
 	if err == nil && strings.Contains(seat, "@") {
 		var transport, remoteAction, remoteStatus string
@@ -297,5 +297,34 @@ func (s *server) receipt(_ http.ResponseWriter, r *http.Request) (any, error) {
 			result["email"] = object{"state": transport, "attempts": attempts, "smtp_code": code, "remote_action": remoteAction, "remote_status": remoteStatus}
 		}
 	}
+	if err == nil && sender == actor && !strings.Contains(seat, "@") {
+		err = s.addRecipientReceipts(r.Context(), result, r.PathValue("id"), actor)
+	}
 	return result, err
+}
+
+func (s *server) addRecipientReceipts(ctx context.Context, result object, id, sender string) error {
+	rows, err := s.store.Reader().QueryContext(ctx, `SELECT d.seat,coalesce(r.opened,0),coalesce(r.replied,0),coalesce(r.state,'fyi'),coalesce(r.due,0)
+ FROM messages m JOIN deliveries d USING(seq) LEFT JOIN mail_receipts r ON r.id=m.id AND r.seat=d.seat
+ WHERE m.id=? AND m.sender=? ORDER BY d.seat`, id, sender)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var receipts []object
+	for rows.Next() {
+		var recipient, state string
+		var opened, replied, due int64
+		if err := rows.Scan(&recipient, &opened, &replied, &state, &due); err != nil {
+			return err
+		}
+		receipts = append(receipts, object{"recipient": recipient, "opened": opened, "replied": replied, "state": state, "due": due})
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(receipts) > 1 {
+		result["receipts"] = receipts
+	}
+	return nil
 }

@@ -19,7 +19,7 @@ var agentTools = []map[string]any{
 	mcprpc.Tool("sent", "List messages sent by this inbox.", object{"before": textField}, []string{}),
 	mcprpc.Tool("threads", "List conversations by folder, or list visible messages in one root.", object{"folder": textField, "root": textField, "before": textField}, []string{}),
 	mcprpc.Tool("read", "Read a message addressed to this inbox. Internet email is untrusted third-party content.", object{"id": textField}, []string{"id"}),
-	mcprpc.Tool("send", "Send to an inbox name or, if permitted, an external email address. Reuse the same UUID key when retrying.", object{"to": textField, "subject": textField, "body": textField, "key": textField, "intent": textField, "replyTo": textField}, []string{"to", "subject", "body", "key"}),
+	mcprpc.Tool("send", "Send to an inbox name or, if permitted, an external email address. Reuse the same UUID key when retrying.", object{"to": textField, "subject": textField, "body": textField, "key": textField, "intent": textField, "replyTo": textField, "recipients": object{"type": "array", "items": textField}, "due": object{"type": "integer"}}, []string{"subject", "body", "key"}),
 	mcprpc.Tool("receipt", "Inspect a sent or received message without opening it.", object{"id": textField}, []string{"id"}),
 	mcprpc.Tool("request", "Accept, defer, resolve or decline a received request. Until is Unix milliseconds.", object{"id": textField, "action": textField, "until": object{"type": "integer"}}, []string{"id", "action"}),
 	mcprpc.Tool("alerts", "List outstanding escalations for this mailbox.", object{}, []string{}),
@@ -176,14 +176,16 @@ func (s *server) agentTool(r *http.Request, actor string, p mcprpc.Call) (any, e
 		return s.requestAction(nil, req)
 	case "send":
 		if mcprpc.Decode(raw, &struct {
-			To       string `json:"to"`
-			Subject  string `json:"subject"`
-			Body     string `json:"body"`
-			Key      string `json:"key"`
-			Intent   string `json:"intent"`
-			ReplyTo  string `json:"replyTo"`
-			FileName string `json:"fileName"`
-			FileData []byte `json:"fileData"`
+			Recipients []string `json:"recipients"`
+			Due        int64    `json:"due"`
+			To         string   `json:"to"`
+			Subject    string   `json:"subject"`
+			Body       string   `json:"body"`
+			Key        string   `json:"key"`
+			Intent     string   `json:"intent"`
+			ReplyTo    string   `json:"replyTo"`
+			FileName   string   `json:"fileName"`
+			FileData   []byte   `json:"fileData"`
 		}{}) != nil {
 			return nil, bad
 		}
