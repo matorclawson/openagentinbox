@@ -164,6 +164,37 @@ async function waitForFixture(url, instance, processError) {
       await page.screenshot({ path: path.join(output, `100-agent-name-taken-${width}-${color}.png`), fullPage: true });
     }
 
+    for (const width of [1440, 390]) for (const color of ["light", "dark"]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: color });
+      await page.goto(url + "/agents?tab=add");
+      const first = `partial-${width}-${color}-first`;
+      const second = `partial-${width}-${color}-second`;
+      const failSecond = async route => {
+        if (route.request().method() === "POST" && route.request().postDataJSON().name === second) {
+          await route.fulfill({ status: 503, json: { error: "Creation unavailable (fixture)" } });
+        } else {
+          await route.continue();
+        }
+      };
+      await page.route("**/api/desk/agents", failSecond);
+      await page.getByLabel("Agent names", { exact: true }).fill(first + ", " + second);
+      await page.getByRole("button", { name: "Add 2 agents", exact: true }).click();
+      await page.getByRole("alert").getByText(second + ": Creation unavailable (fixture) (1 agent before it created)", { exact: true }).waitFor();
+      await page.getByRole("group", { name: "New token for " + first }).waitFor();
+      if (await page.getByLabel("Agent names", { exact: true }).inputValue() !== second) {
+        throw Error("Uncreated name was not retained after partial creation");
+      }
+      await page.screenshot({
+        path: path.join(output, `101-partial-agent-creation-${width}-${color}.png`),
+        fullPage: true,
+        mask: [page.locator(".issued-credential pre")],
+      });
+      await page.unroute("**/api/desk/agents", failSecond);
+      await page.getByRole("button", { name: "Add agent", exact: true }).click();
+      await page.getByText("Created " + second + ".", { exact: true }).waitFor();
+      console.log("Partial agent creation retained token and remaining name; retry succeeded", width, color);
+    }
     for (const width of [1440,390]) for (const color of ["light","dark"]) {
       await page.setViewportSize({width,height:900});
       await page.emulateMedia({colorScheme:color});
