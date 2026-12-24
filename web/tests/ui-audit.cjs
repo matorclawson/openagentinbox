@@ -725,6 +725,29 @@ async function waitForFixture(url, instance, processError) {
       await activeMail.goto(url+"/settings?tab=mail");
       await activeMail.getByText("Domain active",{exact:true}).waitFor();
       await activeMail.screenshot({path:path.join(output,`59-mail-active-${width}-${color}.png`),fullPage:true});
+      await activeMail.route("**/api/desk/email/aliases", route =>
+        route.fulfill({ status: 503, json: { error: "Alias unavailable (fixture)" } })
+      );
+      await activeMail.getByLabel("Additional name", { exact: true }).fill("fixture-alias");
+      await activeMail.getByRole("button", { name: "Add alias", exact: true }).click();
+      await activeMail.getByRole("alert").getByText("Alias unavailable (fixture)", { exact: true }).waitFor();
+      if (await activeMail.getByLabel("Additional name", { exact: true }).inputValue() !== "fixture-alias") {
+        throw Error("Alias input was lost after failed creation");
+      }
+      await activeMail.screenshot({ path: path.join(output, `102-mail-alias-failed-${width}-${color}.png`), fullPage: true });
+      await activeMail.unroute("**/api/desk/email/aliases");
+
+      await activeMail.route("**/api/desk/email/sender", route =>
+        route.fulfill({ status: 503, json: { error: "Sender update unavailable (fixture)" } })
+      );
+      const sender = activeMail.getByLabel("Allow this inbox to send Internet email");
+      await sender.click();
+      await activeMail.getByRole("alert").getByText("Sender update unavailable (fixture)", { exact: true }).waitFor();
+      if (!await sender.isChecked()) throw Error("Sender permission visually changed after failed update");
+      await activeMail.screenshot({ path: path.join(output, `103-mail-sender-failed-${width}-${color}.png`), fullPage: true });
+      await activeMail.unroute("**/api/desk/email/sender");
+      console.log("Mail alias and sender failures retained input and permission", width, color);
+
     }
     await activeMail.close();
     const opPage=await context.newPage();
