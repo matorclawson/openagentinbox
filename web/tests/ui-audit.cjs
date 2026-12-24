@@ -819,6 +819,26 @@ async function waitForFixture(url, instance, processError) {
       await page.getByText("Enter an HTTPS workspace URL without a path.",{exact:true}).waitFor();
       await page.screenshot({path:path.join(output,`37-workspace-error-${width}-${color}.png`),fullPage:true});
     }
+    for (const width of [1440, 390]) for (const color of ["light", "dark"]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: color });
+      await page.goto(url + "/inboxes/operator");
+      if (width === 390) await page.getByRole("button", { name: "Mailboxes", exact: true }).click();
+      await page.getByLabel(/^Switch workspace, current workspace /).click();
+      const workspace = page.getByLabel("Workspace URL");
+      const add = page.getByRole("button", { name: "Add workspace", exact: true });
+      const link = page.getByRole("link", { name: "audit-workspace.example.test", exact: true });
+      await workspace.fill("https://audit-workspace.example.test");
+      await add.click();
+      await link.waitFor();
+      await workspace.fill("https://audit-workspace.example.test");
+      await add.click();
+      await page.getByText("This workspace is already listed.", { exact: true }).waitFor();
+      if (await link.count() !== 1) throw Error("Duplicate workspace was added");
+      await page.screenshot({ path: path.join(output, `107-workspace-duplicate-${width}-${color}.png`), fullPage: true });
+      await page.getByRole("button", { name: "Remove audit-workspace.example.test", exact: true }).click();
+      await link.waitFor({ state: "detached" });
+    }
     await page.goto(url+"/inboxes/operator");
     await page.setViewportSize({width:1440,height:900});
     await page.getByRole("button",{name:"Sign out",exact:true}).click();
@@ -876,6 +896,58 @@ async function waitForFixture(url, instance, processError) {
         throw Error("Deep link destination changed during sign-in or reload: " + target);
       }
     }
+    const timelineTarget = new URL(conversation);
+    timelineTarget.pathname += "/timeline";
+    timelineTarget.search = new URLSearchParams({ zoom: "day", start: String(Date.UTC(2024, 1, 1)) });
+    const routeVariants = [
+      { target: "/inboxes/operator?view=requests", ready: p => p.getByRole("button", { name: "Needs reply", exact: true, pressed: true }) },
+      { target: "/settings?tab=activity", ready: p => p.getByRole("link", { name: "Activity & Overdue Requests", exact: true }) },
+      { target: "/agents?tab=add", ready: p => p.getByLabel("Agent names", { exact: true }) },
+      { target: timelineTarget.pathname + timelineTarget.search, ready: p => p.getByRole("heading", { name: "No messages in this period", exact: true }) },
+    ];
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const { target, ready } of routeVariants) {
+        await page.evaluate(() => fetch("/api/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }));
+        await page.goto(url + target);
+        await page.getByRole("heading", { name: "Welcome back" }).waitFor();
+        await page.getByLabel("Username").fill("Rod");
+        await page.getByLabel("Password", { exact: false }).fill("disposable-test-only");
+        await page.getByRole("button", { name: "Sign in", exact: true }).click();
+        for (const stage of ["login", "reload"]) {
+          if (stage === "reload") await page.reload();
+          await ready(page).waitFor();
+          const actual = new URL(page.url());
+          if (actual.pathname + actual.search !== target) {
+            throw Error(`Route variant changed after ${stage}: ${target}`);
+          }
+          const header = page.locator(".desk > header");
+          const links = await header.getByRole("link").evaluateAll(items => items.map(item => item.getAttribute("href")));
+          console.log("Route variant", width, stage, target, "header", JSON.stringify(await header.innerText()), "links", JSON.stringify(links));
+        }
+      }
+
+      await page.goto(url + "/inboxes/operator");
+      await page.getByLabel("Search messages", { exact: true }).waitFor();
+      await page.keyboard.press("ControlOrMeta+k");
+      const switcher = page.getByRole("dialog", { name: "Switch inbox" });
+      const search = switcher.getByLabel("Find an inbox");
+      await search.fill("research");
+      await search.press("ArrowDown");
+      const result = switcher.getByRole("link", { name: "research", exact: false });
+      if (!await result.evaluate(element => element === document.activeElement)) {
+        throw Error("ArrowDown did not focus the filtered inbox result");
+      }
+      await switcher.evaluate(dialog => {
+        dialog.addEventListener("close", () => { dialog.dataset.auditClosed = "true"; }, { once: true });
+      });
+      await page.keyboard.press("Enter");
+      await page.waitForURL(url + "/inboxes/research");
+      await page.locator("dialog[data-audit-closed]").waitFor({ state: "attached" });
+      const focus = await page.evaluate(() => ({ tag: document.activeElement?.tagName, inboxTrigger: document.activeElement?.matches(".inbox-search") }));
+      console.log("Inbox switcher keyboard selection", width, "ArrowDown and Enter opened research, focus returned to", JSON.stringify(focus));
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(url+"/inboxes/operator");
     await page.getByLabel("Search messages",{exact:true}).waitFor();
     await page.locator("body").click({position:{x:5,y:5}});
