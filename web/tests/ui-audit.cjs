@@ -1445,7 +1445,17 @@ async function auditPaging(page, url, output) {
         if (!result.ok()) throw Error("Could not read request state: " + result.status());
         return result.json();
       }
-      await delay(8000);
+      const deadline = Date.now() + 30000;
+      let overdue = false;
+      while (Date.now() < deadline) {
+        const result = await page.request.get(url + "/api/desk/overdue-requests?seat=operator");
+        if (!result.ok()) throw Error("Could not read overdue requests: " + result.status());
+        const batch = await result.json();
+        overdue = batch.rows.some(row => row[0] === sent.id);
+        if (overdue) break;
+        await delay(500);
+      }
+      if (!overdue) throw Error("Escalation worker did not record overdue request within 30 seconds");
       await page.goto(url + "/settings?tab=activity");
       const panel = page.getByRole("region", { name: "Requests" });
       const action = panel.getByRole("button", { name: "Resolve " + subject, exact: true });
