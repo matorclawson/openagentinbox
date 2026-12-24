@@ -806,6 +806,12 @@ async function waitForFixture(url, instance, processError) {
       await fleet.screenshot({ path: path.join(output, `108-inbox-expiry-confirm-${width}-${color}.png`), fullPage: true });
       await requestsPanel.locator(".request-confirmation").getByRole("button", { name: "Cancel", exact: true }).click();
       await requestsPanel.locator(".request-confirmation").waitFor({ state: "hidden" });
+      const rejectClose = route => route.fulfill({ status: 503, json: { error: "Request update unavailable (fixture)" } });
+      await fleet.route("**/api/desk/close-request", rejectClose);
+      await requestsPanel.getByRole("button", { name: "Resolve Review draft", exact: true }).click();
+      await requestsPanel.getByRole("alert").getByText("Request update unavailable (fixture)", { exact: true }).waitFor();
+      await fleet.screenshot({ path: path.join(output, `109-request-update-failed-${width}-${color}.png`), fullPage: true });
+      await fleet.unroute("**/api/desk/close-request", rejectClose);
       await requestsPanel.getByRole("combobox").selectOption("");
       await fleet.getByRole("button",{name:"Remove host fixture-host",exact:true}).click();
       await fleet.getByRole("button",{name:"Yes, remove this host",exact:true}).waitFor();
