@@ -383,6 +383,11 @@ async function waitForFixture(url, instance, processError) {
       await page.getByText("Delivery details",{exact:true}).click();
       await page.getByRole("list",{name:"Recipient receipts",exact:true}).waitFor();
       await page.screenshot({path:path.join(output,`53-multi-recipient-receipts-${width}-${color}.png`),fullPage:true});
+      await page.getByText("All 2 recipients",{exact:true}).click();
+      await page.screenshot({path:path.join(output,`66-recipient-audience-${width}-${color}.png`),fullPage:true});
+      await page.getByText("Share access",{exact:true}).click();
+      await page.getByLabel("Grant read access to an agent").waitFor();
+      await page.screenshot({path:path.join(output,`67-message-sharing-${width}-${color}.png`),fullPage:true});
     }
     for (const width of [1440,390]) for (const color of ["light","dark"]) {
       await page.setViewportSize({width,height:900}); await page.emulateMedia({colorScheme:color});
