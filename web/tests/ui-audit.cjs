@@ -318,6 +318,27 @@ async function waitForFixture(url, instance, processError) {
       await page.screenshot({path:path.join(output,`46-mail-service-error-${width}-${color}.png`),fullPage:true});
       await page.unroute("**/api/desk/email/setup");
     }
+    const secondToken=require("node:crypto").randomBytes(32).toString("base64url");
+    await page.evaluate(async token=>{
+      const r=await fetch("/api/agent/enroll",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({name:"second-visitor"})});
+      if(!r.ok)throw Error("Second enrollment failed: "+r.status);
+    },secondToken);
+    for (const width of [1440,390]) for (const color of ["light","dark"]) {
+      await page.setViewportSize({width,height:900}); await page.emulateMedia({colorScheme:color});
+      await page.goto(url+"/agents?tab=add");
+      await page.getByRole("button",{name:"Review all 2 requests",exact:true}).waitFor();
+      await page.getByRole("button",{name:"Review all 2 requests",exact:true}).click();
+      await page.screenshot({path:path.join(output,`47-enrollment-batch-${width}-${color}.png`),fullPage:true});
+      await page.getByRole("button",{name:"Browse receipts",exact:true}).click();
+      await page.getByLabel("Find a seat").waitFor();
+      await page.screenshot({path:path.join(output,`48-onboarding-receipts-${width}-${color}.png`),fullPage:true});
+      await page.route("**/api/desk/email/domains/agents.example.com/check", route=>route.fulfill({json:{records:[{Type:"TXT",Name:"_openagentinbox.agents.example.com",Value:"fixture-proof",Help:"Add this ownership record.",OK:false,Error:"Not found"},{Type:"A",Name:"mx.agents.example.com",Value:"192.0.2.1",Help:"Point this name to the server.",OK:true}]}}));
+      await page.goto(url+"/settings?tab=mail");
+      await page.getByRole("button",{name:"Check DNS",exact:true}).click();
+      await page.getByText("DNS checked.",{exact:true}).waitFor();
+      await page.screenshot({path:path.join(output,`49-dns-results-${width}-${color}.png`),fullPage:true});
+      await page.unroute("**/api/desk/email/domains/agents.example.com/check");
+    }
     for (const width of [1440,390]) for (const color of ["light","dark"]) {
       await page.setViewportSize({width,height:900}); await page.emulateMedia({colorScheme:color});
       await page.goto(url+"/inboxes/operator");
