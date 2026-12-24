@@ -1,3 +1,6 @@
+// Run on ENG-UK against the built fixture used by make verify-web:
+// INBOX_AUDIT_DIR=/absolute/new/output node web/tests/ui-audit.cjs /absolute/path/to/build/openagentinboxd
+// Uses disposable data and masks pairing tokens. Some service states are deliberately mocked.
 const { chromium } = require("playwright-core");
 const fs = require("node:fs"),
   child = require("node:child_process"),
@@ -436,6 +439,20 @@ async function waitForFixture(url, instance, processError) {
     await page.getByRole("link",{name:"Mail & Domains",exact:true}).waitFor();
     if(new URL(page.url()).searchParams.get("tab")!=="mail")throw Error("Reload lost settings destination");
     await page.setViewportSize({width:1440,height:900});
+    for (const target of ["/inboxes/operator","/inboxes/operator/sent","/compose","/agents?tab=add","/agents?tab=settings","/settings?tab=updates","/settings?tab=mail",new URL(message).pathname,new URL(conversation).pathname+new URL(conversation).search]) {
+      await page.evaluate(async()=>{await fetch("/api/logout",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"})});
+      await page.goto(url+target);
+      await page.getByRole("heading",{name:"Welcome back"}).waitFor();
+      await page.getByLabel("Username").fill("Rod");
+      await page.getByLabel("Password",{exact:false}).fill("disposable-test-only");
+      await page.getByRole("button",{name:"Sign in",exact:true}).click();
+      await page.getByRole("button",{name:"Compose",exact:true}).waitFor();
+      const afterLogin=new URL(page.url());
+      await page.reload();
+      await page.getByRole("button",{name:"Compose",exact:true}).waitFor();
+      const afterReload=new URL(page.url());
+      console.log("Deep link",target,"login=",afterLogin.pathname+afterLogin.search,"reload=",afterReload.pathname+afterReload.search);
+    }
     await page.goto(url+"/compose");
     await page.getByLabel("Message",{exact:true}).fill("Unsaved draft sentinel");
     let promptSeen=false;
@@ -445,6 +462,7 @@ async function waitForFixture(url, instance, processError) {
     await page.goto(url+"/compose");
     const retained=await page.getByLabel("Message",{exact:true}).inputValue();
     console.log("Compose navigation: dialog="+promptSeen+" retained="+(retained==="Unsaved draft sentinel"));
+    await page.getByRole("heading",{name:"New message",exact:true}).click();
     await page.keyboard.press("?");
     console.log("Shortcut help dialogs visible="+await page.getByRole("dialog").count());
     console.log("Captured route baseline in", output, "; settings deep link survived sign-in and reload");
