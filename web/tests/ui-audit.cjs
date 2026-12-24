@@ -76,6 +76,20 @@ async function auditPaging(page, url, output) {
     if (number <= 40) await send("Dispatch timeline reply " + number, root);
   }
 
+  for (let number = 1; number <= 41; number++) {
+    const incoming = await page.request.post(url + "/api/agent/send", {
+      headers: { Authorization: "Bearer " + token },
+      data: { to: "operator", subject: "Pending sample " + number, body: "Disposable request.",
+        intent: "request", key: randomUUID() },
+    });
+    if (!incoming.ok()) throw Error("Could not seed request pagination: HTTP " + incoming.status());
+    const outgoing = await page.request.post(url + "/api/desk/send", {
+      headers: { Origin: url },
+      data: { to: "paging-fixture", subject: "Sent sample " + number, body: "Disposable sent mail.", key: randomUUID() },
+    });
+    if (!outgoing.ok()) throw Error("Could not seed sent pagination: HTTP " + outgoing.status());
+  }
+
   const searchURL = url + "/inboxes/operator?q=Cursor+sample";
   const conversationPath = "/inboxes/operator/threads/" + root;
   const timelineURL = zoom => url + conversationPath + "/timeline?" + new URLSearchParams({ zoom, start });
@@ -122,6 +136,35 @@ async function auditPaging(page, url, output) {
     await page.getByRole("button", { name: "Back to newest", exact: true }).press("Enter");
     await newestMail.waitFor();
     if (page.url() !== searchURL || await oldestMail.isVisible()) throw Error("Back to newest did not restore the first search page");
+
+    for (const fixture of [
+      { route: "/inboxes/operator?view=requests&q=Pending+sample", prefix: "Pending sample", filter: "requests" },
+      { route: "/inboxes/operator/sent?q=Sent+sample", prefix: "Sent sample", filter: null },
+    ]) {
+      const first = mailboxSubjects.filter({ hasText: new RegExp("^" + fixture.prefix + " 1$") });
+      const last = mailboxSubjects.filter({ hasText: new RegExp("^" + fixture.prefix + " 41$") });
+      await page.goto(url + fixture.route);
+      await last.waitFor();
+      await page.getByRole("button", { name: "Load older messages", exact: true }).press("Enter");
+      await first.waitFor();
+      const saved = new URL(page.url());
+      if (!/^\d+$/.test(saved.searchParams.get("before")) ||
+          saved.searchParams.get("q") !== fixture.prefix ||
+          saved.searchParams.get("view") !== fixture.filter) {
+        throw Error("Filtered pagination lost its query, cursor, or request filter");
+      }
+      await verifySavedPage(saved.href, first, last);
+      await page.getByRole("button", { name: "Back to newest", exact: true }).press("Enter");
+      await last.waitFor();
+      const newest = new URL(page.url());
+      const expected = new URL(url + fixture.route);
+      if (newest.pathname !== expected.pathname || newest.searchParams.get("q") !== fixture.prefix ||
+          newest.searchParams.get("view") !== fixture.filter || newest.searchParams.has("before") ||
+          await first.isVisible()) {
+        throw Error("Filtered pagination did not restore the newest page");
+      }
+      console.log("Filtered pagination preserved rows across sign-in and reload", fixture.route, width, color);
+    }
 
     await page.goto(timelineURL("hour"));
     await newestPost.waitFor();
