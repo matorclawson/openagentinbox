@@ -890,7 +890,7 @@ async function auditPaging(page, url, output) {
     const snapshot=await page.evaluate(async()=>await (await fetch("/api/desk/live")).json());
     const names=Array.from({length:30},(_,i)=>"fleet-agent-"+String(i).padStart(2,"0"));
     const now=Date.now();
-    const roster={...snapshot,now,agents:names.map(name=>[name,1,name]),watching:{},listeners:[["fleet-agent-00",now,"available"]],inboxes:[["operator","active",0,now],["archived-agent","archived",0,0]],agent_mail_times:[],pending:[],probes:[["fixture-host",0,1,0,"fixture-cli"]],requests:[["pending",2]],stale:1,staleBatch:1,onboarding:names.map((name,i)=>[name,"fixture-host","owner",i<26?now-i*1000:0,i===27?now-60000:now+600000,i===26?"profile-conflict":"","fixture-cli"])};
+    const roster={...snapshot,roster:[["Disposable roster",2,now+3600000,"fixture-roster"]],now,agents:names.map(name=>[name,1,name]),watching:{},listeners:[["fleet-agent-00",now,"available"]],inboxes:[["operator","active",0,now],["archived-agent","archived",0,0]],agent_mail_times:[],pending:[],probes:[["fixture-host",0,1,0,"fixture-cli"]],requests:[["pending",2]],stale:1,staleBatch:1,onboarding:names.map((name,i)=>[name,"fixture-host","owner",i<26?now-i*1000:0,i===27?now-60000:now+600000,i===26?"profile-conflict":"","fixture-cli"])};
     const fleet=await context.newPage();
     await fleet.route("**/api/desk/live**",route=>route.fulfill({json:roster}));
     let fixtureResolved = false;
@@ -905,6 +905,18 @@ async function auditPaging(page, url, output) {
     for (const width of [1440,390]) for (const color of ["light","dark"]) {
       fixtureResolved = false;
       await fleet.setViewportSize({width,height:900}); await fleet.emulateMedia({colorScheme:color});
+      await fleet.goto(url+"/agents?tab=settings");
+      const cancelTickets = fleet.getByRole("button", { name: "Cancel remaining tickets", exact: true });
+      await cancelTickets.click();
+      const ticketConfirm = fleet.getByRole("group", { name: "Confirm: Cancel remaining tickets" });
+      await ticketConfirm.waitFor();
+      await fleet.screenshot({ path: path.join(output, `114-cancel-tickets-confirm-${width}-${color}.png`), fullPage: true });
+      await fleet.keyboard.press("Escape");
+      const visibleAfterEscape = await ticketConfirm.isVisible();
+      await ticketConfirm.getByRole("button", { name: "Cancel", exact: true }).focus();
+      await fleet.keyboard.press("Enter");
+      await ticketConfirm.waitFor({ state: "hidden" });
+      console.log("Roster ticket confirmation", width, color, "visible after Escape", visibleAfterEscape, "keyboard Cancel closed");
       await fleet.goto(url+"/agents");
       await fleet.getByRole("button",{name:"Open inbox of fleet-agent-00"}).waitFor();
       await fleet.screenshot({path:path.join(output,`54-fleet-agent-list-${width}-${color}.png`),fullPage:true});
