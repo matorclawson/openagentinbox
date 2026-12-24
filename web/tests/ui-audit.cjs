@@ -434,6 +434,24 @@ async function waitForFixture(url, instance, processError) {
       await page.screenshot({path:path.join(output,`80-message-headers-${width}-${color}.png`),fullPage:true});
       await page.unroute("**/api/desk/message/"+incoming.id);
     }
+    const requestOutcomes=[];
+    for (const [action,state] of [["accept","accepted"],["defer","deferred"],["resolve","resolved"],["decline","declined"]]) {
+      const item=await page.evaluate(async ({token,action,key})=>{
+        const send=await fetch("/api/agent/send",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({to:"operator",subject:"Request "+action,body:"Please review this request.",intent:"request",key})});
+        if(!send.ok)throw Error("Request fixture send failed"); const item=await send.json();
+        const changed=await fetch("/api/desk/request",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:item.id,action,until:action==="defer"?Date.now()+7200000:0})});
+        if(!changed.ok)throw Error("Request fixture action failed: "+action); return item;
+      },{token,action,key:randomUUID()});
+      requestOutcomes.push({id:item.id,state});
+    }
+    for (const width of [1440,390]) for (const color of ["light","dark"]) {
+      await page.setViewportSize({width,height:900}); await page.emulateMedia({colorScheme:color});
+      for (const [index,{id,state}] of requestOutcomes.entries()) {
+        await page.goto(url+"/messages/"+id);
+        await page.getByText(new RegExp("Request · "+state)).waitFor();
+        await page.screenshot({path:path.join(output,`${String(81+index).padStart(2,"0")}-request-${state}-${width}-${color}.png`),fullPage:true});
+      }
+    }
     await page.goto(url+"/agents?tab=settings");
     await page.getByLabel("Agent to revoke",{exact:true}).selectOption("research");
     await page.getByRole("button",{name:"Revoke agent…",exact:true}).click();
