@@ -1046,6 +1046,32 @@ async function waitForFixture(url, instance, processError) {
     await page.getByText("Reading list reply", { exact: true }).first().click();
     await page.getByLabel("Reply", { exact: true }).waitFor();
     const inlineConversation = page.url();
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      const conversationSearch = page.getByLabel("Search this conversation", { exact: true });
+      await conversationSearch.fill("");
+      await page.locator("body").click({ position: { x: 5, y: 5 } });
+      await page.keyboard.press("/");
+      if (!await conversationSearch.evaluate(element => element === document.activeElement)) {
+        throw Error("Slash did not focus conversation search");
+      }
+      await page.keyboard.type("/");
+      if (await conversationSearch.inputValue() !== "/") throw Error("Conversation search lost typed slash");
+      await page.keyboard.press("ControlOrMeta+k");
+      const switcher = page.getByRole("dialog", { name: "Switch inbox" });
+      const switcherSearch = switcher.getByLabel("Find an inbox");
+      await switcherSearch.fill("");
+      await switcherSearch.press("/");
+      if (await switcherSearch.inputValue() !== "/") throw Error("Switcher lost typed slash");
+      if (!await switcherSearch.evaluate(element => element === document.activeElement)) {
+        throw Error("Conversation search stole focus from the switcher");
+      }
+      await switcherSearch.fill("");
+      await page.keyboard.press("Escape");
+      await switcher.waitFor({ state: "hidden" });
+      console.log("Conversation slash and switcher focus passed", width);
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
     const inlineReply = page.getByLabel("Reply", { exact: true });
     await inlineReply.fill("Unsaved inline reply sentinel");
     promptSeen = false;
