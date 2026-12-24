@@ -514,6 +514,33 @@ async function waitForFixture(url, instance, processError) {
       await page.getByLabel("CLI to revoke",{exact:true}).selectOption({index:1});
       await page.getByRole("button",{name:"Revoke CLI…",exact:true}).click();
       await page.screenshot({path:path.join(output,`43-revoke-cli-confirm-${width}-${color}.png`),fullPage:true});
+      const cliConfirm = page.getByRole("group", { name: "Confirm: Revoke CLI…" });
+      await cliConfirm.waitFor();
+      await page.keyboard.press("Escape");
+      const afterEscape = await cliConfirm.isVisible();
+      await cliConfirm.getByRole("button", { name: "Cancel", exact: true }).focus();
+      await page.keyboard.press("Enter");
+      await cliConfirm.waitFor({ state: "hidden" });
+      const cliSelect = page.getByLabel("CLI to revoke", { exact: true });
+      await cliSelect.focus();
+      await page.keyboard.press("Tab");
+      const trigger = page.getByRole("button", { name: "Revoke CLI…", exact: true });
+      if (!await trigger.evaluate(element => element === document.activeElement)) {
+        throw Error("Tab did not focus CLI revocation");
+      }
+      await page.keyboard.press("Enter");
+      await cliConfirm.waitFor();
+      const openedFocus = await page.evaluate(() => document.activeElement?.tagName);
+      await page.keyboard.press("Tab");
+      const nextFocus = await page.evaluate(() => ({
+        text: document.activeElement?.textContent?.trim().slice(0, 60),
+        inside: !!document.activeElement?.closest('[role="group"]'),
+      }));
+      await cliConfirm.getByRole("button", { name: "Cancel", exact: true }).focus();
+      await page.keyboard.press("Enter");
+      await cliConfirm.waitFor({ state: "hidden" });
+      console.log("CLI confirmation", width, color, "visible after Escape", afterEscape,
+        "keyboard opening focus", openedFocus, "next Tab", JSON.stringify(nextFocus), "Cancel closed");
     }
     const enrollToken=require("node:crypto").randomBytes(32).toString("base64url");
     const enrollment=await page.evaluate(async token=>{
