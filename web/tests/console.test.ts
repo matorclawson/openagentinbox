@@ -418,6 +418,19 @@ test("a composed request shares one delivery ID and deadline across inboxes", as
       assert.equal(receipt.json().due, letter.due);
       assert.equal(receipt.json().state, "pending");
     }
+    const opened = await a.inject({url: "/api/agent/message/" + id, headers: headers[0]});
+    assert.equal(opened.statusCode, 200);
+    assert.equal(opened.json().receipts, undefined);
+    const expected = [
+      {recipient: "first", opened: opened.json().opened, replied: 0, due: letter.due, state: "pending"},
+      {recipient: "second", opened: 0, replied: 0, due: letter.due, state: "pending"},
+    ];
+    assert.ok(expected[0].opened > 0);
+    for (const path of ["message", "receipt"]) {
+      const audit = await a.inject({url: "/api/desk/" + path + "/" + id, headers: {cookie: owner}});
+      assert.equal(audit.statusCode, 200);
+      assert.deepEqual(audit.json().receipts, expected);
+    }
     await post(a, "/api/desk/revoke", {name: "second"}, owner);
     assert.equal((await send({...letter, key: randomUUID()})).statusCode, 410);
     const inbox = await a.inject({url: "/api/agent/inbox", headers: headers[0]});
