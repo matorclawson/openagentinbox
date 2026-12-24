@@ -968,6 +968,9 @@ async function waitForFixture(url, instance, processError) {
     context = undefined;
     browser = await chromium.launch(launchOptions);
     await auditOpenPassword({ browser, daemon, output, freePort, waitForFixture });
+    await browser.close();
+    browser = await chromium.launch(launchOptions);
+    await auditOpenPassword({ browser, daemon, output, freePort, waitForFixture, setupOnly: true });
     console.log("Captured route baseline in", output, "; settings deep link survived sign-in and reload");
   } catch (error) {
     const failedPage = context?.pages().at(-1);

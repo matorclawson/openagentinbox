@@ -21,7 +21,7 @@ function json(response, body) {
   response.end(JSON.stringify(body));
 }
 
-async function auditOpenPassword({ browser, daemon, output, freePort, waitForFixture }) {
+async function auditOpenPassword({ browser, daemon, output, freePort, waitForFixture, setupOnly = false }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "oai-broker-audit-"));
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   const encode = value => Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -115,6 +115,16 @@ async function auditOpenPassword({ browser, daemon, output, freePort, waitForFix
         throw Error("Update the audit: OpenPassword callback or landing page changed");
       }
       return landing.pathname;
+    }
+
+    if (setupOnly) {
+      await page.goto(origin + target);
+      await page.getByLabel("Setup code").fill(fs.readFileSync(path.join(dir, "setup-code"), "utf8").trim());
+      await finishSignIn();
+      const session = await (await page.request.get(origin + "/api/session")).json();
+      if (!session.linked || !session.name || session.setup) throw Error("OpenPassword first setup did not establish the owner");
+      console.log("OpenPassword first setup succeeded through disposable broker");
+      return;
     }
 
     for (const width of [1440, 390]) for (const color of ["light", "dark"]) {
