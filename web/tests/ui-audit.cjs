@@ -206,6 +206,26 @@ async function waitForFixture(url, instance, processError) {
       await page.getByText("No matching inboxes",{exact:true}).waitFor();
       await page.screenshot({path:path.join(output,`95-compose-recipient-no-match-${width}-${color}.png`),fullPage:true});
     }
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(url + "/compose");
+      await page.getByLabel("To", { exact: true }).fill("research");
+      await page.getByRole("button", { name: "research", exact: true }).click();
+      await page.getByLabel("Subject", { exact: true }).fill("Keyboard send " + width);
+      const messageInput = page.getByLabel("Message", { exact: true });
+      await messageInput.fill("");
+      await messageInput.pressSequentially("Where / why?");
+      if (await messageInput.inputValue() !== "Where / why?" || await page.getByRole("dialog").count()) {
+        throw Error("Compose input shortcuts interrupted text entry");
+      }
+      const response = page.waitForResponse(result =>
+        new URL(result.url()).pathname === "/api/desk/send" && result.request().method() === "POST"
+      );
+      await messageInput.press("ControlOrMeta+Enter");
+      if (!(await response).ok()) throw Error("Keyboard send failed");
+      await page.getByText("Message sent.", { exact: true }).waitFor();
+      console.log("Compose slash and question entered as text; keyboard send succeeded", width);
+    }
     for (const width of [1440, 390]) for (const color of ["light", "dark"]) {
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ colorScheme: color });
