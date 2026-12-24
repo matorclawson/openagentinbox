@@ -678,6 +678,9 @@ async function waitForFixture(url, instance, processError) {
       await page.getByRole("button",{name:"Compose",exact:true}).waitFor();
       const afterReload=new URL(page.url());
       console.log("Deep link",target,"login=",afterLogin.pathname+afterLogin.search,"reload=",afterReload.pathname+afterReload.search);
+      if (afterLogin.pathname + afterLogin.search !== target || afterReload.pathname + afterReload.search !== target) {
+        throw Error("Deep link destination changed during sign-in or reload: " + target);
+      }
     }
     await page.goto(url+"/compose");
     await page.getByLabel("Message",{exact:true}).fill("Unsaved draft sentinel");
