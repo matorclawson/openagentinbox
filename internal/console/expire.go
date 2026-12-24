@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,11 +19,8 @@ import (
 // whose credential was revoked or that does not exist. The operator is never "retired".
 const staleRequestAge = 72 * time.Hour
 
-// One run of the expiry closes at most staleBatch requests (a variable so a test can lower it). The activity
-// page lists at most overdueShown overdue requests and says so when there are more.
+// One run of the expiry closes at most staleBatch requests (a variable so a test can lower it).
 var staleBatch = 5000
-
-const overdueShown = 500
 
 // expiryNoticeLimit bounds the sending of all notices of one run. It is shorter than shutdownGrace, which a
 // stopping server gives the requests in flight (a variable so a test can lower it).
@@ -173,8 +171,82 @@ func (s *server) expireRequests(_ http.ResponseWriter, r *http.Request) (any, er
 	return object{"applied": q.Apply, "count": len(rows), "rows": shown}, nil
 }
 
-// closeLimit is the most requests one close-request call names; the activity page never lists more.
-const closeLimit = overdueShown
+// A batch from the activity table fits in one atomic close-request call.
+const closeLimit = 500
+
+const overdueSelect = "SELECT r.id,r.seat,r.due,r.state,m.subject,m.created_at"
+const overdueFrom = " FROM mail_receipts r JOIN messages m ON m.id=r.id WHERE r.due IS NOT NULL AND r.escalated=r.due AND r.state IN ('pending','accepted','deferred')"
+const overdueOrder = " ORDER BY r.seat,r.due,r.id"
+
+func (s *server) overdueRequests(_ http.ResponseWriter, r *http.Request) (any, error) {
+	query := r.URL.Query()
+	seat := query.Get("seat")
+	batch := 0
+	if value := query.Get("batch"); value != "" {
+		var err error
+		batch, err = strconv.Atoi(value)
+		if err != nil || batch < 0 {
+			return nil, failure{400, "Invalid overdue request batch"}
+		}
+	}
+
+	ctx := r.Context()
+	tx, err := s.store.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	seats := []string{}
+	total, filtered := 0, 0
+	groups, err := tx.QueryContext(ctx, "SELECT r.seat,count(*)"+overdueFrom+" GROUP BY r.seat ORDER BY r.seat")
+	if err != nil {
+		return nil, err
+	}
+	defer groups.Close()
+	for groups.Next() {
+		var name string
+		var count int
+		if err := groups.Scan(&name, &count); err != nil {
+			return nil, err
+		}
+		seats = append(seats, name)
+		total += count
+		if seat == "" || seat == name {
+			filtered += count
+		}
+	}
+	if err := groups.Err(); err != nil {
+		return nil, err
+	}
+	batch = min(batch, max(0, filtered-1)/closeLimit)
+
+	where := overdueFrom
+	var args []any
+	if seat != "" {
+		where += " AND r.seat=?"
+		args = append(args, seat)
+	}
+	args = append(args, closeLimit, batch*closeLimit)
+	rows, err := tx.QueryContext(ctx, overdueSelect+where+overdueOrder+" LIMIT ? OFFSET ?", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := [][]any{}
+	for rows.Next() {
+		var id, mailbox, state, subject string
+		var due, created int64
+		if err := rows.Scan(&id, &mailbox, &due, &state, &subject, &created); err != nil {
+			return nil, err
+		}
+		items = append(items, []any{id, mailbox, due, state, subject, created})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return object{"rows": items, "seats": seats, "total": total, "filtered": filtered, "batch": batch, "batchSize": closeLimit}, nil
+}
 
 // closeOpen is the owner closing the listed open requests of a seat, as resolved or expired. It closes exactly
 // those: never one that was not named, a closed one or another seat's. The change and its log commit together.

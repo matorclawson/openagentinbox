@@ -17,11 +17,13 @@ CREATE TRIGGER IF NOT EXISTS end_count_reader AFTER UPDATE OF key ON agents WHEN
 CREATE TRIGGER IF NOT EXISTS forget_count_reader AFTER DELETE ON agents BEGIN DELETE FROM count_readers WHERE box=OLD.name; END;`
 
 // One statement, so that every number describes the same moment.
-const countQuery = `
-WITH unread AS (
+const unreadMailQuery = `
  SELECT d.seat AS box,count(*) AS n FROM deliveries d JOIN messages m ON m.seq=d.seq
  LEFT JOIN mail_receipts r ON r.id=m.id AND r.seat=d.seat
- WHERE d.answered_at IS NULL AND r.opened IS NULL AND r.replied IS NULL GROUP BY d.seat),
+ WHERE d.answered_at IS NULL AND r.opened IS NULL AND r.replied IS NULL GROUP BY d.seat`
+
+const countQuery = `
+WITH unread AS (` + unreadMailQuery + `),
 pending AS (
  SELECT r.seat AS box,count(*) AS n,min(m.created_at) AS oldest FROM mail_receipts r JOIN messages m ON m.id=r.id
  WHERE r.state IN ('pending','accepted','deferred') GROUP BY r.seat)
