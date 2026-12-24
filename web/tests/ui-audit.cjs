@@ -286,7 +286,9 @@ async function waitForFixture(url, instance, processError) {
     await page.getByText(/CLI verified/).first().waitFor();
     for (const width of [1440,390]) for (const color of ["light","dark"]) {
       await page.setViewportSize({width,height:900}); await page.emulateMedia({colorScheme:color});
-      await page.screenshot({path:path.join(output,`42-agent-onboarding-verified-${width}-${color}.png`),fullPage:true});
+      await page.evaluate(()=>window.scrollTo(0,0));
+      await delay(300);
+      await page.screenshot({path:path.join(output,`42-agent-onboarding-verified-${width}-${color}.png`),fullPage:true,animations:"disabled"});
     }
     for (const width of [1440,390]) for (const color of ["light","dark"]) {
       await page.setViewportSize({width,height:900}); await page.emulateMedia({colorScheme:color});
@@ -294,6 +296,27 @@ async function waitForFixture(url, instance, processError) {
       await page.getByLabel("CLI to revoke",{exact:true}).selectOption({index:1});
       await page.getByRole("button",{name:"Revoke CLI…",exact:true}).click();
       await page.screenshot({path:path.join(output,`43-revoke-cli-confirm-${width}-${color}.png`),fullPage:true});
+    }
+    const enrollToken=require("node:crypto").randomBytes(32).toString("base64url");
+    const enrollment=await page.evaluate(async token=>{
+      const r=await fetch("/api/agent/enroll",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({name:"visiting-agent"})});
+      if(!r.ok)throw Error("Enrollment failed: "+r.status);
+      return r.json();
+    },enrollToken);
+    if(enrollment.status!=="pending")throw Error("Expected pending enrollment");
+    for (const width of [1440,390]) for (const color of ["light","dark"]) {
+      await page.setViewportSize({width,height:900}); await page.emulateMedia({colorScheme:color});
+      await page.goto(url+"/agents?tab=add");
+      await page.getByLabel("Request from visiting-agent").waitFor();
+      await page.screenshot({path:path.join(output,`44-enrollment-pending-${width}-${color}.png`),fullPage:true});
+      await page.getByRole("button",{name:"Review all 1 requests",exact:true}).click();
+      await page.getByRole("button",{name:"Approve 1",exact:true}).waitFor();
+      await page.screenshot({path:path.join(output,`45-enrollment-review-${width}-${color}.png`),fullPage:true});
+      await page.route("**/api/desk/email/setup", route=>route.fulfill({status:503,json:{error:"Mail setup unavailable (fixture)"}}));
+      await page.goto(url+"/settings?tab=mail");
+      await page.getByText("Mail setup unavailable (fixture)",{exact:true}).waitFor();
+      await page.screenshot({path:path.join(output,`46-mail-service-error-${width}-${color}.png`),fullPage:true});
+      await page.unroute("**/api/desk/email/setup");
     }
     for (const width of [1440,390]) for (const color of ["light","dark"]) {
       await page.setViewportSize({width,height:900}); await page.emulateMedia({colorScheme:color});
