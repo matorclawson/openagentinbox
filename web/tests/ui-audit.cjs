@@ -922,6 +922,25 @@ async function waitForFixture(url, instance, processError) {
     await page.getByRole("heading",{name:"New message",exact:true}).click();
     await page.keyboard.press("?");
     console.log("Shortcut help dialogs visible="+await page.getByRole("dialog").count());
+    for (const target of ["/settings?tab=mail", "/agents"]) {
+      await page.goto(url + target);
+      await page.getByRole("button", { name: "Compose", exact: true }).waitFor();
+      await page.locator("body").click({ position: { x: 5, y: 5 } });
+      await page.keyboard.press("/");
+      const slashFocus = await page.evaluate(() => ({
+        tag: document.activeElement?.tagName,
+        label: document.activeElement?.getAttribute("aria-label"),
+      }));
+      await page.keyboard.press("?");
+      const helpCount = await page.getByRole("dialog").count();
+      await page.keyboard.press("ControlOrMeta+k");
+      const switcher = page.getByRole("dialog", { name: "Switch inbox" });
+      await switcher.waitFor();
+      await page.keyboard.press("Escape");
+      await switcher.waitFor({ state: "hidden" });
+      console.log("Shortcut audit", target, "slash focus", JSON.stringify(slashFocus),
+        "help dialogs", helpCount, "inbox switcher opened and closed");
+    }
     await browser.close();
     context = undefined;
     browser = await chromium.launch(launchOptions);
