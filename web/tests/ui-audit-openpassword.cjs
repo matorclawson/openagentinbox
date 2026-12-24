@@ -127,7 +127,33 @@ async function auditOpenPassword({ browser, daemon, output, freePort, waitForFix
       await page.screenshot({ path: path.join(output, `96-openpassword-invalid-setup-${width}-${color}.png`), fullPage: true });
     }
     await page.getByLabel("Setup code").fill(fs.readFileSync(path.join(dir, "setup-code"), "utf8").trim());
-    await finishSignIn();
+    await page.getByLabel("Username").fill("Fixture owner");
+    await page.getByLabel("Password", { exact: false }).fill("disposable-test-only");
+    await page.getByRole("button", { name: "Create account", exact: true }).click();
+    await page.getByRole("link", { name: "Mail & Domains", exact: true }).waitFor();
+
+    for (const width of [1440, 390]) for (const color of ["light", "dark"]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: color });
+      await page.goto(origin + "/inboxes/operator");
+      if (width === 390) await page.getByRole("button", { name: "Mailboxes", exact: true }).click();
+      decline = true;
+      const failed = callbackResponse();
+      await page.getByRole("button", { name: "Link OpenPassword", exact: true }).click();
+      if ((await failed).status() !== 502) throw Error("Unexpected link exchange failure status");
+      await page.getByText("Upstream request declined", { exact: false }).waitFor();
+      await page.screenshot({ path: path.join(output, `106-openpassword-link-declined-${width}-${color}.png`), fullPage: true });
+    }
+    decline = false;
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(origin + "/inboxes/operator");
+    const linked = callbackResponse();
+    await page.getByRole("button", { name: "Link OpenPassword", exact: true }).click();
+    if ((await linked).status() !== 303) throw Error("OpenPassword link callback failed");
+    await page.getByRole("button", { name: "Add your first agent" }).waitFor();
+    const session = await (await page.request.get(origin + "/api/session")).json();
+    if (!session.linked || !session.name) throw Error("OpenPassword identity did not link to the owner");
+    console.log("OpenPassword account link succeeded after exchange failures");
 
     for (const width of [1440, 390]) for (const color of ["light", "dark"]) {
       await page.setViewportSize({ width, height: 900 });
