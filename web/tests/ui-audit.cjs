@@ -413,6 +413,16 @@ async function waitForFixture(url, instance, processError) {
       await fleet.screenshot({path:path.join(output,`58-host-removal-confirm-${width}-${color}.png`),fullPage:true});
     }
     await fleet.close();
+    const activeMail=await context.newPage();
+    await activeMail.route("**/api/desk/email/setup",route=>route.fulfill({json:{domains:[{domain:"agents.example.com",mx:"mx.agents.example.com",ip:"192.0.2.1",selector:"mail",proof:"fixture-proof",active:true}],edge:true,relay:true,host_domain:"",primary:"agents.example.com"}}));
+    await activeMail.route("**/api/desk/email/addresses?**",route=>route.fulfill({json:{box:"operator",names:["operator","support"],domain:"agents.example.com",may_send:true}}));
+    for (const width of [1440,390]) for (const color of ["light","dark"]) {
+      await activeMail.setViewportSize({width,height:900}); await activeMail.emulateMedia({colorScheme:color});
+      await activeMail.goto(url+"/settings?tab=mail");
+      await activeMail.getByText("Domain active",{exact:true}).waitFor();
+      await activeMail.screenshot({path:path.join(output,`59-mail-active-${width}-${color}.png`),fullPage:true});
+    }
+    await activeMail.close();
     for (const width of [1440,390]) for (const color of ["light","dark"]) {
       await page.setViewportSize({width,height:900}); await page.emulateMedia({colorScheme:color});
       await page.goto(url+"/inboxes/operator");
