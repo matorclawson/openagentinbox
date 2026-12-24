@@ -208,6 +208,30 @@ async function waitForFixture(url, instance, processError) {
     }
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 });
+      for (const query of ["research", "rese"]) {
+        await page.goto(url + "/compose");
+        const recipient = page.getByLabel("To", { exact: true });
+        await recipient.fill(query);
+        await recipient.press("Enter");
+        await page.getByRole("button", { name: "Remove research", exact: true }).waitFor();
+        if (await recipient.inputValue() !== "") throw Error("Selected recipient left search text");
+        console.log("Recipient Enter selected research", width, query);
+      }
+      await page.goto(url + "/compose");
+      const recipient = page.getByLabel("To", { exact: true });
+      await recipient.fill("partial-");
+      const results = page.getByRole("list", { name: "Matching recipients" }).getByRole("button");
+      const count = await results.count();
+      if (count < 2) throw Error("Ambiguous recipient fixture has fewer than two matches");
+      await recipient.press("Enter");
+      const selected = await page.getByRole("button", { name: /^Remove / }).count();
+      const afterEnter = await recipient.inputValue();
+      await recipient.press("Escape");
+      console.log("Ambiguous recipient", width, "matches", count, "selected", selected,
+        "after Enter", JSON.stringify(afterEnter), "after Escape", JSON.stringify(await recipient.inputValue()));
+    }
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
       await page.goto(url + "/compose");
       await page.getByLabel("To", { exact: true }).fill("research");
       await page.getByRole("button", { name: "research", exact: true }).click();
