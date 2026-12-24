@@ -1409,6 +1409,55 @@ async function auditPaging(page, url, output) {
     const inlineRetained = await page.getByLabel("Reply", { exact: true }).inputValue();
     console.log("Inline reply navigation: dialog=" + promptSeen +
       " retained=" + (inlineRetained === "Unsaved inline reply sentinel"));
+    await page.goto(url + "/agents?tab=add");
+    await page.getByLabel("Agent names", { exact: true }).fill("overdue-fixture");
+    await page.getByLabel("Where it runs", { exact: true }).selectOption({
+      label: "Somewhere without a paired CLI: give me a token",
+    });
+    await page.getByRole("button", { name: "Add agent", exact: true }).click();
+    const overdueToken = (await page.getByLabel("Token for overdue-fixture", { exact: true }).textContent()).trim();
+    for (const width of [1440, 390]) for (const color of ["light", "dark"]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: color });
+      const subject = "Real overdue retry " + width + " " + color;
+      const sent = await page.evaluate(async ({ token, subject, key }) => {
+        const response = await fetch("/api/agent/send", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+          body: JSON.stringify({ to: "operator", subject, body: "Disposable overdue request.",
+            intent: "request", due: Date.now() + 2000, key }),
+        });
+        if (!response.ok) throw Error("Overdue fixture send failed: " + response.status);
+        return response.json();
+      }, { token: overdueToken, subject, key: randomUUID() });
+      await delay(8000);
+      await page.goto(url + "/settings?tab=activity");
+      const panel = page.getByRole("region", { name: "Requests" });
+      const action = panel.getByRole("button", { name: "Resolve " + subject, exact: true });
+      await action.waitFor({ timeout: 30000 });
+      const reject = route => route.fulfill({ status: 503, json: { error: "Request update unavailable (fixture)" } });
+      await page.route("**/api/desk/close-request", reject);
+      await action.click();
+      await panel.getByRole("alert").getByText("Request update unavailable (fixture)", { exact: true }).waitFor();
+      await action.waitFor();
+      await page.unroute("**/api/desk/close-request", reject);
+      const response = page.waitForResponse(result =>
+        new URL(result.url()).pathname === "/api/desk/close-request" && result.request().method() === "POST");
+      await action.click();
+      const closed = await response;
+      if (!closed.ok() || (await closed.json()).closed !== 1) throw Error("Real overdue retry did not close one request");
+      await action.waitFor({ state: "hidden" });
+      const repeat = await page.evaluate(async id => {
+        const response = await fetch("/api/desk/close-request", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ seat: "operator", ids: [id], action: "resolve" }),
+        });
+        if (!response.ok) throw Error("Repeated close failed: " + response.status);
+        return response.json();
+      }, sent.id);
+      if (repeat.closed !== 0) throw Error("Repeated close changed an already closed request");
+      console.log("Real overdue retry closed one request and repeat closed zero", width, color);
+    }
     await auditPaging(page, url, output);
     await browser.close();
     context = undefined;
