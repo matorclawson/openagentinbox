@@ -941,6 +941,29 @@ async function waitForFixture(url, instance, processError) {
       console.log("Shortcut audit", target, "slash focus", JSON.stringify(slashFocus),
         "help dialogs", helpCount, "inbox switcher opened and closed");
     }
+    await page.goto(url + "/agents?tab=settings");
+    await page.getByLabel("Agent to revoke", { exact: true }).selectOption("research");
+    await page.getByRole("button", { name: "Revoke agent…", exact: true }).click();
+    const confirmation = page.getByRole("group", { name: "Confirm: Revoke agent…" });
+    await confirmation.waitFor();
+    await page.keyboard.press("Escape");
+    console.log("Revoke confirmation after Escape visible=" + await confirmation.isVisible());
+    await confirmation.getByRole("button", { name: "Cancel", exact: true }).click();
+
+    await page.goto(url + "/inboxes/operator");
+    await page.getByText("Reading list reply", { exact: true }).first().click();
+    await page.getByLabel("Reply", { exact: true }).waitFor();
+    const inlineConversation = page.url();
+    const inlineReply = page.getByLabel("Reply", { exact: true });
+    await inlineReply.fill("Unsaved inline reply sentinel");
+    promptSeen = false;
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.getByRole("link", { name: "General", exact: true }).waitFor();
+    await page.goto(inlineConversation);
+    await page.getByLabel("Reply", { exact: true }).waitFor();
+    const inlineRetained = await page.getByLabel("Reply", { exact: true }).inputValue();
+    console.log("Inline reply navigation: dialog=" + promptSeen +
+      " retained=" + (inlineRetained === "Unsaved inline reply sentinel"));
     await browser.close();
     context = undefined;
     browser = await chromium.launch(launchOptions);
