@@ -778,6 +778,28 @@ async function waitForFixture(url, instance, processError) {
       await fleet.getByRole("button",{name:"Remove host fixture-host",exact:true}).click();
       await fleet.getByRole("button",{name:"Yes, remove this host",exact:true}).waitFor();
       await fleet.screenshot({path:path.join(output,`58-host-removal-confirm-${width}-${color}.png`),fullPage:true});
+      const hostConfirm = fleet.getByRole("group", { name: "Confirm: Remove host fixture-host" });
+      await hostConfirm.waitFor();
+      await fleet.keyboard.press("Escape");
+      const afterEscape = await hostConfirm.isVisible();
+      await hostConfirm.getByRole("button", { name: "Cancel", exact: true }).focus();
+      await fleet.keyboard.press("Enter");
+      await hostConfirm.waitFor({ state: "hidden" });
+      const hostTrigger = fleet.getByRole("button", { name: "Remove host fixture-host", exact: true });
+      await hostTrigger.focus();
+      await fleet.keyboard.press("Enter");
+      await hostConfirm.waitFor();
+      const openedFocus = await fleet.evaluate(() => document.activeElement?.tagName);
+      await fleet.keyboard.press("Tab");
+      const nextFocus = await fleet.evaluate(() => ({
+        text: document.activeElement?.textContent?.trim().slice(0, 60),
+        inside: !!document.activeElement?.closest('[role="group"]'),
+      }));
+      await hostConfirm.getByRole("button", { name: "Cancel", exact: true }).focus();
+      await fleet.keyboard.press("Enter");
+      await hostConfirm.waitFor({ state: "hidden" });
+      console.log("Host confirmation", width, color, "visible after Escape", afterEscape,
+        "keyboard opening focus", openedFocus, "next Tab", JSON.stringify(nextFocus), "Cancel closed");
     }
     await fleet.close();
     const errors=await context.newPage();
