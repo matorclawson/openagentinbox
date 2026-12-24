@@ -162,6 +162,41 @@ async function waitForFixture(url, instance, processError) {
       await page.getByText("No matching inboxes",{exact:true}).waitFor();
       await page.screenshot({path:path.join(output,`95-compose-recipient-no-match-${width}-${color}.png`),fullPage:true});
     }
+    for (const width of [1440, 390]) for (const color of ["light", "dark"]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: color });
+      await page.goto(url + "/compose");
+      await page.getByLabel("To", { exact: true }).fill("research");
+      await page.getByRole("button", { name: "research", exact: true }).click();
+      const subject = `Retry fixture ${width} ${color}`;
+      const body = "Retain this draft after the injected send failure.";
+      await page.getByLabel("Subject", { exact: true }).fill(subject);
+      await page.getByLabel("Message", { exact: true }).fill(body);
+      let firstKey;
+      const rejectSend = async route => {
+        firstKey = route.request().postDataJSON().key;
+        await route.fulfill({ status: 503, json: { error: "Send unavailable (fixture)" } });
+      };
+      await page.route("**/api/desk/send", rejectSend);
+      await page.getByRole("button", { name: "Send message", exact: true }).click();
+      await page.getByRole("alert").getByText("Send unavailable (fixture)", { exact: true }).waitFor();
+      if (await page.getByLabel("Subject", { exact: true }).inputValue() !== subject ||
+          await page.getByLabel("Message", { exact: true }).inputValue() !== body) {
+        throw Error("Compose draft was lost after the injected send failure");
+      }
+      await page.screenshot({ path: path.join(output, `99-compose-send-failed-${width}-${color}.png`), fullPage: true });
+      await page.unroute("**/api/desk/send", rejectSend);
+      const retry = page.waitForResponse(response =>
+        new URL(response.url()).pathname === "/api/desk/send" && response.request().method() === "POST"
+      );
+      await page.getByRole("button", { name: "Send message", exact: true }).click();
+      const response = await retry;
+      if (!response.ok() || !firstKey || response.request().postDataJSON().key !== firstKey) {
+        throw Error("Compose retry failed or changed its submission key");
+      }
+      await page.getByText("Message sent.", { exact: true }).waitFor();
+      console.log("Compose send failure retained draft and retry succeeded", width, color);
+    }
     await page.goto(url+"/compose");
     await page.getByLabel("To",{exact:true}).fill("research");
     await page.getByRole("button",{name:"research",exact:true}).click();
