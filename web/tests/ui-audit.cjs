@@ -48,6 +48,110 @@ async function waitForFixture(url, instance, processError) {
   throw Error("Timed out waiting for the browser fixture daemon");
 }
 
+async function auditPaging(page, url, output) {
+  await page.goto(url + "/agents?tab=add");
+  await page.getByLabel("Agent names", { exact: true }).fill("paging-fixture");
+  await page.getByLabel("Where it runs", { exact: true }).selectOption({
+    label: "Somewhere without a paired CLI: give me a token",
+  });
+  await page.getByRole("button", { name: "Add agent", exact: true }).click();
+  const token = (await page.getByLabel("Token for paging-fixture", { exact: true }).textContent()).trim();
+  const send = async (subject, replyTo) => {
+    const response = await page.request.post(url + "/api/agent/send", {
+      headers: { Authorization: "Bearer " + token },
+      data: { to: "operator", subject, body: "Disposable pagination fixture.", replyTo, key: randomUUID() },
+    });
+    if (!response.ok()) throw Error("Could not seed pagination fixture: HTTP " + response.status());
+    return (await response.json()).id;
+  };
+  const start = String(Date.now() - 60000);
+  const rootResponse = await page.request.post(url + "/api/desk/send", {
+    headers: { Origin: url },
+    data: { to: "paging-fixture", subject: "Dispatch timeline root", body: "Disposable pagination fixture.", key: randomUUID() },
+  });
+  if (!rootResponse.ok()) throw Error("Could not seed the timeline root: HTTP " + rootResponse.status());
+  const { id: root } = await rootResponse.json();
+  for (let number = 1; number <= 41; number++) {
+    await send("Cursor sample " + number);
+    if (number <= 40) await send("Dispatch timeline reply " + number, root);
+  }
+
+  const searchURL = url + "/inboxes/operator?q=Cursor+sample";
+  const conversationPath = "/inboxes/operator/threads/" + root;
+  const timelineURL = zoom => url + conversationPath + "/timeline?" + new URLSearchParams({ zoom, start });
+  const mailboxSubjects = page.locator(".post-list .post-main strong");
+  const oldestMail = mailboxSubjects.filter({ hasText: /^Cursor sample 1$/ });
+  const newestMail = mailboxSubjects.filter({ hasText: /^Cursor sample 41$/ });
+  const oldestPost = page.getByRole("button", { name: /Dispatch timeline root/ });
+  const newestPost = page.getByRole("button", { name: /Dispatch timeline reply 40/ });
+  const older = page.getByRole("button", { name: "← Older", exact: true });
+  const newer = page.getByRole("button", { name: "Newer →", exact: true });
+  const postBody = page.locator(".message-markdown").getByText("Disposable pagination fixture.", { exact: true });
+
+  async function verifySavedPage(target, present, absent) {
+    await page.evaluate(() => fetch("/api/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }));
+    await page.goto(target);
+    await page.getByRole("heading", { name: "Welcome back" }).waitFor();
+    await page.getByLabel("Username").fill("Rod");
+    await page.getByLabel("Password", { exact: false }).fill("disposable-test-only");
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    for (const stage of ["sign-in", "reload"]) {
+      if (stage === "reload") await page.reload();
+      await present.waitFor();
+      if (page.url() !== target || await absent.isVisible()) {
+        throw Error("Incorrect pagination destination or rows after " + stage + ": " + target);
+      }
+    }
+  }
+
+  for (const width of [1440, 390]) for (const color of ["light", "dark"]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme: color });
+    const capture = name => page.screenshot({ path: path.join(output, `${name}-${width}-${color}.png`), fullPage: true });
+
+    await page.goto(searchURL);
+    await newestMail.waitFor();
+    await page.getByRole("button", { name: "Load older messages", exact: true }).press("Enter");
+    await oldestMail.waitFor();
+    const olderSearch = new URL(page.url());
+    if (!/^\d+$/.test(olderSearch.searchParams.get("before")) || olderSearch.searchParams.get("q") !== "Cursor sample") {
+      throw Error("Older mailbox search lost its sequence cursor or query");
+    }
+    await verifySavedPage(olderSearch.href, oldestMail, newestMail);
+    await capture("110-mailbox-search-older");
+    await page.getByRole("button", { name: "Back to newest", exact: true }).press("Enter");
+    await newestMail.waitFor();
+    if (page.url() !== searchURL || await oldestMail.isVisible()) throw Error("Back to newest did not restore the first search page");
+
+    await page.goto(timelineURL("hour"));
+    await newestPost.waitFor();
+    await older.press("Enter");
+    await oldestPost.waitFor();
+    const olderTimeline = new URL(page.url());
+    if (!/^\d+\.\d+$/.test(olderTimeline.searchParams.get("before")) ||
+        olderTimeline.searchParams.get("zoom") !== "hour" || olderTimeline.searchParams.get("start") !== start) {
+      throw Error("Older timeline lost its time cursor or window");
+    }
+    await verifySavedPage(olderTimeline.href, oldestPost, newestPost);
+    await postBody.waitFor();
+    await capture("111-hour-timeline-older");
+    await newer.press("Enter");
+    await newestPost.waitFor();
+    const newerTimeline = new URL(page.url());
+    if (!/^\d+\.\d+$/.test(newerTimeline.searchParams.get("after")) ||
+        newerTimeline.searchParams.get("zoom") !== "hour" || newerTimeline.searchParams.get("start") !== start ||
+        await oldestPost.isVisible()) {
+      throw Error("Newer timeline did not restore the newest rows within the hour window");
+    }
+
+    await verifySavedPage(timelineURL("month"), newestPost, oldestPost);
+    await postBody.waitFor();
+    await capture("112-month-timeline");
+    console.log("Mailbox and timeline pagination retained rows and URLs after sign-in and reload", width, color,
+      "window path", olderTimeline.pathname, "breadcrumb", JSON.stringify(await page.locator(".desk > header").innerText()));
+  }
+}
+
 (async () => {
   const daemon = process.argv[2];
   if (!daemon || !path.isAbsolute(daemon)) throw Error("Supply the absolute path of the built fixture daemon");
@@ -1305,6 +1409,7 @@ async function waitForFixture(url, instance, processError) {
     const inlineRetained = await page.getByLabel("Reply", { exact: true }).inputValue();
     console.log("Inline reply navigation: dialog=" + promptSeen +
       " retained=" + (inlineRetained === "Unsaved inline reply sentinel"));
+    await auditPaging(page, url, output);
     await browser.close();
     context = undefined;
     browser = await chromium.launch(launchOptions);
