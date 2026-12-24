@@ -468,6 +468,23 @@ async function waitForFixture(url, instance, processError) {
       await page.locator('input[type="file"]').setInputFiles({name:"example.txt",mimeType:"text/plain",buffer:Buffer.from("Disposable attachment fixture")});
       await page.getByText("example.txt",{exact:true}).waitFor();
       await page.screenshot({path:path.join(output,`51-external-attachment-${width}-${color}.png`),fullPage:true});
+      await page.getByLabel("Subject", { exact: true }).fill("Attachment validation");
+      await page.getByLabel("Message", { exact: true }).fill("Disposable draft");
+      for (const [number, filename, size] of [
+        ["104", "empty.txt", 0],
+        ["105", "oversize.txt", 98305],
+      ]) {
+        await page.locator('input[type="file"]').setInputFiles({
+          name: filename, mimeType: "text/plain", buffer: Buffer.alloc(size),
+        });
+        await page.getByRole("button", { name: "Send message", exact: true }).click();
+        await page.getByRole("alert").getByText("Choose a file between 1 byte and 96 KiB.", { exact: true }).waitFor();
+        if (await page.getByLabel("Message", { exact: true }).inputValue() !== "Disposable draft") {
+          throw Error("Attachment validation lost the draft");
+        }
+        await page.screenshot({ path: path.join(output, `${number}-attachment-invalid-${width}-${color}.png`), fullPage: true });
+      }
+
     }
     await page.unroute("**/api/desk/accounts");
     await page.goto(url+"/compose");
