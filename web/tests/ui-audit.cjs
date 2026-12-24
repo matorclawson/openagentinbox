@@ -2,6 +2,7 @@
 // INBOX_AUDIT_DIR=/absolute/new/output node web/tests/ui-audit.cjs /absolute/path/to/build/openagentinboxd
 // Uses disposable data and masks pairing tokens. Some service states are deliberately mocked.
 const { chromium } = require("playwright-core");
+const { auditOpenPassword } = require("./ui-audit-openpassword.cjs");
 const fs = require("node:fs"),
   child = require("node:child_process"),
   path = require("node:path"),
@@ -87,13 +88,14 @@ async function waitForFixture(url, instance, processError) {
     const executablePath = chromePath?.endsWith(".app")
       ? path.join(chromePath, "Contents", "MacOS", "Google Chrome")
       : chromePath;
-    browser = await chromium.launch({
+    const launchOptions = {
       executablePath,
       env: fixtureEnv,
       ...(process.platform === "linux" ? {
         args: ["--no-sandbox", "--disable-dev-shm-usage", "--no-zygote", "--single-process"],
       } : {}),
-    });
+    };
+    browser = await chromium.launch(launchOptions);
     context = await browser.newContext({
       viewport: { width: 1200, height: 800 },
     });
@@ -801,6 +803,10 @@ async function waitForFixture(url, instance, processError) {
     await page.getByRole("heading",{name:"New message",exact:true}).click();
     await page.keyboard.press("?");
     console.log("Shortcut help dialogs visible="+await page.getByRole("dialog").count());
+    await browser.close();
+    context = undefined;
+    browser = await chromium.launch(launchOptions);
+    await auditOpenPassword({ browser, daemon, output, freePort, waitForFixture });
     console.log("Captured route baseline in", output, "; settings deep link survived sign-in and reload");
   } catch (error) {
     const failedPage = context?.pages().at(-1);
