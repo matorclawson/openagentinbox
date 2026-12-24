@@ -425,6 +425,14 @@ async function waitForFixture(url, instance, processError) {
       await page.getByText("Internet email · Sender supplied by the email header.",{exact:true}).waitFor();
       await page.screenshot({path:path.join(output,`74-external-message-${width}-${color}.png`),fullPage:true});
       await page.unroute("**/api/desk/message/"+incoming.id);
+      await page.route("**/api/desk/message/"+incoming.id,async route=>{
+        const response=await route.fetch(); const data=await response.json();
+        await route.fulfill({response,json:{...data,body:"Subject: Example\nPriority: p1\n\nMessage body fixture."}});
+      });
+      await page.reload();
+      await page.getByText("Message headers",{exact:true}).click();
+      await page.screenshot({path:path.join(output,`80-message-headers-${width}-${color}.png`),fullPage:true});
+      await page.unroute("**/api/desk/message/"+incoming.id);
     }
     await page.goto(url+"/agents?tab=settings");
     await page.getByLabel("Agent to revoke",{exact:true}).selectOption("research");
@@ -455,7 +463,7 @@ async function waitForFixture(url, instance, processError) {
     const snapshot=await page.evaluate(async()=>await (await fetch("/api/desk/live")).json());
     const names=Array.from({length:30},(_,i)=>"fleet-agent-"+String(i).padStart(2,"0"));
     const now=Date.now();
-    const roster={...snapshot,now,agents:names.map(name=>[name,1,name]),watching:{},listeners:[],agent_mail_times:[],pending:[],probes:[["fixture-host",0,1,0,"fixture-cli"]],requests:[["pending",2]],stale:1,staleBatch:1,onboarding:names.map((name,i)=>[name,"fixture-host","owner",i<26?now-i*1000:0,i===27?now-60000:now+600000,i===26?"profile-conflict":"","fixture-cli"])};
+    const roster={...snapshot,now,agents:names.map(name=>[name,1,name]),watching:{},listeners:[["fleet-agent-00",now,"available"]],inboxes:[["operator","active",0,now],["archived-agent","archived",0,0]],agent_mail_times:[],pending:[],probes:[["fixture-host",0,1,0,"fixture-cli"]],requests:[["pending",2]],stale:1,staleBatch:1,onboarding:names.map((name,i)=>[name,"fixture-host","owner",i<26?now-i*1000:0,i===27?now-60000:now+600000,i===26?"profile-conflict":"","fixture-cli"])};
     const fleet=await context.newPage();
     await fleet.route("**/api/desk/live**",route=>route.fulfill({json:roster}));
     await fleet.route("**/api/desk/overdue-requests?**",route=>route.fulfill({json:{rows:[["fixture-message","fleet-agent-00",now-3600000,"pending","Review draft",now-86400000]],seats:["fleet-agent-00"],total:1,filtered:1,batch:0,batchSize:20}}));
@@ -465,6 +473,10 @@ async function waitForFixture(url, instance, processError) {
       await fleet.goto(url+"/agents");
       await fleet.getByRole("button",{name:"Open inbox of fleet-agent-00"}).waitFor();
       await fleet.screenshot({path:path.join(output,`54-fleet-agent-list-${width}-${color}.png`),fullPage:true});
+      if(width===390) await fleet.getByRole("button",{name:"Mailboxes",exact:true}).click();
+      await fleet.getByText("Inactive / archived",{exact:false}).click();
+      await fleet.getByRole("link",{name:/archived-agent/}).waitFor();
+      await fleet.screenshot({path:path.join(output,`78-inactive-inboxes-${width}-${color}.png`),fullPage:true});
       await fleet.goto(url+"/agents?tab=add");
       await fleet.getByText("Profile conflict",{exact:true}).waitFor();
       await fleet.getByText("Authorization expired",{exact:true}).waitFor();
@@ -474,6 +486,9 @@ async function waitForFixture(url, instance, processError) {
       await fleet.getByText("Mail performance since restart",{exact:true}).click();
       await fleet.getByText("Estimated distinct recipient inboxes",{exact:false}).waitFor();
       await fleet.screenshot({path:path.join(output,`56-activity-overdue-${width}-${color}.png`),fullPage:true});
+      await fleet.getByText("Seat listener checks",{exact:true}).click();
+      await fleet.getByText(/fleet-agent-00 ·/).waitFor();
+      await fleet.screenshot({path:path.join(output,`79-listener-checks-${width}-${color}.png`),fullPage:true});
       await fleet.getByRole("button",{name:"Bulk expire stale requests",exact:true}).click();
       await fleet.getByText(/This closes 1 requests open more than 72 hours/).waitFor();
       await fleet.screenshot({path:path.join(output,`57-expire-confirm-${width}-${color}.png`),fullPage:true});
