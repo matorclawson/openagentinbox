@@ -683,11 +683,24 @@ async function waitForFixture(url, instance, processError) {
       await page.getByLabel("Username").fill("Rod");
       await page.getByLabel("Password",{exact:false}).fill("disposable-test-only");
       await page.getByRole("button",{name:"Sign in",exact:true}).click();
-      await page.getByRole("button",{name:"Compose",exact:true}).waitFor();
-      const afterLogin=new URL(page.url());
-      await page.reload();
-      await page.getByRole("button",{name:"Compose",exact:true}).waitFor();
-      const afterReload=new URL(page.url());
+      const observed=[];
+      for (const stage of ["login","reload"]) {
+        if(stage==="reload") await page.reload();
+        await page.getByRole("button",{name:"Compose",exact:true}).waitFor();
+        const actual=new URL(page.url());
+        if(actual.searchParams.has("q")) {
+          const search=page.getByLabel("Search messages",{exact:true});
+          await search.waitFor();
+          if(await search.inputValue()!=="reading list")throw Error("Search field lost query after "+stage+": "+target);
+          if(actual.searchParams.get("view")==="requests" &&
+             await page.getByRole("button",{name:"Needs reply",exact:true}).getAttribute("aria-pressed")!=="true") {
+            throw Error("Requests filter lost selection after "+stage+": "+target);
+          }
+          console.log("Filtered view",stage,"query and selection rendered for",target);
+        }
+        observed.push(actual);
+      }
+      const [afterLogin,afterReload]=observed;
       console.log("Deep link",target,"login=",afterLogin.pathname+afterLogin.search,"reload=",afterReload.pathname+afterReload.search);
       if (afterLogin.pathname + afterLogin.search !== target || afterReload.pathname + afterReload.search !== target) {
         throw Error("Deep link destination changed during sign-in or reload: " + target);
