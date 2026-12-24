@@ -442,6 +442,16 @@ async function waitForFixture(url, instance, processError) {
       await page.getByRole("button",{name:"Open inbox of research",exact:true}).waitFor();
       await page.screenshot({path:path.join(output,`76-revoked-agent-list-${width}-${color}.png`),fullPage:true});
     }
+    await page.goto(url+"/agents?tab=settings");
+    await page.getByLabel("Agent",{exact:true}).selectOption("research");
+    await page.getByRole("button",{name:"Replace token…",exact:true}).click();
+    await page.getByRole("button",{name:"Yes, replace token",exact:true}).click();
+    await page.getByLabel("Token for research",{exact:true}).waitFor();
+    for (const width of [1440,390]) for (const color of ["light","dark"]) {
+      await page.setViewportSize({width,height:900}); await page.emulateMedia({colorScheme:color});
+      await page.evaluate(()=>window.scrollTo(0,0)); await delay(300);
+      await page.screenshot({path:path.join(output,`77-replaced-token-${width}-${color}.png`),fullPage:true,animations:"disabled",mask:[page.getByLabel("Token for research",{exact:true})]});
+    }
     const snapshot=await page.evaluate(async()=>await (await fetch("/api/desk/live")).json());
     const names=Array.from({length:30},(_,i)=>"fleet-agent-"+String(i).padStart(2,"0"));
     const now=Date.now();
@@ -607,6 +617,7 @@ async function waitForFixture(url, instance, processError) {
             failedPage.locator('input[type="password"]'),
             failedPage.getByLabel("Setup code"),
             failedPage.getByLabel("Pairing token", { exact: true }),
+            failedPage.locator(".issued-credential pre"),
           ],
         });
         console.error("Browser failure screenshot:", screenshot);
