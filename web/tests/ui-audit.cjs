@@ -491,6 +491,14 @@ async function waitForFixture(url, instance, processError) {
       await fleet.goto(url+"/agents");
       await fleet.getByRole("button",{name:"Open inbox of fleet-agent-00"}).waitFor();
       await fleet.screenshot({path:path.join(output,`54-fleet-agent-list-${width}-${color}.png`),fullPage:true});
+      await fleet.getByLabel("Status",{exact:true}).selectOption("listening");
+      await fleet.getByRole("button",{name:"Open inbox of fleet-agent-00"}).waitFor();
+      await fleet.getByRole("button",{name:"Open inbox of fleet-agent-01"}).waitFor({state:"hidden"});
+      await fleet.screenshot({path:path.join(output,`91-fleet-listening-filter-${width}-${color}.png`),fullPage:true});
+      await fleet.getByLabel("Status",{exact:true}).selectOption("offline");
+      await fleet.getByRole("button",{name:"Open inbox of fleet-agent-00"}).waitFor({state:"hidden"});
+      await fleet.getByRole("button",{name:"Open inbox of fleet-agent-01"}).waitFor();
+      await fleet.screenshot({path:path.join(output,`92-fleet-offline-filter-${width}-${color}.png`),fullPage:true});
       if(width===390) await fleet.getByRole("button",{name:"Mailboxes",exact:true}).click();
       await fleet.getByText("Inactive / archived",{exact:false}).click();
       await fleet.getByRole("link",{name:/archived-agent/}).waitFor();
