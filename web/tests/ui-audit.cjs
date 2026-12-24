@@ -256,6 +256,45 @@ async function waitForFixture(url, instance, processError) {
         await page.getByRole("dialog",{name:"Switch inbox"}).waitFor({state:"hidden"});
       }
     }
+    await page.goto(url+"/agents?tab=add");
+    await page.getByRole("button",{name:"Generate pairing token"}).click();
+    const pairCode=await page.getByLabel("Pairing token",{exact:true}).inputValue();
+    for (const width of [1440,390]) for (const color of ["light","dark"]) {
+      await page.setViewportSize({width,height:900}); await page.emulateMedia({colorScheme:color});
+      await page.screenshot({path:path.join(output,`39-cli-pair-token-${width}-${color}.png`),fullPage:true,mask:[page.getByLabel("Pairing token",{exact:true})]});
+    }
+    const login=child.spawnSync(native,["login",url],{env:fixtureEnv,input:pairCode+"\n",encoding:"utf8"});
+    if(login.status!==0 || JSON.parse(login.stdout).status!=="paired")throw Error("CLI login failed");
+    await page.getByText("CLI paired.",{exact:true}).waitFor();
+    for (const width of [1440,390]) for (const color of ["light","dark"]) {
+      await page.setViewportSize({width,height:900}); await page.emulateMedia({colorScheme:color});
+      await page.goto(url+"/agents?tab=settings");
+      await page.getByRole("heading",{name:/Paired CLIs/}).waitFor();
+      await page.screenshot({path:path.join(output,`40-paired-cli-${width}-${color}.png`),fullPage:true});
+    }
+    await page.goto(url+"/agents?tab=add");
+    await page.getByLabel("Where it runs",{exact:true}).selectOption({index:0});
+    await page.getByLabel("Agent names",{exact:true}).fill("onboarding-demo");
+    await page.getByRole("button",{name:"Add agent",exact:true}).click();
+    await page.getByText(/^Added onboarding-demo to /).waitFor();
+    for (const width of [1440,390]) for (const color of ["light","dark"]) {
+      await page.setViewportSize({width,height:900}); await page.emulateMedia({colorScheme:color});
+      await page.screenshot({path:path.join(output,`41-agent-onboarding-pending-${width}-${color}.png`),fullPage:true});
+    }
+    const onboard=child.spawnSync(native,["onboard",url],{env:fixtureEnv,encoding:"utf8"});
+    if(onboard.status!==0||JSON.parse(onboard.stdout).status!=="verified")throw Error("CLI onboarding failed");
+    await page.getByText(/CLI verified/).first().waitFor();
+    for (const width of [1440,390]) for (const color of ["light","dark"]) {
+      await page.setViewportSize({width,height:900}); await page.emulateMedia({colorScheme:color});
+      await page.screenshot({path:path.join(output,`42-agent-onboarding-verified-${width}-${color}.png`),fullPage:true});
+    }
+    for (const width of [1440,390]) for (const color of ["light","dark"]) {
+      await page.setViewportSize({width,height:900}); await page.emulateMedia({colorScheme:color});
+      await page.goto(url+"/agents?tab=settings");
+      await page.getByLabel("CLI to revoke",{exact:true}).selectOption({index:1});
+      await page.getByRole("button",{name:"Revoke CLI…",exact:true}).click();
+      await page.screenshot({path:path.join(output,`43-revoke-cli-confirm-${width}-${color}.png`),fullPage:true});
+    }
     for (const width of [1440,390]) for (const color of ["light","dark"]) {
       await page.setViewportSize({width,height:900}); await page.emulateMedia({colorScheme:color});
       await page.goto(url+"/inboxes/operator");
