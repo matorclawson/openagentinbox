@@ -426,6 +426,22 @@ async function waitForFixture(url, instance, processError) {
       await page.screenshot({path:path.join(output,`74-external-message-${width}-${color}.png`),fullPage:true});
       await page.unroute("**/api/desk/message/"+incoming.id);
     }
+    await page.goto(url+"/agents?tab=settings");
+    await page.getByLabel("Agent to revoke",{exact:true}).selectOption("research");
+    await page.getByRole("button",{name:"Revoke agent…",exact:true}).click();
+    await page.getByRole("button",{name:"Yes, revoke research",exact:true}).click();
+    await page.getByText("Token revoked for research",{exact:true}).waitFor();
+    for (const width of [1440,390]) for (const color of ["light","dark"]) {
+      await page.setViewportSize({width,height:900}); await page.emulateMedia({colorScheme:color}); await delay(200);
+      await page.screenshot({path:path.join(output,`75-revocation-success-${width}-${color}.png`),fullPage:true});
+    }
+    for (const width of [1440,390]) for (const color of ["light","dark"]) {
+      await page.setViewportSize({width,height:900}); await page.emulateMedia({colorScheme:color});
+      await page.goto(url+"/agents");
+      await page.getByLabel("Status",{exact:true}).selectOption("revoked");
+      await page.getByRole("button",{name:"Open inbox of research",exact:true}).waitFor();
+      await page.screenshot({path:path.join(output,`76-revoked-agent-list-${width}-${color}.png`),fullPage:true});
+    }
     const snapshot=await page.evaluate(async()=>await (await fetch("/api/desk/live")).json());
     const names=Array.from({length:30},(_,i)=>"fleet-agent-"+String(i).padStart(2,"0"));
     const now=Date.now();
