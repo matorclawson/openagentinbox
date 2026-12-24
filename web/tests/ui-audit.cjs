@@ -384,6 +384,20 @@ async function waitForFixture(url, instance, processError) {
       await page.getByRole("list",{name:"Recipient receipts",exact:true}).waitFor();
       await page.screenshot({path:path.join(output,`53-multi-recipient-receipts-${width}-${color}.png`),fullPage:true});
     }
+    for (const width of [1440,390]) for (const color of ["light","dark"]) {
+      await page.setViewportSize({width,height:900}); await page.emulateMedia({colorScheme:color});
+      const timeline=new URL(conversation); timeline.pathname+="/timeline";
+      timeline.search=new URLSearchParams({period:"day",start:String(Date.UTC(2024,1,1))});
+      await page.goto(timeline.href);
+      await page.getByRole("heading",{name:"No messages in this period",exact:true}).waitFor();
+      await page.screenshot({path:path.join(output,`63-empty-timeline-${width}-${color}.png`),fullPage:true});
+      await page.goto(url+"/messages/00000000-0000-4000-8000-000000000000");
+      await page.getByText("Message unavailable.",{exact:true}).waitFor();
+      await page.screenshot({path:path.join(output,`64-message-unavailable-${width}-${color}.png`),fullPage:true});
+      await page.goto(url+"/inboxes/missing-fixture");
+      await page.getByText("Unknown record",{exact:true}).waitFor();
+      await page.screenshot({path:path.join(output,`65-inbox-unavailable-${width}-${color}.png`),fullPage:true});
+    }
     const snapshot=await page.evaluate(async()=>await (await fetch("/api/desk/live")).json());
     const names=Array.from({length:30},(_,i)=>"fleet-agent-"+String(i).padStart(2,"0"));
     const now=Date.now();
