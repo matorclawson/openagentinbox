@@ -264,7 +264,9 @@ async function waitForFixture(url, instance, processError) {
     const pairCode=await page.getByLabel("Pairing token",{exact:true}).inputValue();
     for (const width of [1440,390]) for (const color of ["light","dark"]) {
       await page.setViewportSize({width,height:900}); await page.emulateMedia({colorScheme:color});
-      await page.screenshot({path:path.join(output,`39-cli-pair-token-${width}-${color}.png`),fullPage:true,mask:[page.getByLabel("Pairing token",{exact:true})]});
+      await page.evaluate(()=>window.scrollTo(0,0));
+      await delay(300);
+      await page.screenshot({path:path.join(output,`39-cli-pair-token-${width}-${color}.png`),fullPage:true,animations:"disabled",mask:[page.getByLabel("Pairing token",{exact:true})]});
     }
     const login=child.spawnSync(native,["login",url],{env:fixtureEnv,input:pairCode+"\n",encoding:"utf8"});
     if(login.status!==0 || JSON.parse(login.stdout).status!=="paired")throw Error("CLI login failed");
