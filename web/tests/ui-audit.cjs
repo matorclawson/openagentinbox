@@ -106,6 +106,8 @@ async function waitForFixture(url, instance, processError) {
       await page.goto(url);
       await page.getByLabel("Setup code").waitFor();
       await page.screenshot({path:path.join(output,`12-setup-${width}-${color}.png`),fullPage:true});
+      await page.getByText("Connect an OpenPassword account",{exact:true}).click();
+      await page.screenshot({path:path.join(output,`31-openpassword-setup-${width}-${color}.png`),fullPage:true});
     }
     await page.goto(url);
     await page
@@ -143,6 +145,7 @@ async function waitForFixture(url, instance, processError) {
     await page.getByLabel("Agent names",{exact:true}).fill("research");
     await page.getByRole("button",{name:"Add agent",exact:true}).click();
     await page.getByText("Created research.",{exact:true}).waitFor();
+    const token=(await page.getByLabel("Token for research",{exact:true}).textContent()).trim();
     await page.goto(url+"/compose");
     await page.getByLabel("To",{exact:true}).fill("research");
     await page.getByRole("button",{name:"research",exact:true}).click();
@@ -155,6 +158,13 @@ async function waitForFixture(url, instance, processError) {
     await page.getByText("Weekly reading list",{exact:true}).first().click();
     await page.getByRole("heading",{name:"Weekly reading list",exact:true}).waitFor();
     const message=page.url();
+    const messageId=new URL(message).pathname.split("/").pop();
+    const sentReply=await page.evaluate(async ({token,messageId,key})=>{
+      const r=await fetch("/api/agent/send",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({to:"operator",subject:"Reading list reply",body:"Here are the papers I recommend.",replyTo:messageId,key})});
+      if(!r.ok) throw Error("Agent reply failed: "+r.status);
+      return r.json();
+    },{token,messageId,key:randomUUID()});
+    if(!sentReply.id) throw Error("No reply ID");
     await page.getByRole("link",{name:"View conversation",exact:true}).click();
     await page.getByRole("heading",{name:"Weekly reading list",exact:true}).waitFor();
     const conversation=page.url();
@@ -180,6 +190,47 @@ async function waitForFixture(url, instance, processError) {
       await page.getByLabel("Agent names",{exact:true}).fill("Invalid_Name");
       await page.getByText("Not a valid name: Invalid_Name",{exact:true}).waitFor();
       await page.screenshot({path:path.join(output,`18-agent-validation-${width}-${color}.png`),fullPage:true});
+      await page.goto(url+"/inboxes/operator");
+      await page.getByText("Reading list reply",{exact:true}).first().click();
+      await page.getByLabel("Reply",{exact:true}).waitFor();
+      await page.getByRole("heading",{name:"Weekly reading list",exact:true}).waitFor();
+      await page.getByText("Here are the papers I recommend.",{exact:true}).waitFor();
+      await page.screenshot({path:path.join(output,`27-conversation-reply-${width}-${color}.png`),fullPage:true});
+      await page.goto(url+"/compose");
+      await page.getByLabel("Subject",{exact:true}).fill("Test subject");
+      await page.getByLabel("Message",{exact:true}).fill("Test body");
+      await page.getByRole("button",{name:"Send message",exact:true}).click();
+      await page.getByText("Choose each recipient from the search results.",{exact:true}).waitFor();
+      await page.screenshot({path:path.join(output,`32-compose-validation-${width}-${color}.png`),fullPage:true});
+      await page.getByRole("radio",{name:"Request",exact:true}).check();
+      await page.getByLabel("Reply due (optional)").waitFor();
+      await page.screenshot({path:path.join(output,`21-compose-request-${width}-${color}.png`),fullPage:true});
+      await page.goto(url+"/inboxes/operator");
+      await page.getByRole("button",{name:"Needs reply",exact:true}).click();
+      await page.getByRole("heading",{name:"No requests awaiting a reply",exact:true}).waitFor();
+      await page.screenshot({path:path.join(output,`33-requests-empty-${width}-${color}.png`),fullPage:true});
+      await page.getByText("View options",{exact:true}).click();
+      await page.screenshot({path:path.join(output,`34-view-options-${width}-${color}.png`),fullPage:true});
+      await page.goto(url+"/settings?tab=mail");
+      await page.getByText("Custom mail hostname and DKIM selector",{exact:true}).click();
+      await page.screenshot({path:path.join(output,`22-mail-advanced-${width}-${color}.png`),fullPage:true});
+      await page.goto(url+"/agents?tab=add");
+      const pair=page.locator("details").filter({has:page.getByText("Pair a CLI on a new machine",{exact:false})});
+      if(await pair.getAttribute("open")===null) await pair.locator("summary").click();
+      await page.screenshot({path:path.join(output,`28-cli-pairing-${width}-${color}.png`),fullPage:true});
+      await page.goto(url+"/agents?tab=settings");
+      await page.getByText("Rename inboxes from a roster",{exact:true}).click();
+      await page.getByText("Revoke inbox access from a list",{exact:true}).click();
+      await page.screenshot({path:path.join(output,`29-roster-tools-${width}-${color}.png`),fullPage:true});
+      await page.getByLabel("Agent",{exact:true}).selectOption("research");
+      await page.getByRole("button",{name:"Replace token…",exact:true}).click();
+      await page.getByRole("group",{name:"Confirm: Replace token…"}).waitFor();
+      await page.screenshot({path:path.join(output,`23-replace-confirm-${width}-${color}.png`),fullPage:true});
+      await page.goto(url+"/inboxes/operator");
+      await page.getByLabel("Search messages",{exact:true}).fill("unlikelyauditphrase");
+      await page.getByRole("button",{name:"Search",exact:true}).click();
+      await page.getByRole("heading",{name:"No matching messages",exact:true}).waitFor();
+      await page.screenshot({path:path.join(output,`24-search-empty-${width}-${color}.png`),fullPage:true});
       if (width === 390) {
         await page.getByRole("button",{name:"Mailboxes",exact:true}).click();
         await page.screenshot({path:path.join(output,`19-mobile-nav-${width}-${color}.png`),fullPage:true});
@@ -190,7 +241,53 @@ async function waitForFixture(url, instance, processError) {
         await page.getByRole("dialog",{name:"Switch inbox"}).waitFor({state:"hidden"});
       }
     }
-    console.log("Captured route baseline in", output);
+    for (const width of [1440,390]) for (const color of ["light","dark"]) {
+      await page.setViewportSize({width,height:900}); await page.emulateMedia({colorScheme:color});
+      await page.goto(url+"/inboxes/operator");
+      if(width===390) await page.getByRole("button",{name:"Mailboxes",exact:true}).click();
+      await page.getByLabel(/^Switch workspace, current workspace /).click();
+      await page.getByLabel("Workspace URL").waitFor();
+      await page.screenshot({path:path.join(output,`25-workspace-switcher-${width}-${color}.png`),fullPage:true});
+    }
+    await page.goto(url+"/inboxes/operator");
+    await page.setViewportSize({width:1440,height:900});
+    await page.getByRole("button",{name:"Sign out",exact:true}).click();
+    await page.getByRole("heading",{name:"Welcome back"}).waitFor();
+    for (const width of [1440,390]) for (const color of ["light","dark"]) {
+      await page.setViewportSize({width,height:900}); await page.emulateMedia({colorScheme:color});
+      await page.screenshot({path:path.join(output,`26-sign-in-${width}-${color}.png`),fullPage:true});
+    }
+    await page.getByLabel("Username").fill("Rod");
+    await page.getByLabel("Password",{exact:false}).fill("incorrect-password");
+    await page.getByRole("button",{name:"Sign in",exact:true}).click();
+    await page.getByRole("alert").waitFor();
+    for (const width of [1440,390]) for (const color of ["light","dark"]) {
+      await page.setViewportSize({width,height:900}); await page.emulateMedia({colorScheme:color});
+      await page.screenshot({path:path.join(output,`30-sign-in-error-${width}-${color}.png`),fullPage:true});
+    }
+    await page.goto(url+"/settings?tab=mail");
+    await page.getByRole("heading",{name:"Welcome back"}).waitFor();
+    await page.getByLabel("Username").fill("Rod");
+    await page.getByLabel("Password",{exact:false}).fill("disposable-test-only");
+    await page.getByRole("button",{name:"Sign in",exact:true}).click();
+    await page.getByRole("link",{name:"Mail & Domains",exact:true}).waitFor();
+    if(new URL(page.url()).searchParams.get("tab")!=="mail")throw Error("Sign-in lost settings destination");
+    await page.reload();
+    await page.getByRole("link",{name:"Mail & Domains",exact:true}).waitFor();
+    if(new URL(page.url()).searchParams.get("tab")!=="mail")throw Error("Reload lost settings destination");
+    await page.setViewportSize({width:1440,height:900});
+    await page.goto(url+"/compose");
+    await page.getByLabel("Message",{exact:true}).fill("Unsaved draft sentinel");
+    let promptSeen=false;
+    page.on("dialog", dialog=>{promptSeen=true; void dialog.dismiss()});
+    await page.getByRole("button",{name:"Settings",exact:true}).click();
+    await page.getByRole("link",{name:"General",exact:true}).waitFor();
+    await page.goto(url+"/compose");
+    const retained=await page.getByLabel("Message",{exact:true}).inputValue();
+    console.log("Compose navigation: dialog="+promptSeen+" retained="+(retained==="Unsaved draft sentinel"));
+    await page.keyboard.press("?");
+    console.log("Shortcut help dialogs visible="+await page.getByRole("dialog").count());
+    console.log("Captured route baseline in", output, "; settings deep link survived sign-in and reload");
   } catch (error) {
     const failedPage = context?.pages().at(-1);
     if (failedPage) {
