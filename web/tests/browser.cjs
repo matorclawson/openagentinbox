@@ -515,6 +515,24 @@ async function waitForFixture(url, instance, processError) {
     if(JSON.parse(seatCLI("whoami").stdout).name!=="customer-support")throw Error("Rename did not reach native CLI");
     await page.goto(permalink);
     await page.getByText("The reading list is ready.").waitFor();
+    // A request is answered with one click; deferring picks tomorrow morning.
+    const asked = seatCLI("request", "operator", "Choose a venue", "Which room?");
+    if (asked.status !== 0) throw Error("Seat could not ask: " + asked.stderr);
+    const askedID = JSON.parse(asked.stdout).id;
+    await page.goto(url + "/messages/" + askedID);
+    const answers = page.getByRole("group", {name: "Answer this request"});
+    await answers.getByRole("button", {name: "Defer to tomorrow"}).click();
+    await page.getByText(/Request · deferred · Due /).waitFor();
+    const morning = await page.evaluate(() => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0); return d.getTime(); });
+    const deferred = JSON.parse(seatCLI("receipt", askedID).stdout);
+    if (deferred.state !== "deferred" || deferred.due !== morning) throw Error("Defer did not set tomorrow morning");
+    await answers.getByRole("button", {name: "Accept"}).click();
+    await answers.getByRole("button", {name: "Accept"}).waitFor({state: "detached"});
+    await answers.getByRole("button", {name: "Done"}).click();
+    await answers.waitFor({state: "detached"});
+    if (JSON.parse(seatCLI("receipt", askedID).stdout).state !== "resolved") throw Error("Done did not resolve the request");
+    await page.goto(permalink);
+    await page.getByText("The reading list is ready.").waitFor();
     // Beside an opened message the inbox list stays, holds its place, and does not move between siblings.
     await page.goto(permalink);
     await page.getByText("The reading list is ready.").waitFor();
