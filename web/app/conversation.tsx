@@ -79,7 +79,10 @@ function ConversationMessage({row, defaultOpen, anchored, agents, operator, foll
   const parsed = message && splitMail(message.body);
   const mail = parsed?.headers && parsed.body.trim() ? parsed.body : message?.body;
   const panel = "conversation-message-" + row.id;
-  const lead = splitMail(row.display ?? "").lead;
+  // The first line with words, without the Markdown marks the opened message would render.
+  const lead = splitMail(row.display ?? "").body.split(/\r?\n/).map(line => line
+    .replace(/```.*$|^\s*(?:#{1,6}|>)\s*/g, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|`/g, "").trim())
+    .find(Boolean) ?? "";
   const stamp = new Date(row.sent_ms ?? row.at);
   return <article className={"thread-message" + (anchored ? " anchored" : "")}>
     <button type="button" className="thread-message-toggle" aria-expanded={open} aria-controls={panel}

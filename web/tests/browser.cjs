@@ -599,7 +599,7 @@ async function waitForFixture(url, instance, processError) {
       return (await r.json()).id;
     });
     for(let i=1;i<=9;i++){
-      const turn=seatCLI("reply",long,"operator","Re: long talk","turn "+i);
+      const turn=seatCLI("reply",long,"operator","Re: long talk",i===8?"**turn** 8 [the log](https://example.invalid/run)":"turn "+i);
       if(turn.status!==0)throw Error("Turn "+i+" failed: "+turn.stderr);
     }
     await page.goto(url+"/inboxes/operator/threads/"+long);
@@ -609,6 +609,7 @@ async function waitForFixture(url, instance, processError) {
     await toggles.first().locator(".thread-preview").filter({hasText:"opening line"}).waitFor();
     await page.getByRole("button",{name:"Show 5 earlier messages"}).click();
     await toggles.nth(9).waitFor();
+    await toggles.nth(8).locator(".thread-preview").getByText("turn 8 the log",{exact:true}).waitFor();
     await page.setViewportSize({width:390,height:844});
     await pane.waitFor({state:"detached"});
     await page.setViewportSize({width:1200,height:800});
