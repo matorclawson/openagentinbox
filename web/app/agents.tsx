@@ -140,9 +140,8 @@ function AddAgents({ data, known, operator, changed }: { data: Live | null; know
 function PairCLI({ data }: { data: Live }) {
   const [pair, setPair] = useState<{ id: string; code: string; expires: number } | null>(null);
   const { busy, act, setMessage, status } = useAction();
-  const none = !data.clients.some(v => v[3] > 0);
-  // Open for a workspace that has no CLI yet; otherwise folded away, since it is done once per machine.
-  const [open, setOpen] = useState(none);
+  // Folded away: adding an agent comes first, and pairing is done once per machine.
+  const [open, setOpen] = useState(false);
   useEffect(() => {
     if (!pair) return;
     if (data.clients.some(v => v[0] === pair.id && v[3])) { setPair(null); setMessage("CLI paired."); return }

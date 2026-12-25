@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -96,6 +97,52 @@ func TestDaemonNoticesAreListedApart(t *testing.T) {
 	}
 	if _, err = db.Exec("INSERT INTO system_notices(id) VALUES('late')"); err == nil || !strings.Contains(err.Error(), "store fenced") {
 		t.Fatalf("insert into a fenced store: %v", err)
+	}
+}
+
+// Recent activity takes notices out by their record, not by their subject, and before its limit.
+func TestRecentActivityLeavesNoticesOutBeforeItsLimit(t *testing.T) {
+	ctx, at := context.Background(), time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC)
+	st, err := deliverystore.Open(filepath.Join(t.TempDir(), "console.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	db := st.Writer()
+	if _, err = db.Exec(noticeSchema); err != nil {
+		t.Fatal(err)
+	}
+	send := func(id string, notice bool) {
+		t.Helper()
+		msg := deliverystore.Message{ID: id, Sender: "operator", Recipients: []string{"worker"}, Final: true,
+			Subject: "Requests needing attention for worker (1)", Body: []byte(id)}
+		record := func(tx *sql.Tx) error { return nil }
+		if notice {
+			record = func(tx *sql.Tx) error { return recordNotice(tx, id) }
+		}
+		if _, err := st.AcceptMail(ctx, id, msg, at, record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send("written-by-a-person", false)
+	for i := range 9 {
+		send("notice-"+strconv.Itoa(i), true)
+	}
+	rows, err := db.Query(recentMailQuery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var subject, sender, seat, created, id string
+		if err = rows.Scan(&subject, &sender, &seat, &created, &id); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, id)
+	}
+	if err = rows.Err(); err != nil || strings.Join(got, ",") != "written-by-a-person" {
+		t.Fatalf("recent activity listed %v: %v", got, err)
 	}
 }
 
