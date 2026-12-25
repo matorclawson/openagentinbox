@@ -8,7 +8,7 @@
 import {spawn} from "node:child_process";
 import {randomBytes} from "node:crypto";
 import {existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync} from "node:fs";
-import {join, resolve} from "node:path";
+import {dirname, join, resolve} from "node:path";
 import {DatabaseSync} from "node:sqlite";
 import {setTimeout as delay} from "node:timers/promises";
 
@@ -18,14 +18,24 @@ if (!daemon || !target) throw Error("Usage: seed-stress-fixtures.mjs DAEMON NEW-
 const dir = resolve(target), marker = join(dir, ".demo-workspace");
 const owner = demo ? {username: "demo", password: randomBytes(12).toString("base64url")} : {username: "stress", password: "disposable-stress-only"};
 const port = demo ? Number(process.env.DEMO_PORT || 18787) : 21000 + (process.pid % 20000), url = "http://127.0.0.1:" + port;
-// A demo that is still being served must not be reset underneath its daemon.
-if (demo && await fetch(url + "/api/health").catch(() => null)) throw Error("Something is already serving " + url + ". Stop it or set DEMO_PORT.");
+// A demo must not be reset underneath a daemon, whatever port it is on. One run at a time holds the
+// directory: SQLite's file lock goes with the process, so a crash leaves nothing to clean up. The marker
+// also records where the workspace was last served, for a daemon that outlived its script.
+let lock;
+if (demo) {
+  mkdirSync(dirname(dir), {recursive: true});
+  lock = new DatabaseSync(dir + ".lock");
+  try { lock.exec("BEGIN EXCLUSIVE") } catch { throw Error("Another demo run is using " + dir + ". Stop it first.") }
+  const last = existsSync(marker) && readFileSync(marker, "utf8").match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
+  for (const address of new Set([url, last].filter(Boolean)))
+    if (await fetch(address + "/api/health").catch(() => null)) throw Error("Something is already serving " + address + ". Stop it first, or set DEMO_PORT if it is not this demo.");
+}
 if (existsSync(dir)) {
   if (!demo || !existsSync(marker)) throw Error("The data directory must not exist: " + dir);
   rmSync(dir, {recursive: true});
 }
 mkdirSync(dir, {recursive: true, mode: 0o700});
-if (demo) writeFileSync(marker, "Created by seed-stress-fixtures.mjs --demo-user. A reset removes this directory.\n");
+if (demo) writeFileSync(marker, "Created by seed-stress-fixtures.mjs --demo-user. A reset removes this directory.\nServed at " + url + "\n");
 let state = 2463534242;
 const random = n => { state ^= state << 13; state >>>= 0; state ^= state >>> 17; state ^= state << 5; state >>>= 0; return state % n; };
 const pick = list => list[random(list.length)];
@@ -161,4 +171,5 @@ try {
   }
 } finally {
   await stop();
+  lock?.close();
 }
