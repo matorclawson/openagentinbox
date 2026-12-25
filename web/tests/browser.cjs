@@ -551,10 +551,12 @@ async function waitForFixture(url, instance, processError) {
     await page.getByRole("button",{name:"Replace token…",exact:true}).click();
     await page.getByRole("button",{name:"Yes, replace token",exact:true}).click();
     await page.getByRole("group",{name:"New token for paste-b"}).waitFor();
+    if(!await page.getByLabel("Agent",{exact:true}).evaluate(el=>el===document.activeElement))throw Error("Confirming dropped focus instead of leaving it on the row");
     await page.getByLabel("Agent to revoke",{exact:true}).selectOption("paste-b");
     await page.getByRole("button",{name:"Revoke agent…",exact:true}).click();
     await page.getByRole("button",{name:"Yes, revoke paste-b",exact:true}).click();
     await page.getByText("Token revoked for paste-b",{exact:true}).waitFor();
+    if(!await page.getByLabel("Agent to revoke",{exact:true}).evaluate(el=>el===document.activeElement))throw Error("Confirming dropped focus instead of leaving it on the row");
     // The list is for working from: it finds an agent and opens its inbox, and changes nothing.
     await agentsTab("Agent list");
     await page.getByLabel("Status",{exact:true}).selectOption("all");

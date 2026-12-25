@@ -12,7 +12,10 @@ export function Confirm({ label, name, question, yes, disabled, run }: { label: 
   return <div className="confirm" role="group" aria-label={"Confirm: " + (name ?? label)}
     onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); cancel() } }}>
     <p>{question}</p>
-    <button type="button" className="destructive" disabled={disabled} onClick={() => { ask(false); run() }}>{yes}</button>
+    <button type="button" className="destructive" disabled={disabled} onClick={event => {
+      // The trigger may be disabled or replaced while this runs, so focus the row's selector.
+      event.currentTarget.closest(".revoke-row")?.querySelector("select")?.focus();
+      ask(false); run() }}>{yes}</button>
     <button type="button" autoFocus onClick={cancel}>Cancel</button>
   </div>;
 }
