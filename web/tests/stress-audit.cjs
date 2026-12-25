@@ -134,6 +134,14 @@ const {setTimeout: delay} = require("node:timers/promises");
     await page.keyboard.press("Control+k");
     await delay(200);
     await page.screenshot({path: path.join(out, "switcher-1440-light.png")});
+    // Mail setup again once a domain is saved, which is the state most owners stay in.
+    await go("/settings?tab=mail", "main input");
+    await page.getByLabel("Email domain").fill("agents.example.test");
+    await page.getByLabel("Public IP of your mail server").fill("203.0.113.7");
+    await page.getByRole("button", {name: "Save domain"}).click();
+    await page.getByText("Domain settings saved.").waitFor();
+    await settle();
+    await page.screenshot({path: path.join(out, "full-mail-configured.png"), fullPage: true});
     // Contact sheets, one per width and theme.
     const sheet = await context.newPage();
     for (const [width, scale] of [[1440, 460], [1024, 420], [390, 240]]) for (const scheme of ["light", "dark"]) {
