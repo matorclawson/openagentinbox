@@ -1,13 +1,12 @@
 "use client";
 import { useEffect, useState, useRef, type FormEvent } from "react";
 import {
-  Settings, Menu, ArrowDownLeft, ArrowUpRight, ChevronRight, MessageSquare,
+  Settings, Menu, ArrowDownLeft, ArrowUpRight, MessageSquare,
   Inbox,
   Send,
   Users,
   PenLine,
   RefreshCw,
-  LogOut,
   ArrowLeft,
   Mail,
   KeyRound,
@@ -24,6 +23,7 @@ import {Mator} from "./brand-art";
 import {InboxSwitcher, WorkspaceSwitcher, type InboxEntry} from "./workspace-nav";
 import {useWorkspace} from "./live";
 import { AgentsPage } from "./agents";
+import {IdentityChip, Topbar, type Crumb} from "./chrome";
 type Session = {
   name: string | null;
   setup: boolean;
@@ -55,8 +55,8 @@ async function api(path: string, body?: object) {
 function Brand() {
   return (
     <div className="brand">
-      <img className="brand-icon" src="/brand/icon.png" alt="" width="32" height="32"/>
-      <span>Open</span>AgentInbox
+      <span className="emblem" aria-hidden="true"><Inbox size={17} strokeWidth={1.75}/></span>
+      <span className="wordmark">OpenAgentInbox<small>ZEO-OI // DISPATCH</small></span>
     </div>
   );
 }
@@ -387,6 +387,13 @@ export default function Home() {
   const titleText=currentThread?.title.trim()??"";
   const title=splitMail(titleText).subject||titleText.split(/\r?\n/).find(line=>line.trim()&&!/^(?:Priority|Final|Kind|Record-Ref|Record-Branch|Probe|Auto): /.test(line))||"Untitled conversation";
   function refreshMail(){void task(()=>load())}
+  const boxCrumb = (seat: string): Crumb => [seat, "/inboxes/" + encodeURIComponent(seat)];
+  const crumbs: Crumb[] = messageId ? [boxCrumb(readerBox), ["Message"]]
+    : folder === "settings" ? [["Settings", "/settings"], [settingsTab === "about" || settingsTab === "updates" ? "About" : settingsTab === "mail" ? "Mail & Domains" : settingsTab === "activity" ? "Activity" : "General"]]
+    : folder === "agents" ? [["Agents", "/agents"], [params.get("tab") === "add" ? "Add an agent" : params.get("tab") === "settings" ? "Agent settings" : "Agent list"]]
+    : folder === "compose" ? [["Compose"]]
+    : threadId ? [boxCrumb(box), ["Conversation"]]
+    : [boxCrumb(box), [folder === "sent" ? "Sent" : "Inbox"]];
   const parent = threadId && box === acc.operator && !term && !threadInfo.newer
     ? rows.find(row => row.dst === acc.operator && row.src !== acc.operator)
     : undefined;
@@ -432,49 +439,24 @@ export default function Home() {
         <a className="brand-home" href="/" onClick={follow} aria-label="OpenAgentInbox home"><Brand /></a>
         <button className="mobile-menu" aria-expanded={menu} onClick={()=>setMenu(!menu)}><Menu size={17}/> Mailboxes</button>
         <WorkspaceSwitcher/>
-        <button className="primary" onClick={() => compose()}>
-          <PenLine size={16} />
-          Compose
-        </button>
+        <h2 className="rail-label">Modules</h2>
         <nav aria-label="Main navigation">
           {([["inbox", "Inbox", Inbox], ["sent", "Sent", Send], ["agents", "Agents", Users], ["settings", "Settings", Settings]] as const)
             .map(([view, label, Icon]) => <button key={view} aria-current={folder === view ? "page" : undefined}
-              onClick={() => go(view)}><Icon/>{label}</button>)}
+              onClick={() => go(view)}><Icon strokeWidth={1.75}/>{label}</button>)}
         </nav>
         <InboxSwitcher entries={inboxEntries} operator={acc.operator}
           current={!messageId && (folder === "inbox" || folder === "sent") ? box : ""}
           sent={folder === "sent"} follow={follow}/>
-        <footer className="account-footer">
-          <strong>{s.name}</strong>
-          {s.openpassword && !s.linked && (
-            <button onClick={() => void task(() => connect())}>
-              <KeyRound />
-              Link OpenPassword
-            </button>
-          )}
-          <button
-            onClick={() =>
-              void task(async () => {
-                await api("logout", {});
-                location.replace("/");
-              })
-            }
-          >
-            <LogOut />
-            Sign out
-          </button>
-        </footer>
+        <IdentityChip name={s.name} link={s.openpassword && !s.linked ? () => void task(() => connect()) : undefined}
+          follow={follow} signOut={() => void task(async () => {
+            await api("logout", {});
+            location.replace("/");
+          })}/>
       </aside>
       <section className="desk">
-        {threadId?<header className="conversation-chrome">
-          <a className="conversation-inbox" href={"/inboxes/"+box} onClick={follow}>
-            <Inbox size={19} aria-hidden="true"/><span><small>Inbox</small><strong>{box}</strong></span>
-          </a>
-          <button type="button" aria-label="Refresh messages" title="Refresh messages" disabled={busy} onClick={refreshMail}><RefreshCw size={17}/></button>
-        </header>:<header>
-          <span>Workspace</span><ChevronRight size={14}/>
-          {messageId?"Message":folder==="inbox"||folder==="sent"?box:folder}
-        </header>}
+        <Topbar crumbs={crumbs} compose={() => compose()}
+          refresh={threadId ? refreshMail : undefined} busy={busy}/>
         <div className="canvas">
           {feedback}
           {messageId && encodeURIComponent(selected?.row.id ?? "") !== messageId ? (<p>{error ? "Message unavailable." : "Opening message…"}</p>) : selected && messageId ? (

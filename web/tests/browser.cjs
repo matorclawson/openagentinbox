@@ -119,7 +119,7 @@ async function waitForFixture(url, instance, processError) {
     await page.getByRole("button", {name: "Settings", exact: true}).click();
     const settingsNav = page.getByRole("navigation", {name: "Settings sections"});
     await page.getByRole("group", {name: "Appearance"}).waitFor();
-    await settingsNav.getByRole("link", {name: "Updates"}).click();
+    await settingsNav.getByRole("link", {name: "About"}).click();
     await page.getByText("Installed server version", {exact: true}).waitFor();
     await settingsNav.getByRole("link", {name: "Mail & Domains"}).click();
     await page.getByRole("heading", {name: /Choose where your agents receive email/}).waitFor();
@@ -546,6 +546,7 @@ async function waitForFixture(url, instance, processError) {
       throw Error("mobile overflows");
     const mailboxes = page.getByRole("button", { name: "Mailboxes", exact: true });
     await mailboxes.click();
+    await page.locator(".account-footer summary").click();
     await page.getByRole("button", { name: "Sign out", exact: true }).click();
     await page.getByRole("button", { name: "Sign in", exact: true }).waitFor();
     console.log(
