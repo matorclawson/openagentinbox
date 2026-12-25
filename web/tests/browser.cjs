@@ -518,6 +518,17 @@ async function waitForFixture(url, instance, processError) {
     await page.getByRole("button",{name:"Add agent",exact:true}).click();
     await page.getByLabel("Token for half-b",{exact:true}).waitFor();
     if((await page.getByLabel("Token for half-a",{exact:true}).textContent()).trim()!==halfToken)throw Error("The retry lost an issued token");
+    // The first create commits and its answer is lost: the reloaded list already holds the name.
+    await page.route("**/api/desk/agents",async route=>{
+      if(route.request().method()!=="POST")return route.continue();
+      await route.fetch();
+      await route.fulfill({status:500,json:{error:"lost for the test"}});
+    });
+    await page.getByLabel("Agent names",{exact:true}).fill("lost-a");
+    await page.getByRole("button",{name:"Add agent",exact:true}).click();
+    await page.getByText(/lost-a: lost for the test\. The rest are still in the box/).waitFor();
+    await page.getByText("Already taken: lost-a",{exact:true}).waitFor();
+    await page.unroute("**/api/desk/agents");
     // Names are pasted however they come. A bad one is named, and nothing is sent until it is gone.
     await page.getByLabel("Agent names",{exact:true}).fill("paste-a, Paste_B\npaste-c");
     await page.getByText("Not a valid name: Paste_B",{exact:true}).waitFor();
