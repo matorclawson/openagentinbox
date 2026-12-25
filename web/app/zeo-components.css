@@ -16,10 +16,13 @@ html, body {
   padding: 0;
   background: var(--zeo-bg);
   color: var(--zeo-ink);
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
   font-family: var(--zeo-font-sans);
   font-size: var(--zeo-text-body);
   line-height: var(--zeo-leading-body);
-  -webkit-font-smoothing: antialiased;
 }
 
 /* ── 1. Fixed Suite Shell (220px Dark Rail + Topbar 48px + Content) ─────── */
