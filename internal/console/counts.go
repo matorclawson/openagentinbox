@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -21,6 +22,9 @@ const unreadMailQuery = `
  SELECT d.seat AS box,count(*) AS n FROM deliveries d JOIN messages m ON m.seq=d.seq
  LEFT JOIN mail_receipts r ON r.id=m.id AND r.seat=d.seat
  WHERE d.answered_at IS NULL AND r.opened IS NULL AND r.replied IS NULL GROUP BY d.seat`
+
+// The console's badges count what its Inbox shows. Agents' counts keep every delivery.
+var consoleUnreadQuery = strings.Replace(unreadMailQuery, " GROUP BY d.seat", " AND NOT "+isNotice+" GROUP BY d.seat", 1)
 
 const countQuery = `
 WITH unread AS (` + unreadMailQuery + `),

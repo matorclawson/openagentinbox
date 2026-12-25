@@ -167,14 +167,14 @@ func (s *server) threads(_ http.ResponseWriter, r *http.Request) (any, error) {
  LEFT JOIN mail_receipts r ON r.id=m.id AND r.seat=d.seat `
 	// The console keeps the daemon's own notices out of Inbox and Sent; view=system lists them.
 	// The agent API still delivers them in the inbox, where seats look for them.
-	// Only the daemon marks mail from the operator final: deadline, listener and expiry notices.
-	hidden, hiddenArgs := "", []any{}
-	if strings.HasPrefix(r.URL.Path, "/api/desk/") {
-		hidden, hiddenArgs = " AND NOT (m.final=1 AND m.sender=?)", []any{s.operator}
+	// The console keeps daemon notices out of Inbox and Sent; view=system lists them.
+	desk, hidden := strings.HasPrefix(r.URL.Path, "/api/desk/"), ""
+	if desk {
+		hidden = " AND NOT " + isNotice
 	}
 	query := "SELECT " + fields + `h.root,h.n,EXISTS(SELECT 1 FROM thread_heads other WHERE other.box=h.box AND other.root=h.root AND other.folder=CASE h.folder WHEN 'sent' THEN 'inbox' ELSE 'sent' END AND (other.latest<>h.latest OR other.n>1))
  FROM thread_heads h JOIN messages m ON m.seq=h.latest` + receipt + "WHERE h.box=? AND h.folder=? AND h.latest<?" + hidden + " ORDER BY h.latest DESC LIMIT 41"
-	args := append([]any{box, box, box, box, box, folder, before}, hiddenArgs...)
+	args := []any{box, box, box, box, box, folder, before}
 	root := r.PathValue("root")
 	after, anchor := q.Get("after"), q.Get("atSeq")
 	ascending := after != ""
@@ -269,8 +269,11 @@ func (s *server) threads(_ http.ResponseWriter, r *http.Request) (any, error) {
 			args = append(args, box)
 		}
 		if queue == "system" {
-			where = append(where, "m.final=1 AND m.sender=?")
-			args = append(args, s.operator)
+			where = append(where, isNotice)
+		}
+		// A search of Inbox or Sent leaves notices out too; asking for one message by ID still finds it.
+		if desk && queue == "" && root == "" && textSearch {
+			where = append(where, "NOT "+isNotice)
 		}
 		if term != "" {
 			if !textSearch {

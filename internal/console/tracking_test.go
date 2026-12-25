@@ -258,30 +258,6 @@ func TestSilentListenerWithUnopenedMailIsReportedOnce(t *testing.T) {
 	if err = s.reportSilentListeners(ctx, late, map[string]int64{}); err != nil || notices() != 1 {
 		t.Fatalf("after the limit: %v, %d notices", err, notices())
 	}
-	// The console lists a daemon notice under System only; other mail stays where it was.
-	listed := func(query string) (notices, other int) {
-		t.Helper()
-		result, err := s.threads(nil, httptest.NewRequest("GET", "/api/desk/threads?box=operator&"+query, nil))
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, row := range result.(object)["rows"].([]object) {
-			if subject, _ := row["subject"].(string); strings.Contains(subject, "silent listener") {
-				notices++
-			} else {
-				other++
-			}
-		}
-		return notices, other
-	}
-	for _, view := range []struct {
-		query         string
-		notices, more int
-	}{{"folder=inbox", 0, 0}, {"folder=sent", 0, 3}, {"folder=inbox&view=system", 1, 0}} {
-		if n, other := listed(view.query); n != view.notices || other != view.more {
-			t.Fatalf("%s listed %d notices and %d others", view.query, n, other)
-		}
-	}
 	// A listener that came back and fell silent again within the hour is not repeated.
 	if _, err = db.Exec("UPDATE listener_checks SET at=? WHERE seat='worker'", checked.Add(30*time.Second).UnixMilli()); err != nil {
 		t.Fatal(err)

@@ -14,7 +14,7 @@ import (
 	"github.com/rodriveracom/openagentinbox/internal/deliverystore"
 )
 
-const trackingSchema = `
+const trackingSchema = noticeSchema + `
 CREATE TABLE IF NOT EXISTS mail_receipts(id TEXT NOT NULL,seat TEXT NOT NULL,opened INTEGER,replied INTEGER,state TEXT NOT NULL DEFAULT 'fyi',due INTEGER,relayed INTEGER NOT NULL DEFAULT 0,escalated INTEGER,PRIMARY KEY(id,seat)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS mail_due ON mail_receipts(due) WHERE due IS NOT NULL AND escalated IS NOT due;
 CREATE INDEX IF NOT EXISTS overdue_by_time ON mail_receipts(due) WHERE due IS NOT NULL AND escalated=due;
@@ -216,6 +216,9 @@ func (s *server) sendAlert(ctx context.Context) (bool, error) {
 	}
 	msg := deliverystore.Message{ID: uuid.NewString(), Sender: s.operator, Recipients: []string{target}, Priority: 1, Final: true, Subject: fmt.Sprintf("Requests needing attention for %s (%d)", seat, len(refs)), Body: []byte(body.String())}
 	_, err = s.store.AcceptWithReceipt(ctx, "deadline/"+msg.ID, msg, time.Now(), func(tx *sql.Tx) error {
+		if e := recordNotice(tx, msg.ID); e != nil {
+			return e
+		}
 		for _, v := range refs {
 			res, e := tx.Exec("UPDATE mail_alerts SET notice=? WHERE target=? AND seat=? AND id=? AND due=? AND notice IS NULL", msg.ID, target, seat, v.id, v.due)
 			if e != nil {
