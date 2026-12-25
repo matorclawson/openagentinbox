@@ -17,7 +17,7 @@ export function useWide() {
 }
 
 export function InboxPane({ box, sent, current, thread, newest, now, follow }: {
-  box: string; sent: boolean; current: string; thread?: string; newest?: number; now: number; follow: MouseEventHandler<HTMLAnchorElement>;
+  box: string; sent: boolean; current: string; thread?: string; newest?: string; now: number; follow: MouseEventHandler<HTMLAnchorElement>;
 }) {
   const [rows, set] = useState<Envelope[] | null>(null), [failed, fail] = useState(false);
   useEffect(() => {
