@@ -120,8 +120,9 @@ try {
       sent.push({id, from, to, intent, thread: t});
     }
   }
-  // Outbound mail with attachments: a short name, a long one with diacritics, and the largest size taken.
-  const files = [["a.txt", 5], ["Prüfbericht-Münster-" + "quarterly-reconciliation-".repeat(3) + "2026.pdf", 4096], ["trace.log", 96 << 10]];
+  // Outbound mail with attachments: a short name, the longest the daemon takes (120, ASCII only), and the
+  // largest size.
+  const files = [["a.txt", 5], ["Quarterly reconciliation " + "x".repeat(91) + ".pdf", 4096], ["trace.log", 96 << 10]];
   const attached = [];
   for (const [i, [fileName, size]] of files.entries()) {
     const {id} = await send(operator, {to: "auditor-" + (i + 1) + "@example.invalid", subject: "Attachment " + (i + 1) + ": " + fileName,
