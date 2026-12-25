@@ -594,11 +594,14 @@ async function waitForFixture(url, instance, processError) {
     if(page.url()!==opened)throw Error("Loading older mail left the opened message");
     // A long conversation previews its collapsed messages and folds the middle.
     const long=await page.evaluate(async()=>{
-      const send=async(body,replyTo)=>{const r=await fetch("/api/desk/send",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({to:"pane-peer",subject:"long talk",body,intent:"fyi",replyTo,key:crypto.randomUUID()})});if(!r.ok)throw Error("long "+r.status);return r.json()};
-      const root=await send("opening line");
-      for(let i=1;i<=9;i++)await send("turn "+i,root.id);
-      return root.id;
+      const r=await fetch("/api/desk/send",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({to:"customer-support",subject:"long talk",body:"opening line",intent:"fyi",key:crypto.randomUUID()})});
+      if(!r.ok)throw Error("long "+r.status);
+      return (await r.json()).id;
     });
+    for(let i=1;i<=9;i++){
+      const turn=seatCLI("reply",long,"operator","Re: long talk","turn "+i);
+      if(turn.status!==0)throw Error("Turn "+i+" failed: "+turn.stderr);
+    }
     await page.goto(url+"/inboxes/operator/threads/"+long);
     const toggles=page.locator(".thread-message-toggle");
     await page.getByRole("button",{name:"Show 5 earlier messages"}).waitFor();
