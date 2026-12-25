@@ -11,13 +11,13 @@ verify:
 	@case "$$(uname -s)" in \
 	  Linux) $(MAKE) verify-go ;; \
 	  Darwin) $(MAKE) verify-web ;; \
-	  *) echo 'Use Linux ARM64 production-03/04 or ENG-UK for verification.' >&2; exit 2 ;; \
+	  *) echo 'Use Linux ARM64 tests-03/04 or ENG-UK for verification.' >&2; exit 2 ;; \
 	esac
 
 check-go-venue:
 	@case "$$(uname -s)/$$(uname -m)/$$(hostname -s)" in \
-	  Linux/aarch64/zeo-internal-production-03|Linux/aarch64/zeo-internal-production-04) ;; \
-	  *) echo 'Run Go verification on admitted Linux ARM64 production-03/04.' >&2; exit 2 ;; \
+	  Linux/aarch64/zeo-internal-tests-03|Linux/aarch64/zeo-internal-tests-04) ;; \
+	  *) echo 'Run Go verification on admitted Linux ARM64 tests-03/04.' >&2; exit 2 ;; \
 	esac
 
 check-web-venue:
