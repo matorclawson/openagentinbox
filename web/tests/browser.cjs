@@ -586,6 +586,17 @@ async function waitForFixture(url, instance, processError) {
       throw Error("mobile overflows");
     const mailboxes = page.getByRole("button", { name: "Mailboxes", exact: true });
     await mailboxes.click();
+    const drawer = await page.locator(".shell>aside").evaluate(el => {
+      const box = el.getBoundingClientRect();
+      return {position: getComputedStyle(el).position, height: box.height, width: box.width};
+    });
+    if (drawer.position !== "fixed" || drawer.height !== 844 || drawer.width >= 390) throw Error("Mobile menu is not a slide-over drawer");
+    await page.keyboard.press("Escape");
+    if (await mailboxes.getAttribute("aria-expanded") !== "false") throw Error("Escape did not close the drawer");
+    await mailboxes.click();
+    await page.mouse.click(370, 400);
+    if (await mailboxes.getAttribute("aria-expanded") !== "false") throw Error("The shade did not close the drawer");
+    await mailboxes.click();
     await page.locator(".account-footer summary").click();
     await page.getByRole("button", { name: "Sign out", exact: true }).click();
     await page.getByRole("button", { name: "Sign in", exact: true }).waitFor();

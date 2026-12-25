@@ -84,6 +84,25 @@ export default function Home() {
     [acc, accounts] = useState<Accounts | null>(null);
   const now = useMailClock();
   const [menu, setMenu] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!menu) return;
+    // The page behind the drawer is inert, so it must not stay open on a wide window.
+    const wide = window.matchMedia("(min-width: 768px)");
+    const widen = () => { if (wide.matches) setMenu(false); };
+    function escape(event: KeyboardEvent) {
+      if (event.key !== "Escape" || document.querySelector("dialog[open]")) return;
+      setMenu(false);
+      menuButton.current?.focus();
+    }
+    widen();
+    wide.addEventListener("change", widen);
+    window.addEventListener("keydown", escape);
+    return () => {
+      wide.removeEventListener("change", widen);
+      window.removeEventListener("keydown", escape);
+    };
+  }, [menu]);
   const [path, setPath] = useState("/");
   const [shareSeat, setShareSeat] = useState("");
   const [pathname,queryString=""]=path.split("?");
@@ -442,7 +461,7 @@ export default function Home() {
     <main className="shell">
       <aside className={menu?"expanded":""}>
         <a className="brand-home" href="/" onClick={follow} aria-label="OpenAgentInbox home"><Brand /></a>
-        <button className="mobile-menu" aria-expanded={menu} onClick={()=>setMenu(!menu)}><Menu size={17}/> Mailboxes</button>
+        <button className="mobile-menu" ref={menuButton} aria-expanded={menu} onClick={()=>setMenu(!menu)}><Menu size={17}/> Mailboxes</button>
         <WorkspaceSwitcher/>
         <h2 className="rail-label">Modules</h2>
         <nav aria-label="Main navigation">
@@ -460,7 +479,8 @@ export default function Home() {
             location.replace("/");
           })}/>
       </aside>
-      <section className="desk">
+      {menu && <div className="drawer-shade" aria-hidden="true" onClick={()=>setMenu(false)}/>}
+      <section className="desk" inert={menu}>
         <Topbar crumbs={crumbs} compose={folder === "compose" ? undefined : () => compose()}
           refresh={threadId ? refreshMail : undefined} busy={busy}/>
         <div className="canvas">

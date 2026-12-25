@@ -121,3 +121,22 @@ html[data-zeo-app] .gate .auth::before{display:none}
 /* An older dark rule would otherwise leave fields with a faint border. */
 html[data-zeo-app][data-zeo-theme=dark] :is(.desk,.gate) :is(input,select,textarea){border-color:var(--zeo-border-ink)}
 html[data-zeo-app][data-zeo-theme=dark] .desk .mail-tools form input{border-color:transparent}
+
+/* Below 768px the rail is a top bar, and its menu slides over the page. */
+html[data-zeo-app] .drawer-shade{display:none}
+@media(max-width:767px){
+  html[data-zeo-app] .shell{display:block}
+  html[data-zeo-app] .shell>aside{position:static;height:auto;display:flex;flex-direction:row;flex-wrap:wrap;align-items:center;gap:8px;overflow:visible;border-right:0;border-bottom:1.5px solid var(--zeo-rail-edge);padding:8px 12px}
+  html[data-zeo-app] .shell aside .brand-home{margin-right:auto}
+  html[data-zeo-app] .shell aside:not(.expanded)>:not(.brand-home):not(.mobile-menu){display:none}
+  html[data-zeo-app] .shell aside .mobile-menu{display:inline-flex;height:36px;background:var(--zeo-rail-active);color:var(--zeo-rail-ink);border:1px solid var(--zeo-rail-border)}
+  html[data-zeo-app] .shell>aside.expanded{position:fixed;inset:0 auto 0 0;z-index:20;width:min(300px,86vw);height:100dvh;flex-direction:column;flex-wrap:nowrap;align-items:stretch;overflow-y:auto;border-right:1.5px solid var(--zeo-rail-edge);border-bottom:0;animation:drawer-in .16s ease-out}
+  html[data-zeo-app] .shell aside.expanded>*{flex:none}
+  html[data-zeo-app] .shell aside.expanded .account-footer{margin-top:auto}
+  html[data-zeo-app] .shell aside :is(.rail-label,nav,.account-footer,.inbox-switcher,.workspace-switcher){width:100%;margin-left:0;margin-right:0}
+  html[data-zeo-app] .shell aside nav{display:grid}
+  html[data-zeo-app] .shell aside nav button{justify-content:flex-start}
+  html[data-zeo-app] .drawer-shade{display:block;position:fixed;inset:0;z-index:15;background:#0009}
+}
+@keyframes drawer-in{from{translate:-100% 0}}
+@media(prefers-reduced-motion:reduce){html[data-zeo-app] .shell>aside.expanded{animation:none}}
