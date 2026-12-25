@@ -104,3 +104,13 @@ html[data-zeo-app] .shell .mail-heading p{font:500 12px var(--font-mono);color:v
   html[data-zeo-app] .shell .desk>header.topbar button{height:36px;min-height:36px}
   html[data-zeo-app] .shell .desk>header.topbar button.square{width:36px}
 }
+
+/* Older brand rules are more specific than the shell rules above; restate these. */
+html[data-zeo-app] :is(.shell aside,.gate) .brand span.wordmark{color:inherit}
+html[data-zeo-app] :is(.shell aside,.gate) .brand span.emblem{color:var(--zeo-accent-ink)}
+html[data-zeo-app] :is(.shell aside,.gate) .brand .emblem svg{color:var(--zeo-accent-ink);width:17px;margin:0}
+html[data-zeo-app] .shell .desk>header.topbar button svg{color:inherit}
+html[data-zeo-app] .mail-tools form input{background:transparent;box-shadow:none}
+html[data-zeo-app] .desk .composer{padding:clamp(14px,3vw,24px)}
+html[data-zeo-app] .desk .composer.inline-composer{padding:16px clamp(12px,3vw,28px)}
+html[data-zeo-app] .gate .auth::before{display:none}
