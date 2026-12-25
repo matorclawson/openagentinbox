@@ -4,7 +4,7 @@ import {Fragment, useEffect, useState, type MouseEventHandler} from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {ChevronRight} from "lucide-react";
-import {Avatar, MailTime, Receipt, RecipientReceipts, mailTitle, type DeliveryReceipt, type Envelope} from "./mail-ui";
+import {Avatar, Receipt, RecipientReceipts, mailTitle, type DeliveryReceipt, type Envelope} from "./mail-ui";
 import {splitMail} from "./mail-text";
 
 type Message = Envelope & {body: string; audience?: string[]; receipts?: DeliveryReceipt[]; trust?: string; state?: string};
@@ -51,11 +51,10 @@ function Delivery({message, agents, operator}: AgentList & {message: Message}) {
   </details>;
 }
 
-function ConversationMessage({row, defaultOpen, anchored, now, agents, operator, follow}: AgentList & {
+function ConversationMessage({row, defaultOpen, anchored, agents, operator, follow}: AgentList & {
   row: Envelope;
   defaultOpen: boolean;
   anchored: boolean;
-  now: number;
   follow: MouseEventHandler<HTMLAnchorElement>;
 }) {
   const [expanded, setExpanded] = useState<boolean>();
@@ -80,12 +79,17 @@ function ConversationMessage({row, defaultOpen, anchored, now, agents, operator,
   const parsed = message && splitMail(message.body);
   const mail = parsed?.headers && parsed.body.trim() ? parsed.body : message?.body;
   const panel = "conversation-message-" + row.id;
+  const lead = splitMail(row.display ?? "").lead;
+  const stamp = new Date(row.sent_ms ?? row.at);
   return <article className={"thread-message" + (anchored ? " anchored" : "")}>
     <button type="button" className="thread-message-toggle" aria-expanded={open} aria-controls={panel}
       onClick={() => setExpanded(!open)}>
       <Avatar name={sender}/>
-      <span className="thread-message-sender"><b>{sender}</b><span>{mailTitle(row)}</span></span>
-      <MailTime value={row.sent_ms ?? row.at} now={now} label="Sent"/>
+      <span className="thread-message-sender"><b>{sender}</b><span>{mailTitle(row)}</span>
+        {!open && lead && lead !== mailTitle(row) && <span className="thread-preview">{lead}</span>}</span>
+      {/* The day heading above carries the date. */}
+      {Number.isFinite(+stamp) && <time dateTime={stamp.toISOString()} title={"Sent " + stamp.toLocaleString()}>
+        {stamp.toLocaleTimeString([], {hour: "numeric", minute: "2-digit"})}</time>}
       <ChevronRight size={16} aria-hidden="true"/>
     </button>
     <div className="thread-message-body" id={panel} hidden={!open}>
@@ -110,16 +114,22 @@ function ConversationMessage({row, defaultOpen, anchored, now, agents, operator,
 }
 
 const dateFormat = new Intl.DateTimeFormat(undefined, {dateStyle: "long"});
-export function Conversation({rows, anchor, now, agents, operator, follow}: AgentList & {
+export function Conversation({rows, anchor, agents, operator, follow}: AgentList & {
   rows: Envelope[];
   anchor: string;
-  now: number;
   follow: MouseEventHandler<HTMLAnchorElement>;
 }) {
+  const [all, setAll] = useState(false);
   let previous = "";
   const chronological = [...rows].reverse().sort((a, b) =>
     +new Date(a.sent_ms ?? a.at) - +new Date(b.sent_ms ?? b.at));
+  // A long thread keeps its first and latest messages in view and folds the middle.
+  const folded = new Set(all || chronological.length <= 8 ? []
+    : chronological.slice(1, -4).filter(row => !anchor || row.position !== anchor));
+  const firstFolded = folded.values().next().value;
   return <div className="conversation-messages">{chronological.map((row, index) => {
+    if (folded.has(row)) return row === firstFolded && <button key="folded" type="button" className="thread-folded"
+      onClick={() => setAll(true)}>Show {folded.size} earlier messages</button>;
     const stamp = new Date(row.sent_ms ?? row.at);
     const date = Number.isFinite(+stamp) ? dateFormat.format(stamp) : "Date unavailable";
     const divider = previous !== date;
@@ -128,7 +138,7 @@ export function Conversation({rows, anchor, now, agents, operator, follow}: Agen
     return <Fragment key={row.id}>
       {divider && <h2 className="post-day">{date}</h2>}
       <ConversationMessage row={row} defaultOpen={anchored || index === rows.length - 1} anchored={anchored}
-        now={now} agents={agents} operator={operator} follow={follow}/>
+        agents={agents} operator={operator} follow={follow}/>
     </Fragment>;
   })}</div>;
 }

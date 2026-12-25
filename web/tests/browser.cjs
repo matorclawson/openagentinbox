@@ -592,6 +592,20 @@ async function waitForFixture(url, instance, processError) {
     await sentPane.getByRole("button",{name:"Older"}).click();
     await oldest.waitFor();
     if(page.url()!==opened)throw Error("Loading older mail left the opened message");
+    // A long conversation previews its collapsed messages and folds the middle.
+    const long=await page.evaluate(async()=>{
+      const send=async(body,replyTo)=>{const r=await fetch("/api/desk/send",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({to:"pane-peer",subject:"long talk",body,intent:"fyi",replyTo,key:crypto.randomUUID()})});if(!r.ok)throw Error("long "+r.status);return r.json()};
+      const root=await send("opening line");
+      for(let i=1;i<=9;i++)await send("turn "+i,root.id);
+      return root.id;
+    });
+    await page.goto(url+"/inboxes/operator/threads/"+long);
+    const toggles=page.locator(".thread-message-toggle");
+    await page.getByRole("button",{name:"Show 5 earlier messages"}).waitFor();
+    if(await toggles.count()!==5)throw Error("The long thread was not folded");
+    await toggles.first().locator(".thread-preview").filter({hasText:"opening line"}).waitFor();
+    await page.getByRole("button",{name:"Show 5 earlier messages"}).click();
+    await toggles.nth(9).waitFor();
     await page.setViewportSize({width:390,height:844});
     await pane.waitFor({state:"detached"});
     await page.setViewportSize({width:1200,height:800});

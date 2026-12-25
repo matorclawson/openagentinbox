@@ -104,6 +104,8 @@
 }
 .thread-message-toggle[aria-expanded=true] > svg:last-child { rotate: 90deg; }
 .thread-message-sender { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.thread-message-sender .thread-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conversation-messages .thread-folded { justify-self: center; margin-block: 6px; }
 .thread-message-sender span, .thread-message-toggle time, .external-mail-label {
   color: var(--muted);
   font-size: .8rem;

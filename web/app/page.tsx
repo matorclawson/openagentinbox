@@ -444,7 +444,7 @@ export default function Home() {
                 </nav>}
                 {(term||requests||(!threadId && before)) && <div className="results-line" role="status">{term?"Matches for “"+term+"”":requests?"Open requests":"Older conversations"} · {rows.length} on this page</div>}
                 {threadId && !term
-                  ? <Conversation key={path} rows={rows} anchor={anchor} now={now} agents={activeAgents} operator={composerProps.operator} follow={follow}/>
+                  ? <Conversation key={path} rows={rows} anchor={anchor} agents={activeAgents} operator={composerProps.operator} follow={follow}/>
                   : <div className={!threadId && compact ? "compact-list" : ""}>
                       <MailList rows={rows} box={box} sent={folder==="sent"} inThread={!!threadId} query={term} now={now} follow={follow}/>
                     </div>}
