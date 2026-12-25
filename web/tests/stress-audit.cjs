@@ -15,7 +15,8 @@ const {setTimeout: delay} = require("node:timers/promises");
   const report = {timings: {}, shifts: [], overflow: [], wrapped: [], contrast: [], errors: []};
   try {
     for (let i = 0; !(await fetch(url + "/api/health").catch(() => null))?.ok; i++) { if (i > 100) throw Error("no daemon"); await delay(100); }
-    browser = await chromium.launch({executablePath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"});
+    const chrome = process.env.CHROME_PATH || "/Applications/Google Chrome.app";
+    browser = await chromium.launch({executablePath: chrome.endsWith(".app") ? chrome + "/Contents/MacOS/Google Chrome" : chrome});
     const context = await browser.newContext({viewport: {width: 1440, height: 900}});
     const page = await context.newPage();
     page.setDefaultTimeout(20000);
@@ -28,7 +29,7 @@ const {setTimeout: delay} = require("node:timers/promises");
     const settle = async () => { await page.waitForLoadState("networkidle").catch(() => {}); await delay(300); };
     // Time until the page's own content is on screen, then let late data arrive before shooting.
     const go = async (route, ready = ".topbar") => { const from = Date.now(); await page.goto(url + route); await page.locator(ready.startsWith("main ") ? ready + ":visible" : ready).first().waitFor(); const ms = Date.now() - from; await settle(); return ms; };
-    const ready = {inbox: ".post-row", "needs-reply": ".post-row", sent: ".post-row", "thread-40": ".thread-message", message: ".letter-body", compose: "main textarea",
+    const ready = {inbox: ".post-row", "needs-reply": ".post-row", sent: ".post-row", "thread-40": ".thread-message", message: ".letter-body", attachment: ".letter-body", compose: "main textarea",
       seats: "tbody tr", enrollment: "main textarea", "seat-settings": "main select", settings: "main input[type=radio]", about: "main h2", mail: "main input", activity: ".requests-table tbody tr"};
     // A button broken into one letter a line is taller than it is wide; so is nothing else with words.
     const wrapped = () => page.evaluate(() => [...document.querySelectorAll("button")].filter(b => b.checkVisibility() && b.textContent.trim().length > 3 && b.offsetHeight > b.offsetWidth).map(b => b.textContent.trim()));
@@ -50,7 +51,7 @@ const {setTimeout: delay} = require("node:timers/promises");
     });
     const thread = "/inboxes/operator/threads/" + receipt.ids.longThread;
     const routes = [["inbox", "/inboxes/operator"], ["needs-reply", "/inboxes/operator?view=requests"], ["sent", "/inboxes/operator/sent"],
-      ["thread-40", thread], ["message", "/messages/" + receipt.ids.siblings[0]], ["compose", "/compose"], ["seats", "/agents"],
+      ["thread-40", thread], ["message", "/messages/" + receipt.ids.siblings[0]], ["attachment", "/messages/" + receipt.ids.attachments[1]], ["compose", "/compose"], ["seats", "/agents"],
       ["enrollment", "/agents?tab=add"], ["seat-settings", "/agents?tab=settings"], ["settings", "/settings"], ["about", "/settings?tab=about"],
       ["mail", "/settings?tab=mail"], ["activity", "/activity"]];
     for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]]) for (const scheme of ["light", "dark"]) {
@@ -72,16 +73,16 @@ const {setTimeout: delay} = require("node:timers/promises");
     // Sibling transitions: the rail and the content column must not move.
     const boxes = () => page.evaluate(() => Object.fromEntries([["rail", ".shell>aside"], ["topbar", ".topbar"], ["column", ".post-list, .letter, article, .card, main>section"]]
       .map(([key, selector]) => { const e = document.querySelector(selector); if (!e) return [key, null]; const b = e.getBoundingClientRect(); return [key, [Math.round(b.x * 10) / 10, Math.round(b.width * 10) / 10]]; })));
-    await page.emulateMedia({colorScheme: "light"});
-    for (const [width, height] of [[1440, 900], [1024, 768]]) {
+    for (const scheme of ["light", "dark"]) for (const [width, height] of [[1440, 900], [1024, 768]]) {
+      await page.emulateMedia({colorScheme: scheme});
       await page.setViewportSize({width, height});
-      for (const [group, list] of [["messages", receipt.ids.siblings.map(id => "/messages/" + id)],
+      for (const [group, list] of [["messages", [...receipt.ids.siblings, ...receipt.ids.attachments].map(id => "/messages/" + id)],
         ["seat tabs", ["/agents", "/agents?tab=add", "/agents?tab=settings"]], ["settings tabs", ["/settings", "/settings?tab=about", "/settings?tab=mail"]],
         ["mailboxes", ["/inboxes/operator", "/inboxes/operator/sent", "/inboxes/qa"]]]) {
         const seen = [];
         for (const route of list) { await go(route); seen.push({route, ...(await boxes())}); }
         const moved = key => Math.max(...[0, 1].map(i => Math.max(...seen.map(s => s[key]?.[i] ?? 0)) - Math.min(...seen.map(s => s[key]?.[i] ?? 0))));
-        report.shifts.push({group, width, rail: moved("rail"), topbar: moved("topbar"), column: moved("column"), seen});
+        report.shifts.push({group, width, scheme, rail: moved("rail"), topbar: moved("topbar"), column: moved("column"), seen});
       }
     }
     await page.setViewportSize({width: 1440, height: 900});
@@ -113,5 +114,8 @@ const {setTimeout: delay} = require("node:timers/promises");
     fs.writeFileSync(path.join(out, "report.json"), JSON.stringify(report, null, 1));
     await browser?.close(); server.kill("SIGTERM");
   }
-  console.log(JSON.stringify({timings: report.timings, shifts: report.shifts.map(({seen, ...s}) => s), overflow: report.overflow, wrapped: report.wrapped, contrast: report.contrast, errors: report.errors}));
+  // Sibling views share one shell: any movement fails the audit, after the report is written.
+  const moved = report.shifts.filter(s => s.rail || s.topbar || s.column);
+  if (moved.length) process.exitCode = 1;
+  console.log(JSON.stringify({moved: moved.map(({seen, ...s}) => s), timings: report.timings, shifts: report.shifts.map(({seen, ...s}) => s), overflow: report.overflow, wrapped: report.wrapped, contrast: report.contrast, errors: report.errors}));
 })().catch(e => { console.error(e); process.exit(1); });

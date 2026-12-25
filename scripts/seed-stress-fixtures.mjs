@@ -5,9 +5,11 @@
 // Running it again resets the workspace. It only ever removes a directory it created itself.
 // Content is deterministic. Times are relative to the run, so overdue and stale states stay true.
 // Everything goes through the HTTP API, except ageing mail and listener checks in the stopped database.
+// Only external mail can carry an attachment. While seeding, the daemon gets an .invalid domain and a relay on
+// a closed loopback port, so nothing leaves the machine; a served demo has no email configured.
 import {spawn} from "node:child_process";
 import {randomBytes} from "node:crypto";
-import {existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync} from "node:fs";
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from "node:fs";
 import {dirname, join, resolve} from "node:path";
 import {DatabaseSync} from "node:sqlite";
 import {setTimeout as delay} from "node:timers/promises";
@@ -66,8 +68,8 @@ for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => {
   if (!serving) server.once("close", end);
   server.kill("SIGTERM");
 });
-async function start() {
-  server = spawn(resolve(daemon), ["serve"], {env: {PATH: "/usr/bin:/bin", HOME: dir, TMPDIR: dir, INBOX_DATA: dir,
+async function start(email = {}) {
+  server = spawn(resolve(daemon), ["serve"], {env: {...email, PATH: "/usr/bin:/bin", HOME: dir, TMPDIR: dir, INBOX_DATA: dir,
     INBOX_LISTEN: "127.0.0.1", INBOX_ORIGIN: url, INBOX_PORT: String(port), INBOX_UI: resolve(import.meta.dirname, "../web/out")},
     stdio: ["ignore", "ignore", "inherit"]});
   for (let i = 0; !(await fetch(url + "/api/health").catch(() => null))?.ok; i++) {
@@ -89,7 +91,11 @@ async function call(path, body, token) {
 }
 
 const started = Date.now();
-await start();
+// A socket path has a short limit, so it does not live in the data directory.
+const mailDir = mkdtempSync("/tmp/oai-lmtp-");
+process.on("exit", () => rmSync(mailDir, {recursive: true, force: true}));
+await start({INBOX_EMAIL_DOMAIN: "fixture.invalid", INBOX_EMAIL_SOCKET: join(mailDir, "s"),
+  INBOX_EMAIL_RELAY: "127.0.0.1:1", INBOX_EMAIL_SENDERS: "operator"});
 try {
   await call("/api/setup", {...owner, code: readFileSync(join(dir, "setup-code"), "utf8")});
   const operator = "operator", token = {};
@@ -113,6 +119,14 @@ try {
       last = id;
       sent.push({id, from, to, intent, thread: t});
     }
+  }
+  // Outbound mail with attachments: a short name, a long one with diacritics, and the largest size taken.
+  const files = [["a.txt", 5], ["Prüfbericht-Münster-" + "quarterly-reconciliation-".repeat(3) + "2026.pdf", 4096], ["trace.log", 96 << 10]];
+  const attached = [];
+  for (const [i, [fileName, size]] of files.entries()) {
+    const {id} = await send(operator, {to: "auditor-" + (i + 1) + "@example.invalid", subject: "Attachment " + (i + 1) + ": " + fileName,
+      body: "The file is attached.", replyTo: "", intent: "fyi", key: uuid(++key), fileName, fileData: Buffer.alloc(size, 97).toString("base64")});
+    attached.push(id);
   }
   // Recipients open most mail; the newest stay unread. Some requests move on.
   let opened = 0, moved = 0;
@@ -168,9 +182,9 @@ try {
   const receipt = {command: "node scripts/seed-stress-fixtures.mjs", database: file, seconds: Math.round((Date.now() - started) / 100) / 10,
     messages: count("SELECT count(*) n FROM messages"), deliveries: count("SELECT count(*) n FROM deliveries"),
     threads: sizes.length, longestThread: Math.max(...sizes), seats: seats.length, revoked: revoked.length, opened, requestsMoved: moved,
-    openRequests: open.length, overdue: Math.floor(open.length / 2), enrollmentsWaiting: enrollments, attachments: 0};
+    openRequests: open.length, overdue: Math.floor(open.length / 2), enrollmentsWaiting: enrollments, attachments: attached.length};
   db.close();
-  writeFileSync(join(dir, "fixture-receipt.json"), JSON.stringify({...receipt, owner, ids: {longThread: sent.find(v => v.thread === 1).id, siblings: sent.filter(v => v.to === operator).slice(-4).map(v => v.id)}}, null, 1));
+  writeFileSync(join(dir, "fixture-receipt.json"), JSON.stringify({...receipt, owner, ids: {attachments: attached, longThread: sent.find(v => v.thread === 1).id, siblings: sent.filter(v => v.to === operator).slice(-4).map(v => v.id)}}, null, 1));
   console.log(JSON.stringify(receipt));
   if (demo) {
     await start();
