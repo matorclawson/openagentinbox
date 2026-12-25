@@ -573,7 +573,7 @@ body :is(code,kbd,samp),.envelope-fields pre,.reader .reference code{font-family
 .agent-table tbody th{font-weight:600;overflow-wrap:anywhere}
 .agent-table td:last-child{text-align:right}
 .shell .desk .agent-table button{padding:3px 10px;font-size:13px;min-height:0;white-space:nowrap}
-.agent-table .state-listening{color:var(--zeo-accent);font-weight:600}
+.agent-table .state-listening{color:var(--zeo-ok-ink);font-weight:600}
 .agent-table .state-revoked{color:var(--zeo-err-ink)}
 .visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 @media(max-width:560px){.agent-table th,.agent-table td{padding:5px 4px;font-size:12px}.agent-table thead th:nth-child(3),.agent-table td:nth-child(3),.agent-table thead th:nth-child(4),.agent-table td:nth-child(4),.agent-table thead th:nth-child(5),.agent-table td:nth-child(5){display:none}}
