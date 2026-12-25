@@ -200,6 +200,7 @@
 .settings-tabs a[aria-current]{font-weight:650}
 .settings-page .overview{max-width:none}
 .settings-page .overview-head h1{margin-bottom:0}
+.mail-setup summary h2{display:inline;margin:0}
 .mail-setup .mail-sender-toggle{display:flex;align-items:center;gap:8px}
 .mail-sender-toggle input[type=checkbox]{width:16px;height:16px;flex:none;margin:0;accent-color:var(--color-secondary)}
 .requests-toolbar,.request-actions,.requests-panel .requests-pagination{display:flex;align-items:end;flex-wrap:wrap;gap:8px}
