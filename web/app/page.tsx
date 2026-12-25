@@ -110,7 +110,7 @@ export default function Home() {
   const [shareSeat, setShareSeat] = useState("");
   const [pathname,queryString=""]=path.split("?");
   const params=new URLSearchParams(queryString);
-  const term=params.get("q")??"", requests=params.get("view")==="requests", before=params.get("before")??"";
+  const term=params.get("q")??"", view=params.get("view")??"", requests=view==="requests", before=params.get("before")??"";
   const [compact,setCompact]=useState(true);
   useEffect(()=>{try{setCompact(localStorage.getItem("inbox-density")!=="comfortable")}catch{}},[]);
   function toggleDensity(){setCompact(!compact);try{localStorage.setItem("inbox-density",compact?"comfortable":"compact")}catch{}}
@@ -123,10 +123,10 @@ export default function Home() {
   const timeWindow=!term && !anchor && !number && /^\d+$/.test(start)
     && ["hour","band","day","week","month","calendar-month"].includes(zoom);
   const [threadInfo,setThreadInfo]=useState({key:"",newer:"",title:"",received:0,sent:0});
-  function browse(query:string,pending:boolean,page="",direction="before"){
+  function browse(query:string,shown:string,page="",direction="before"){
     const params=new URLSearchParams();
     if(query)params.set("q",query);
-    if(pending)params.set("view","requests");
+    if(shown)params.set("view",shown);
     if(page)params.set(direction,page);
     if (threadId && timeWindow && !query && page) {
       params.set("zoom",zoom);
@@ -193,7 +193,7 @@ export default function Home() {
     const q = new URLSearchParams({
       box,
       folder,
-      q:term,view:requests?"requests":"",before,after,atSeq:anchor,number,
+      q:term,view,before,after,atSeq:anchor,number,
     });
     if (threadId && timeWindow) {
       q.set("zoom",zoom);
@@ -226,7 +226,7 @@ export default function Home() {
   useEffect(()=>{
     if(threadId||before||messageId||!newest||!s?.name||(folder!=="inbox"&&folder!=="sent"))return;
     const stamp=generation.current;
-    const q=new URLSearchParams({box,folder,q:term,view:requests?"requests":""});
+    const q=new URLSearchParams({box,folder,q:term,view});
     let cancelled=false;
     void api("desk/threads"+(threadId?"/"+threadId:"")+"?"+q).then(data=>{
       if(cancelled||stamp!==generation.current)return;
@@ -447,10 +447,10 @@ export default function Home() {
   function mailRows(){return <>
                 {threadId && (cursor||threadInfo.newer) && <nav className="thread-nav" aria-label="Messages in this window">
                   <span>{term?"Search results":"Conversation pages"}</span>
-                  <span className="thread-steps"><button disabled={!cursor||busy} onClick={()=>browse(term,false,cursor!)}>← Older</button>
-                  <button disabled={!threadInfo.newer||busy} onClick={()=>browse(term,false,threadInfo.newer,"after")}>Newer →</button></span>
+                  <span className="thread-steps"><button disabled={!cursor||busy} onClick={()=>browse(term,"",cursor!)}>← Older</button>
+                  <button disabled={!threadInfo.newer||busy} onClick={()=>browse(term,"",threadInfo.newer,"after")}>Newer →</button></span>
                 </nav>}
-                {(term||requests||(!threadId && before)) && <div className="results-line" role="status">{term?"Matches for “"+term+"”":requests?"Open requests":"Older conversations"} · {rows.length} on this page</div>}
+                {(term||view||(!threadId && before)) && <div className="results-line" role="status">{term?"Matches for “"+term+"”":requests?"Open requests":view==="system"?"System notices":"Older conversations"} · {rows.length} on this page</div>}
                 {threadId && !term
                   ? <Conversation key={path} rows={rows} anchor={anchor} agents={activeAgents} operator={composerProps.operator} follow={follow}/>
                   : <div className={!threadId && compact ? "compact-list" : ""}>
@@ -466,8 +466,8 @@ export default function Home() {
                 {!rows.length && (
                   <div className="empty">
                     <Mator pose="searching"/>
-                    <h2>{busy ? "Loading messages…" : term ? "No matching messages" : timeWindow && threadId ? "No messages in this period" : requests ? "No requests awaiting a reply" : "No messages yet"}</h2>
-                    {!busy && !term && !requests && !agentNames.length && (
+                    <h2>{busy ? "Loading messages…" : term ? "No matching messages" : timeWindow && threadId ? "No messages in this period" : requests ? "No requests awaiting a reply" : view==="system" ? "No system notices" : "No messages yet"}</h2>
+                    {!busy && !term && !view && !agentNames.length && (
                       <button onClick={() => navigate("/agents?tab=add")}>
                         Add your first agent
                       </button>
@@ -605,13 +605,13 @@ export default function Home() {
                 <button aria-label="Refresh messages" disabled={busy} onClick={refreshMail}><RefreshCw size={16}/></button>
               </div>}
               <div className="mail-panel">
-                <MailTools thread={!!threadId} query={term} requests={requests} sent={folder==="sent"} compact={compact} toggle={toggleDensity} apply={browse}/>
+                <MailTools thread={!!threadId} query={term} view={view} sent={folder==="sent"} compact={compact} toggle={toggleDensity} apply={browse}/>
                 {mailRows()}
-                {!threadId && before && <button onClick={()=>browse(term,requests)}>Back to newest</button>}
+                {!threadId && before && <button onClick={()=>browse(term,view)}>Back to newest</button>}
                 {!threadId && cursor && (
                   <button
                     disabled={busy}
-                    onClick={() => browse(term,requests,cursor)}
+                    onClick={() => browse(term,view,cursor)}
                   >
                     Load older messages
                   </button>

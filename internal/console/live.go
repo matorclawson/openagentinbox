@@ -190,7 +190,7 @@ func (s *server) workspace(_ http.ResponseWriter, r *http.Request) (any, error) 
 		"clients": "SELECT id,label,deadline,coalesce(paired_at,0),(SELECT count(*) FROM roster WHERE host=paired_cli.id AND expires>?1) FROM paired_cli WHERE paired_at IS NOT NULL OR deadline>?1 ORDER BY rowid DESC",
 		"pending": "SELECT e.name,e.code,e.expires,e.peer,coalesce(r.machine,''),coalesce(c.label,'') FROM enrollments e LEFT JOIN enrollment_requesters r ON r.code=e.code LEFT JOIN paired_cli c ON c.id=r.paired AND c.paired_at IS NOT NULL WHERE e.expires>?1 ORDER BY e.expires,e.code",
 		"agents":  agentListQuery,
-		"inboxes": `WITH unread AS (` + unreadMailQuery + `)
+		"inboxes": `WITH unread AS (` + consoleUnreadQuery + `)
 			SELECT a.address,CASE WHEN z.box IS NOT NULL THEN 'archived' WHEN g.key IS NULL THEN 'inactive' ELSE 'active' END,
 				coalesce(u.n,0),
 				max(coalesce((SELECT m.created_at FROM messages m WHERE m.sender=g.name ORDER BY m.seq DESC LIMIT 1),0),
