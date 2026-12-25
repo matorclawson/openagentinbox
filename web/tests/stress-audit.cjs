@@ -84,8 +84,8 @@ const {setTimeout: delay} = require("node:timers/promises");
     for (const scheme of ["light", "dark"]) for (const [width, height] of [[1440, 900], [1024, 768]]) {
       await page.emulateMedia({colorScheme: scheme});
       await page.setViewportSize({width, height});
-      for (const [group, list] of [["messages", [...receipt.ids.siblings, ...receipt.ids.attachments].map(id => "/messages/" + id)],
-        ["seat tabs", ["/agents", "/agents?tab=add", ...(seatSettings ? ["/agents?tab=settings"] : [])]], ["settings tabs", ["/settings", "/settings?tab=about", "/settings?tab=mail"]],
+      // Message addresses have no links between them; clicks to messages are the "opened from Inbox" group below.
+      for (const [group, list] of [["seat tabs", ["/agents", "/agents?tab=add", ...(seatSettings ? ["/agents?tab=settings"] : [])]], ["settings tabs", ["/settings", "/settings?tab=about", "/settings?tab=mail"]],
         ["mailboxes", ["/inboxes/operator", "/inboxes/qa", "/inboxes/operator", "/inboxes/operator/sent"]]]) {
         const seen = [];
         // Arrive the way a person does: load the first screen, then click to each sibling.
@@ -212,8 +212,9 @@ const {setTimeout: delay} = require("node:timers/promises");
     fs.writeFileSync(path.join(out, "report.json"), JSON.stringify(report, null, 1));
     await browser?.close(); server.kill("SIGTERM");
   }
-  // Sibling views share one shell: any movement fails the audit, after the report is written.
+  // Sibling views share one shell: any movement fails the audit, and so does a transition that could not be
+  // clicked, after the report is written.
   const moved = report.shifts.filter(s => s.rail || s.topbar || s.column);
-  if (moved.length) process.exitCode = 1;
+  if (moved.length || report.unclicked.length) process.exitCode = 1;
   console.log(JSON.stringify({moved: moved.map(({seen, ...s}) => s), timings: report.timings, shifts: report.shifts.map(({seen, ...s}) => s), overflow: report.overflow, wrapped: report.wrapped, contrast: report.contrast, errors: report.errors, unclicked: report.unclicked}));
 })().catch(e => { console.error(e); process.exit(1); });
