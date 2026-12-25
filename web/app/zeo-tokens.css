@@ -24,10 +24,10 @@ html[data-zeo-theme="light"] {
   --zeo-inset: #e5e1d6;         /* Recessed well / table header / hover */
   --zeo-popover: #ffffff;       /* Menus, dialogs, command palette */
 
-  /* ── Borders (Strict Hierarchy: Hairline for containers, Ink for controls) ─ */
-  --zeo-border-hair: #c9c3b4;   /* Calm container & divider hairline */
-  --zeo-border-ink: #141413;    /* Interactive switches, inputs, active focus */
-  --zeo-border-card: 1px solid var(--zeo-border-hair);
+  /* ── Borders (Direction B + Option D1: Ink/Chalk frames & offsets on cards/switches, hairlines strictly for inner dividers) ─ */
+  --zeo-border-hair: #c9c3b4;   /* Inner table/row divider inside a framed card */
+  --zeo-border-ink: #141413;    /* Outer card frames, switches, inputs, selected rows */
+  --zeo-border-card: 1.5px solid var(--zeo-border-ink);
   --zeo-border-control: 1.5px solid var(--zeo-border-ink);
 
   /* ── Ink & Typography Color ──────────────────────────────────────────────── */
