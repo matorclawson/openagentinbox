@@ -1,21 +1,31 @@
 // Seeds a disposable daemon with the ADR-002 stress profile: 45 seats, 250 threads and 1,000+ messages.
 // Usage: node scripts/seed-stress-fixtures.mjs DAEMON NEW-DATA-DIR
+//        node scripts/seed-stress-fixtures.mjs DAEMON DEMO-DIR --demo-user
+// --demo-user seeds the same content into a demo workspace and serves it on loopback until interrupted.
+// Running it again resets the workspace. It only ever removes a directory it created itself.
 // Content is deterministic. Times are relative to the run, so overdue and stale states stay true.
 // Everything goes through the HTTP API, except ageing mail and listener checks in the stopped database.
 import {spawn} from "node:child_process";
-import {existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync} from "node:fs";
+import {randomBytes} from "node:crypto";
+import {existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync} from "node:fs";
 import {join, resolve} from "node:path";
 import {DatabaseSync} from "node:sqlite";
 import {setTimeout as delay} from "node:timers/promises";
 
-const [daemon, target] = process.argv.slice(2);
-if (!daemon || !target) throw Error("Usage: seed-stress-fixtures.mjs DAEMON NEW-DATA-DIR");
-const dir = resolve(target);
-if (existsSync(dir)) throw Error("The data directory must not exist: " + dir);
+const args = process.argv.slice(2), demo = args.includes("--demo-user");
+const [daemon, target] = args.filter(v => v !== "--demo-user");
+if (!daemon || !target) throw Error("Usage: seed-stress-fixtures.mjs DAEMON NEW-DATA-DIR [--demo-user]");
+const dir = resolve(target), marker = join(dir, ".demo-workspace");
+const owner = demo ? {username: "demo", password: randomBytes(12).toString("base64url")} : {username: "stress", password: "disposable-stress-only"};
+const port = demo ? Number(process.env.DEMO_PORT || 18787) : 21000 + (process.pid % 20000), url = "http://127.0.0.1:" + port;
+// A demo that is still being served must not be reset underneath its daemon.
+if (demo && await fetch(url + "/api/health").catch(() => null)) throw Error("Something is already serving " + url + ". Stop it or set DEMO_PORT.");
+if (existsSync(dir)) {
+  if (!demo || !existsSync(marker)) throw Error("The data directory must not exist: " + dir);
+  rmSync(dir, {recursive: true});
+}
 mkdirSync(dir, {recursive: true, mode: 0o700});
-
-export const owner = {username: "stress", password: "disposable-stress-only"};
-const port = 21000 + (process.pid % 20000), url = "http://127.0.0.1:" + port;
+if (demo) writeFileSync(marker, "Created by seed-stress-fixtures.mjs --demo-user. A reset removes this directory.\n");
 let state = 2463534242;
 const random = n => { state ^= state << 13; state >>>= 0; state ^= state >>> 17; state ^= state << 5; state >>>= 0; return state % n; };
 const pick = list => list[random(list.length)];
@@ -46,7 +56,8 @@ async function start() {
     await delay(100);
   }
 }
-async function stop() { const done = new Promise(r => server.once("close", r)); server.kill("SIGTERM"); await done; }
+const running = () => server.exitCode === null && server.signalCode === null;
+async function stop() { if (!running()) return; const done = new Promise(r => server.once("close", r)); server.kill("SIGTERM"); await done; }
 async function call(path, body, token) {
   const headers = token ? {Authorization: "Bearer " + token} : {Origin: url, Cookie: cookie};
   if (body) headers["Content-Type"] = "application/json";
@@ -142,6 +153,12 @@ try {
   db.close();
   writeFileSync(join(dir, "fixture-receipt.json"), JSON.stringify({...receipt, owner, ids: {longThread: sent.find(v => v.thread === 1).id, siblings: sent.filter(v => v.to === operator).slice(-4).map(v => v.id)}}, null, 1));
   console.log(JSON.stringify(receipt));
+  if (demo) {
+    await start();
+    console.log("\nDemo workspace: " + url + "\nUsername: " + owner.username + "\nPassword: " + owner.password + "\nPress Ctrl+C to stop. Run again to reset.");
+    for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => server.kill("SIGTERM"));
+    if (running()) await new Promise(r => server.once("close", r));
+  }
 } finally {
-  if (server.exitCode === null && server.signalCode === null) await stop();
+  await stop();
 }

@@ -55,6 +55,14 @@ verify-web: check-web-venue
 	cd web && env -i PATH="$$PATH" CHROME_PATH="$$CHROME_PATH" INBOX_SCREENSHOT_DIR="$$INBOX_SCREENSHOT_DIR" TMPDIR="$$TMPDIR" \
 	  node tests/requests-browser.cjs "$(CURDIR)/build/openagentinboxd"
 
+# A populated sample workspace on loopback, for evaluators. Running it again resets it.
+.PHONY: demo
+demo:
+	mkdir -p build
+	go build -o build/openagentinboxd ./cmd/openagentinboxd
+	cd web && npm ci --include=dev && npm run build
+	node scripts/seed-stress-fixtures.mjs build/openagentinboxd build/demo --demo-user
+
 # contracts/v1: black-box client cases as data. A second implementation joins with another --client.
 conformance:
 	mkdir -p build/conformance
