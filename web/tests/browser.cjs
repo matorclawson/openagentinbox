@@ -123,6 +123,12 @@ async function waitForFixture(url, instance, processError) {
     await page.getByText("Installed server version", {exact: true}).waitFor();
     await settingsNav.getByRole("link", {name: "Mail & Domains"}).click();
     await page.getByRole("heading", {name: /Choose where your agents receive email/}).waitFor();
+    await page.route("**/api/desk/email/aliases", route => route.fulfill({status: 503, contentType: "application/json", body: JSON.stringify({error: "refused for the test"})}));
+    const aliasForm = page.locator("form").filter({hasText: "Additional name"});
+    await aliasForm.getByLabel("Additional name").fill("customer-support");
+    await aliasForm.getByRole("button", {name: "Add alias"}).click();
+    await aliasForm.getByRole("alert").filter({hasText: "refused for the test"}).waitFor();
+    await page.unroute("**/api/desk/email/aliases");
     const home = page.getByRole("link", {name: "OpenAgentInbox home"});
     if (await home.getAttribute("href") !== "/") throw Error("Brand link does not point home");
     await home.click();
@@ -506,7 +512,7 @@ async function waitForFixture(url, instance, processError) {
     await page.route("**/api/desk/agents",route=>route.request().postDataJSON().name==="half-b"?route.fulfill({status:500,json:{error:"refused for the test"}}):route.continue());
     await page.getByLabel("Agent names",{exact:true}).fill("half-a half-b");
     await page.getByRole("button",{name:"Add 2 agents",exact:true}).click();
-    await page.getByText("half-b: refused for the test (1 agent before it created)",{exact:true}).waitFor();
+    await page.getByText("half-b: refused for the test. Created before it: half-a. The rest are still in the box.",{exact:true}).waitFor();
     const halfToken=(await page.getByLabel("Token for half-a",{exact:true}).textContent()).trim();
     await page.unroute("**/api/desk/agents");
     await page.getByRole("button",{name:"Add agent",exact:true}).click();

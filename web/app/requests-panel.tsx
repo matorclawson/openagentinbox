@@ -31,6 +31,7 @@ export function RequestsPanel({cursor, open, stale, batch}: {
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [failedRow, setFailedRow] = useState("");
   const [loadError, setLoadError] = useState("");
   const [confirm, setConfirm] = useState<"stale" | string[] | null>(null);
   const [seat, setSeat] = useState("");
@@ -77,11 +78,14 @@ export function RequestsPanel({cursor, open, stale, batch}: {
   async function act(path: string, body: object) {
     setBusy(true);
     setError("");
+    setFailedRow("");
     try {
       await post(path, body);
       setRefresh(value => value + 1);
     } catch (error) {
       setError((error as Error).message);
+      const {seat, ids} = body as {seat?: string; ids?: string[]};
+      if (ids?.length === 1) setFailedRow(seat + "/" + ids[0]);
     } finally {
       setBusy(false);
       setConfirm(null);
@@ -113,7 +117,7 @@ export function RequestsPanel({cursor, open, stale, batch}: {
           : act("close-request", {seat, ids: confirm, action: "expire"}))}>Confirm</button>{" "}
       <button disabled={busy} onClick={() => setConfirm(null)}>Cancel</button>
     </div>}
-    {error && <p role="alert">{error}</p>}
+    {error && !visible.some(row => row[1] + "/" + row[0] === failedRow) && <p role="alert" className="error">{error}. Nothing was closed; try again.</p>}
     {loadError && <p role="alert">{loadError} <button onClick={() => setRefresh(value => value + 1)}>Retry</button></p>}
     {!current ? (!loadError && <p>Loading overdue requests…</p>) :
       visible.length === 0 ? <p>{seat ? "No overdue requests for this inbox." : "No overdue requests."}</p> :
@@ -121,9 +125,10 @@ export function RequestsPanel({cursor, open, stale, batch}: {
         <table>
           <thead><tr><th scope="col">Request</th><th scope="col">Inbox</th><th scope="col">Status</th><th scope="col">Due</th><th scope="col">Age</th><th scope="col">Actions</th></tr></thead>
           <tbody>{visible.map(([id, mailbox, due, state, subject, created]) => <tr key={mailbox + "/" + id}>
-            <td><a href={"/messages/" + encodeURIComponent(id)}>{subject || id}</a></td>
-            <td>{mailbox}</td><td>{state}</td><td><time dateTime={new Date(due).toISOString()}>{new Date(due).toLocaleDateString()}</time></td><td>{age(created)}</td>
-            <td><div className="request-actions">{(["resolve", "expire"] as const).map(action => {
+            <td data-label="Request"><a href={"/messages/" + encodeURIComponent(id)}>{subject || id}</a>
+              {failedRow === mailbox + "/" + id && error && <p role="alert" className="error">{error}. Still open; try again.</p>}</td>
+            <td data-label="Inbox">{mailbox}</td><td data-label="Status">{state}</td><td data-label="Due"><time dateTime={new Date(due).toISOString()}>{new Date(due).toLocaleDateString()}</time></td><td data-label="Age">{age(created)}</td>
+            <td data-label="Actions"><div className="request-actions">{(["resolve", "expire"] as const).map(action => {
               const label = action === "resolve" ? "Resolve" : "Expire";
               return <button key={action} aria-label={label + " " + (subject || id)} disabled={busy || !!confirm}
                 onClick={() => void act("close-request", {seat: mailbox, ids: [id], action})}>{label}</button>;

@@ -140,3 +140,13 @@ html[data-zeo-app] .drawer-shade{display:none}
 }
 @keyframes drawer-in{from{translate:-100% 0}}
 @media(prefers-reduced-motion:reduce){html[data-zeo-app] .shell>aside.expanded{animation:none}}
+
+/* On a phone each overdue request is a block, so nothing hides off to the side. */
+@media(max-width:560px){
+  html[data-zeo-app] .requests-table :is(table,tbody,tr,td){display:block;width:100%}
+  html[data-zeo-app] .requests-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  html[data-zeo-app] .requests-table tr{border-bottom:1.5px solid var(--zeo-border-ink);padding:8px 0}
+  html[data-zeo-app] .requests-table td{display:flex;flex-wrap:wrap;gap:8px;padding:3px 0;border:0;white-space:normal}
+  html[data-zeo-app] .requests-table td::before{content:attr(data-label);flex:none;width:64px;font:500 11px var(--font-mono);color:var(--zeo-ink-2)}
+  html[data-zeo-app] .requests-table td>.error{flex-basis:100%;margin:4px 0}
+}
