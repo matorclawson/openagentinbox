@@ -118,3 +118,6 @@ html[data-zeo-app] .gate .auth::before{display:none}
 .shortcut-list>div{display:flex;justify-content:space-between;gap:16px}
 .shortcut-list :is(dt,dd){margin:0}
 .compose-actions{display:flex;flex-wrap:wrap;gap:12px}
+/* An older dark rule would otherwise leave fields with a faint border. */
+html[data-zeo-app][data-zeo-theme=dark] :is(.desk,.gate) :is(input,select,textarea){border-color:var(--zeo-border-ink)}
+html[data-zeo-app][data-zeo-theme=dark] .desk .mail-tools form input{border-color:transparent}
