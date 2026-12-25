@@ -512,7 +512,7 @@ async function waitForFixture(url, instance, processError) {
     await page.route("**/api/desk/agents",route=>route.request().postDataJSON().name==="half-b"?route.fulfill({status:500,json:{error:"refused for the test"}}):route.continue());
     await page.getByLabel("Agent names",{exact:true}).fill("half-a half-b");
     await page.getByRole("button",{name:"Add 2 agents",exact:true}).click();
-    await page.getByText("half-b: refused for the test. Created before it: half-a. The rest are still in the box.",{exact:true}).waitFor();
+    await page.getByText("half-b: refused for the test. Created before it: half-a. The rest are still in the box; check the agent list before adding half-b again.",{exact:true}).waitFor();
     const halfToken=(await page.getByLabel("Token for half-a",{exact:true}).textContent()).trim();
     await page.unroute("**/api/desk/agents");
     await page.getByRole("button",{name:"Add agent",exact:true}).click();

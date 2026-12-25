@@ -113,7 +113,19 @@ async function freePort() {
     await table.getByRole("link", {name: "Approve the spec"}).waitFor();
     if (await table.getByRole("row").count() !== 3) throw Error("The inbox filter did not isolate the worker requests");
     if (shots) await page.screenshot({ path: path.join(shots, "activity-before-cleanup.png"), fullPage: true });
+    // Refused before anything changed: the row says the result is unconfirmed and stays.
+    const close = "**/api/desk/close-request";
+    const refuse = route => route.fulfill({status: 503, contentType: "application/json", body: JSON.stringify({error: "lost for the test"})});
+    await page.route(close, refuse);
     await table.getByRole("button", {name: "Resolve Review the plan"}).click();
+    await table.getByRole("alert").filter({hasText: "unconfirmed"}).waitFor();
+    await page.unroute(close);
+    // Committed, then the answer is lost: the reloaded list must show the truth.
+    await page.route(close, async route => { await route.fetch(); await refuse(route); });
+    await table.getByRole("button", {name: "Resolve Review the plan"}).click();
+    await panel.getByRole("alert").filter({hasText: "unconfirmed"}).waitFor();
+    await table.getByRole("button", {name: "Resolve Review the plan"}).waitFor({state: "detached"});
+    await page.unroute(close);
     await panel.getByLabel("Inbox").selectOption("");
     await summary.getByText(/3 overdue/).waitFor();
     await summary.getByText(/2 stale/).waitFor();

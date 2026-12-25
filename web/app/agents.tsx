@@ -88,7 +88,7 @@ function AddAgents({ data, known, operator, changed }: { data: Live | null; know
       } catch (e) {
         // Keep what was not created in the box, so it can be sent again.
         setText(names.slice(done.length).join("\n"));
-        throw Error(names[done.length] + ": " + (e as Error).message + (done.length ? ". Created before it: " + done.join(", ") + ". The rest are still in the box." : ""));
+        throw Error(names[done.length] + ": " + (e as Error).message + (done.length ? ". Created before it: " + done.join(", ") : "") + ". The rest are still in the box; check the agent list before adding " + names[done.length] + " again.");
       } finally {
         if (done.length) await changed();
       }

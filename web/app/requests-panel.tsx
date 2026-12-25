@@ -81,12 +81,13 @@ export function RequestsPanel({cursor, open, stale, batch}: {
     setFailedRow("");
     try {
       await post(path, body);
-      setRefresh(value => value + 1);
     } catch (error) {
       setError((error as Error).message);
       const {seat, ids} = body as {seat?: string; ids?: string[]};
       if (ids?.length === 1) setFailedRow(seat + "/" + ids[0]);
     } finally {
+      // Reload after a failure too: the close may have committed before the answer was lost.
+      setRefresh(value => value + 1);
       setBusy(false);
       setConfirm(null);
     }
@@ -117,7 +118,7 @@ export function RequestsPanel({cursor, open, stale, batch}: {
           : act("close-request", {seat, ids: confirm, action: "expire"}))}>Confirm</button>{" "}
       <button disabled={busy} onClick={() => setConfirm(null)}>Cancel</button>
     </div>}
-    {error && !visible.some(row => row[1] + "/" + row[0] === failedRow) && <p role="alert" className="error">{error}. Nothing was closed; try again.</p>}
+    {error && !visible.some(row => row[1] + "/" + row[0] === failedRow) && <p role="alert" className="error">{error}. The result is unconfirmed; check the list before trying again.</p>}
     {loadError && <p role="alert">{loadError} <button onClick={() => setRefresh(value => value + 1)}>Retry</button></p>}
     {!current ? (!loadError && <p>Loading overdue requests…</p>) :
       visible.length === 0 ? <p>{seat ? "No overdue requests for this inbox." : "No overdue requests."}</p> :
@@ -126,7 +127,7 @@ export function RequestsPanel({cursor, open, stale, batch}: {
           <thead><tr><th scope="col">Request</th><th scope="col">Inbox</th><th scope="col">Status</th><th scope="col">Due</th><th scope="col">Age</th><th scope="col">Actions</th></tr></thead>
           <tbody>{visible.map(([id, mailbox, due, state, subject, created]) => <tr key={mailbox + "/" + id}>
             <td data-label="Request"><a href={"/messages/" + encodeURIComponent(id)}>{subject || id}</a>
-              {failedRow === mailbox + "/" + id && error && <p role="alert" className="error">{error}. Still open; try again.</p>}</td>
+              {failedRow === mailbox + "/" + id && error && <p role="alert" className="error">{error}. The result is unconfirmed; check the list before trying again.</p>}</td>
             <td data-label="Inbox">{mailbox}</td><td data-label="Status">{state}</td><td data-label="Due"><time dateTime={new Date(due).toISOString()}>{new Date(due).toLocaleDateString()}</time></td><td data-label="Age">{age(created)}</td>
             <td data-label="Actions"><div className="request-actions">{(["resolve", "expire"] as const).map(action => {
               const label = action === "resolve" ? "Resolve" : "Expire";
