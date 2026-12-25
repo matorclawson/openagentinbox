@@ -39,7 +39,7 @@ html[data-zeo-app] .shell{--teal:var(--zeo-accent);--paper:var(--zeo-card);grid-
 html[data-zeo-app] :is(.desk,.gate,.inbox-dialog) button{border:1.5px solid var(--zeo-border-ink);border-radius:3px;background:var(--zeo-card);color:var(--zeo-ink);box-shadow:var(--zeo-shadow-switch)}
 html[data-zeo-app] :is(.desk,.gate,.inbox-dialog) button:active:not(:disabled){box-shadow:var(--zeo-shadow-switch-active);translate:1px 1px}
 html[data-zeo-app] :is(.desk,.gate) button.primary{background:var(--zeo-accent);color:var(--zeo-accent-ink)}
-html[data-zeo-app] .desk :is(.thread-message-toggle,button.post-row,.recipient-results button,.recipient-chip button,.stream button){box-shadow:none;border-width:0 0 1px;border-color:var(--zeo-border-hair);translate:none}
+html[data-zeo-app] .desk :is(.thread-message-toggle,button.post-row,.recipient-results button,.recipient-chip button,.stream li button){box-shadow:none;border-width:0 0 1px;border-color:var(--zeo-border-hair);translate:none}
 html[data-zeo-app] :is(.shell,.gate) :is(.card,.mail-panel,.reader,.agentrow,.overview){background:var(--zeo-card);border:1.5px solid var(--zeo-border-ink);border-radius:4px;box-shadow:var(--zeo-shadow-card)}
 html[data-zeo-app] :is(input,select,textarea){border:1.5px solid var(--zeo-border-ink);border-radius:3px;background:var(--zeo-card);color:var(--zeo-ink)}
 html[data-zeo-app] .mail-tools form input{border:0}
@@ -150,3 +150,5 @@ html[data-zeo-app] .drawer-shade{display:none}
   html[data-zeo-app] .requests-table td::before{content:attr(data-label);flex:none;width:64px;font:500 11px var(--font-mono);color:var(--zeo-ink-2)}
   html[data-zeo-app] .requests-table td>.error{flex-basis:100%;margin:4px 0}
 }
+/* Only the titles in the activity feed read as text; the request actions stay switches. */
+html[data-zeo-app] .desk .stream li button{border:0;padding:0;background:none}
