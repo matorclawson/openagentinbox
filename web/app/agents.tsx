@@ -319,7 +319,7 @@ function RevokeZone({ data, known }: { data: Live | null; known: string[] }) {
       <label>CLI to revoke<select aria-label="CLI to revoke" value={chosenClient?.[0] ?? ""} onChange={e => pickClient(e.target.value)}>
         <option value="">Choose a CLI</option>{paired.map(c => <option key={c[0]} value={c[0]}>{clientName(c)}</option>)}
       </select></label>
-      <Confirm key={chosenClient?.[0] ?? ""} label="Revoke CLI…" disabled={busy || !chosenClient} yes="Yes, revoke CLI"
+      <Confirm key={chosenClient?.[0] ?? ""} label="Revoke CLI…" removesRow={paired.length === 1} disabled={busy || !chosenClient} yes="Yes, revoke CLI"
         question={chosenClient && <><strong>{clientName(chosenClient)}</strong> is disconnected and its unclaimed names are dropped. Agents already set up keep their own access.</>}
         run={() => void act(async () => { await post("pair/revoke", { id: chosenClient![0] }); pickClient(""); setMessage("CLI revoked.") })} />
     </div>}

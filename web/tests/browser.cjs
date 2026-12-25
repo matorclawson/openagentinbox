@@ -204,6 +204,7 @@ async function waitForFixture(url, instance, processError) {
     await silent.getByRole("button",{name:"Yes, remove this host",exact:true}).click();
     await sent;
     if(removed.join()!=="cli:old")throw Error("The confirmation removed the wrong host: "+removed.join());
+    if(await silent.evaluate(()=>document.activeElement.textContent)!=="Delivery health")throw Error("Removing a host dropped focus");
     await silent.close();
     // A name given a token and then sent to the CLI too keeps that token on the page.
     await page.getByLabel("Where it runs",{exact:true}).selectOption("token");
@@ -230,6 +231,7 @@ async function waitForFixture(url, instance, processError) {
     await page.getByRole("button",{name:"Revoke CLI…",exact:true}).click();
     await page.getByRole("button",{name:"Yes, revoke CLI",exact:true}).click();
     await page.getByText("CLI revoked.",{exact:true}).waitFor();
+    if(await page.evaluate(()=>document.activeElement===document.body))throw Error("Revoking a CLI dropped focus");
     const status=child.spawnSync(native,["status",url],{env:fixtureEnv,encoding:"utf8"});
     if(status.status!==1||!status.stderr.includes("401"))throw Error("CLI still authorized after revocation");
     const discovery = await (

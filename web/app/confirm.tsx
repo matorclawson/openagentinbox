@@ -2,7 +2,7 @@
 import { useRef, useState, type ReactNode } from "react";
 
 /** A button that only asks; the action runs from the second button, next to what it will do. */
-export function Confirm({ label, name, question, yes, disabled, run }: { label: string; name?: string; question: ReactNode; yes: string; disabled?: boolean; run: () => void }) {
+export function Confirm({ label, name, question, yes, disabled, removesRow, run }: { label: string; name?: string; question: ReactNode; yes: string; disabled?: boolean; removesRow?: boolean; run: () => void }) {
   const [asking, ask] = useState(false);
   const declined = useRef(false);
   const cancel = () => { declined.current = true; ask(false) };
@@ -13,8 +13,13 @@ export function Confirm({ label, name, question, yes, disabled, run }: { label: 
     onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); cancel() } }}>
     <p>{question}</p>
     <button type="button" className="destructive" disabled={disabled} onClick={event => {
-      // The trigger may be disabled or replaced while this runs, so focus the row's selector.
-      event.currentTarget.closest(".revoke-row")?.querySelector("select")?.focus();
+      // The trigger may be disabled or removed while this runs, so focus something that stays:
+      // the row's selector, or the section heading when there is none or the row goes too.
+      const button = event.currentTarget;
+      const select = removesRow ? null : button.closest(".revoke-row")?.querySelector("select");
+      const target = select ?? button.closest("section")?.querySelector("h2");
+      if (target && !select) target.tabIndex = -1;
+      target?.focus();
       ask(false); run() }}>{yes}</button>
     <button type="button" autoFocus onClick={cancel}>Cancel</button>
   </div>;
