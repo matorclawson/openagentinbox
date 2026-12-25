@@ -177,6 +177,29 @@ const {setTimeout: delay} = require("node:timers/promises");
     await page.locator(".mail-sender-toggle input:checked:enabled").waitFor();
     await settle();
     await page.screenshot({path: path.join(out, "mail-connected-sending.png"), fullPage: true});
+    // The activated domain. Activation asks public DNS for the ownership record, so this fixture marks the
+    // saved domain active in the disposable database while the daemon is stopped. Only the screen is shown.
+    const gone = new Promise(done => server.once("exit", done));
+    server.kill("SIGTERM");
+    await gone;
+    const {DatabaseSync} = require("node:sqlite");
+    const db = new DatabaseSync(path.join(data, "console.sqlite"));
+    const marked = db.prepare("UPDATE mail_domains SET active=1 WHERE domain=?").run("agents.example.test");
+    db.close();
+    if (Number(marked.changes) !== 1) throw Error("no saved domain to mark active");
+    server = serve({INBOX_EMAIL_DOMAIN: "agents.example.test", INBOX_EMAIL_SOCKET: path.join(data, "mail.sock"), INBOX_EMAIL_RELAY: "127.0.0.1:9"});
+    await up();
+    for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]]) for (const scheme of ["light", "dark"]) {
+      await page.setViewportSize({width, height});
+      await page.emulateMedia({colorScheme: scheme});
+      await go("/settings?tab=mail", "main input");
+      await page.getByRole("button", {name: "Domain active"}).waitFor();
+      const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      if (over > 0) report.overflow.push({name: "mail-active", width, scheme, over});
+      for (const label of await wrapped()) report.wrapped.push({name: "mail-active", width, scheme, label});
+      if (width === 1440) for (const [element, detail] of await contrast()) report.contrast.push({name: "mail-active", scheme, element, detail});
+      await page.screenshot({path: path.join(out, `mail-active-${width}-${scheme}.png`), fullPage: true});
+    }
     // Contact sheets, one per width and theme.
     const sheet = await context.newPage();
     for (const [width, scale] of [[1440, 460], [1024, 420], [390, 240]]) for (const scheme of ["light", "dark"]) {
