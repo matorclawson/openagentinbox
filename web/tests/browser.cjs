@@ -406,6 +406,23 @@ async function waitForFixture(url, instance, processError) {
 
     await page.goto(permalink);
     await page.getByText("The reading list is ready.").waitFor();
+    await page.getByRole("button", {name: "Reply", exact: true}).click();
+    const draft = page.getByRole("textbox", {name: "Message", exact: true});
+    await draft.fill("A reply that must survive");
+    await page.reload();
+    await draft.waitFor();
+    if (await draft.inputValue() !== "A reply that must survive") throw Error("Reply draft was lost on reload");
+    await page.goBack();
+    await page.getByText("The reading list is ready.").waitFor();
+    await page.goForward();
+    await draft.waitFor();
+    if (await draft.inputValue() !== "A reply that must survive") throw Error("Reply draft was lost in history");
+    await page.evaluate(() => sessionStorage.setItem("openagentinbox.draft-owner", "someone else"));
+    await page.reload();
+    await draft.waitFor();
+    if (await draft.inputValue() !== "") throw Error("Another owner's draft was shown");
+    await page.goto(permalink);
+    await page.getByText("The reading list is ready.").waitFor();
     await page.keyboard.press("ControlOrMeta+k");
     const switcher = page.getByRole("dialog", {name: "Search"});
     await switcher.getByRole("searchbox", {name: "Find a page or inbox"}).fill(seat);

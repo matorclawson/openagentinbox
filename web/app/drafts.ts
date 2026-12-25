@@ -22,6 +22,14 @@ export function saveFile(key: string, file: File | null) {
   if (file) files.set(key, file);
   else files.delete(key);
 }
+// Another owner in this tab, after an expiry or a sign-out elsewhere, must not see these.
+export function claimDrafts(owner: string) {
+  try {
+    const marker = "openagentinbox.draft-owner";
+    if (sessionStorage.getItem(marker) !== owner) clearDrafts();
+    sessionStorage.setItem(marker, owner);
+  } catch { /* Without storage there is nothing to leak. */ }
+}
 export function clearDrafts() {
   files.clear();
   try {

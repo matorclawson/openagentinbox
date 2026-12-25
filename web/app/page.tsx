@@ -25,7 +25,7 @@ import {useWorkspace} from "./live";
 import { AgentsPage } from "./agents";
 import {IdentityChip, Topbar, type Crumb} from "./chrome";
 import {ShortcutSheet} from "./shortcuts";
-import {clearDrafts} from "./drafts";
+import {claimDrafts, clearDrafts} from "./drafts";
 type Session = {
   name: string | null;
   setup: boolean;
@@ -126,8 +126,6 @@ export default function Home() {
     [busy, work] = useState(false),
     [error, warn] = useState(""),
     [notice, say] = useState("");
-  const [composeTarget, setComposeTarget] = useState<{to: string; subject: string; id?: string}>();
-  const [composeVersion, setComposeVersion] = useState(0);
   const [linked, setLinked] = useState("");
   const {data:live,connection}=useWorkspace(s?.name);
   const agentNames=live?.agents.map(([name])=>name)??acc?.agents??[];
@@ -151,6 +149,7 @@ export default function Home() {
     const info = await api("session");
     session(info);
     if (info.name) {
+      claimDrafts(info.name);
       const a = await api("desk/accounts");
       accounts(a);
       if(location.pathname==="/")navigate("/inboxes/"+a.operator,true);else setPath(location.pathname+location.search);
@@ -261,9 +260,10 @@ export default function Home() {
     say(success);
   }
   function compose(to = "", subject = "", replyTo="") {
-    setComposeTarget(to ? {to, subject, id: replyTo || undefined} : undefined);
-    setComposeVersion(version => version + 1);
     go("compose");
+    // The addressee lives in the history entry, so reload and Back keep the reply and its draft.
+    if (to) history.replaceState({...history.state, target: {to, subject, id: replyTo || undefined}}, "");
+    else history.replaceState({...history.state, target: undefined}, "");
   }
   async function connect(code = "") {
     const r = await api("connect", { code });
@@ -277,6 +277,9 @@ export default function Home() {
       await init();
     });
   }
+  const composeTarget: {to: string; subject: string; id?: string} | undefined =
+    typeof window === "undefined" ? undefined : history.state?.target;
+  const composeKey = composeTarget?.id ? "reply." + composeTarget.id : composeTarget ? "to." + composeTarget.to : "new";
   const feedback = (
     <>
       {error && (
@@ -516,9 +519,8 @@ export default function Home() {
           ) : folder === "compose" ? (
             <>
               <div className="section-title"><h1>New message</h1></div>
-              <Composer key={composeVersion} draftKey={composeTarget?.id ? "reply." + composeTarget.id : composeTarget ? "to." + composeTarget.to : "new"} {...composerProps} target={composeTarget} send={async message=>{
+              <Composer key={composeKey} draftKey={composeKey} {...composerProps} target={composeTarget} send={async message=>{
                 await api("desk/send",message);
-                setComposeTarget(undefined);
                 go("sent",acc.operator);
                 say(message.to?.includes("@") ? "Email queued for delivery." : "Message sent.");
               }}/>
