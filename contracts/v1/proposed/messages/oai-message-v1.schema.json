@@ -1,0 +1,502 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "oai-export-message-v1",
+  "title": "OAI structured message, v1 (sender view); author_seat and created_at belong to the export view only",
+  "oneOf": [
+    {
+      "title": "sow",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "schema_version",
+        "record_ref",
+        "repo",
+        "path",
+        "body",
+        "revision",
+        "status",
+        "sow_id"
+      ],
+      "properties": {
+        "kind": {
+          "const": "sow"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "record_ref": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._:/#-]{0,127}$",
+          "maxLength": 128,
+          "description": "stable id of the record; for a sow it is sow_id#revision, for an acknowledgement ack/<identity>/<n>"
+        },
+        "repo": {
+          "type": "string",
+          "maxLength": 140,
+          "pattern": "^[a-z0-9-]+/[A-Za-z0-9._-]+$"
+        },
+        "path": {
+          "type": "string",
+          "maxLength": 512,
+          "pattern": "^[A-Za-z0-9._-][A-Za-z0-9._/-]*$",
+          "not": {"pattern": "\\.\\."},
+          "description": "repo-relative"
+        },
+        "body": {
+          "type": "string",
+          "maxLength": 48000,
+          "description": "cap is the daemon's message bound; confirm"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "must exceed the highest revision already accepted for the same authenticated author and sow_id; record_ref is sow_id#revision, so the daemon also checks that its sow_id and revision equal these fields",
+          "maximum": 1000000
+        },
+        "status": {
+          "enum": [
+            "OPEN",
+            "SHIPPED",
+            "HELD",
+            "CLOSED"
+          ]
+        },
+        "sow_id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,95}$",
+          "description": "stable identity of the SOW, separate from revision"
+        }
+      },
+      "description": "Carries ONE revision of a SOW, not the whole file (a SOW can exceed the 48000-character body cap of the send handler). record_ref is sow_id#revision; revision must increase for the same author and sow_id (the daemon, not the schema, checks this); the sync service appends the revision to the SOW file."
+    },
+    {
+      "title": "ruling",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "schema_version",
+        "record_ref",
+        "repo",
+        "path",
+        "body",
+        "decided_by"
+      ],
+      "properties": {
+        "kind": {
+          "const": "ruling"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "record_ref": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._:/#-]{0,127}$",
+          "maxLength": 128,
+          "description": "stable id of the record; for a sow it is sow_id#revision, for an acknowledgement ack/<identity>/<n>"
+        },
+        "repo": {
+          "type": "string",
+          "maxLength": 140,
+          "pattern": "^[a-z0-9-]+/[A-Za-z0-9._-]+$"
+        },
+        "path": {
+          "type": "string",
+          "maxLength": 512,
+          "pattern": "^[A-Za-z0-9._-][A-Za-z0-9._/-]*$",
+          "not": {"pattern": "\\.\\."},
+          "description": "repo-relative"
+        },
+        "body": {
+          "type": "string",
+          "maxLength": 48000,
+          "description": "cap is the daemon's message bound; confirm"
+        },
+        "decided_by": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+        },
+        "supersedes": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "string",
+            "maxLength": 128
+          }
+        }
+      }
+    },
+    {
+      "title": "design",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "schema_version",
+        "record_ref",
+        "repo",
+        "path",
+        "body",
+        "design_status"
+      ],
+      "properties": {
+        "kind": {
+          "const": "design"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "record_ref": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._:/#-]{0,127}$",
+          "maxLength": 128,
+          "description": "stable id of the record; for a sow it is sow_id#revision, for an acknowledgement ack/<identity>/<n>"
+        },
+        "repo": {
+          "type": "string",
+          "maxLength": 140,
+          "pattern": "^[a-z0-9-]+/[A-Za-z0-9._-]+$"
+        },
+        "path": {
+          "type": "string",
+          "maxLength": 512,
+          "pattern": "^[A-Za-z0-9._-][A-Za-z0-9._/-]*$",
+          "not": {"pattern": "\\.\\."},
+          "description": "repo-relative"
+        },
+        "body": {
+          "type": "string",
+          "maxLength": 48000,
+          "description": "cap is the daemon's message bound; confirm"
+        },
+        "design_status": {
+          "enum": [
+            "DRAFT",
+            "PROPOSED",
+            "APPROVED",
+            "REJECTED"
+          ]
+        }
+      }
+    },
+    {
+      "title": "review-final",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "schema_version",
+        "record_ref",
+        "repo",
+        "path",
+        "body",
+        "pr",
+        "head",
+        "tree",
+        "verdict",
+        "high",
+        "medium",
+        "low",
+        "reviewer_seat",
+        "vendor",
+        "receipt_sha256"
+      ],
+      "properties": {
+        "kind": {
+          "const": "review-final"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "record_ref": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._:/#-]{0,127}$",
+          "maxLength": 128,
+          "description": "stable id of the record; for a sow it is sow_id#revision, for an acknowledgement ack/<identity>/<n>"
+        },
+        "repo": {
+          "type": "string",
+          "maxLength": 140,
+          "pattern": "^[a-z0-9-]+/[A-Za-z0-9._-]+$"
+        },
+        "path": {
+          "type": "string",
+          "maxLength": 512,
+          "pattern": "^[A-Za-z0-9._-][A-Za-z0-9._/-]*$",
+          "not": {"pattern": "\\.\\."},
+          "description": "repo-relative"
+        },
+        "body": {
+          "type": "string",
+          "maxLength": 48000,
+          "description": "cap is the daemon's message bound; confirm"
+        },
+        "pr": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "head": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "tree": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "verdict": {
+          "enum": [
+            "APPROVE",
+            "CHANGES",
+            "REFUSE"
+          ]
+        },
+        "high": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "medium": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "low": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "reviewer_seat": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+        },
+        "vendor": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "receipt_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    {
+      "title": "status",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "schema_version",
+        "record_ref",
+        "repo",
+        "path",
+        "body",
+        "state"
+      ],
+      "properties": {
+        "kind": {
+          "const": "status"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "record_ref": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._:/#-]{0,127}$",
+          "maxLength": 128,
+          "description": "stable id of the record; for a sow it is sow_id#revision, for an acknowledgement ack/<identity>/<n>"
+        },
+        "repo": {
+          "type": "string",
+          "maxLength": 140,
+          "pattern": "^[a-z0-9-]+/[A-Za-z0-9._-]+$"
+        },
+        "path": {
+          "type": "string",
+          "maxLength": 512,
+          "pattern": "^[A-Za-z0-9._-][A-Za-z0-9._/-]*$",
+          "not": {"pattern": "\\.\\."},
+          "description": "repo-relative"
+        },
+        "body": {
+          "type": "string",
+          "maxLength": 48000,
+          "description": "cap is the daemon's message bound; confirm"
+        },
+        "state": {
+          "enum": [
+            "ACTIVE",
+            "IDLE",
+            "HELD",
+            "WAITING"
+          ]
+        },
+        "open_prs": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          }
+        },
+        "bottleneck": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "answers": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "author_seat",
+            "record_ref",
+            "request_digest"
+          ],
+          "properties": {
+            "author_seat": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+            },
+            "record_ref": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._:/#-]{0,127}$",
+              "maxLength": 128,
+              "description": "stable id of the record; for a sow it is sow_id#revision, for an acknowledgement ack/<identity>/<n>"
+            },
+            "request_digest": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "description": "present only on an acknowledgement; sent by ledger-export to author_seat"
+        }
+      }
+    },
+    {
+      "title": "receipt",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "schema_version",
+        "record_ref",
+        "repo",
+        "path",
+        "body",
+        "schema",
+        "repo_id",
+        "pr",
+        "head",
+        "tree",
+        "base_sha",
+        "result",
+        "host",
+        "finished_at",
+        "logs"
+      ],
+      "properties": {
+        "kind": {
+          "const": "receipt"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "record_ref": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._:/#-]{0,127}$",
+          "maxLength": 128,
+          "description": "stable id of the record; for a sow it is sow_id#revision, for an acknowledgement ack/<identity>/<n>"
+        },
+        "repo": {
+          "type": "string",
+          "maxLength": 140,
+          "pattern": "^[a-z0-9-]+/[A-Za-z0-9._-]+$"
+        },
+        "path": {
+          "type": "string",
+          "maxLength": 512,
+          "pattern": "^[A-Za-z0-9._-][A-Za-z0-9._/-]*$",
+          "not": {"pattern": "\\.\\."},
+          "description": "repo-relative"
+        },
+        "body": {
+          "type": "string",
+          "maxLength": 48000,
+          "description": "cap is the daemon's message bound; confirm"
+        },
+        "schema": {
+          "const": "zeocouncil.gate-receipt/v1"
+        },
+        "repo_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "pr": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "head": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "tree": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "base_sha": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "result": {
+          "const": "PASS"
+        },
+        "host": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "finished_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "logs": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "sha256"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "maxLength": 128
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$comment": "Sender view. The daemon fills author_seat, created_at and body_sha256 and exports verified:false beside unverified claims; none of those is accepted from a sender. maxLength counts characters and is a hint: the daemon enforces UTF-8 byte limits (body 192000 bytes, whole sender view 200000). The schema cannot check UTF-8 byte counts, sow_id/revision agreement with record_ref, or sender and recipient authority; those are daemon checks with HTTP and MCP fixtures.",
+  "x-recipients": {
+    "sow": "ledger-export",
+    "ruling": "ledger-export",
+    "design": "ledger-export",
+    "review-final": "ledger-export",
+    "status": {
+      "default": "ledger-export",
+      "acknowledgement": "the author_seat named in answers; sender must be ledger-export"
+    },
+    "receipt": "ledger-export",
+    "note": "any seat, per-seat size cap",
+    "$comment": "Daemon rule, not enforced by this schema: exactly one resolved recipient. A status with answers is the one acknowledgement and goes from ledger-export to its author; every other status goes to ledger-export."
+  }
+}
