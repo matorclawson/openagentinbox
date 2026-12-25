@@ -58,10 +58,13 @@ const bodies = ["Done.", "Head is ready.\n\n1. Gate passed.\n2. Receipt attached
 
 let server, cookie = "", serving = false;
 // A signal to this script alone must not leave its daemon behind. While the demo is served, stopping the
-// daemon ends the run; during seeding the run ends here.
+// daemon ends the run; during seeding the run ends here, once the daemon has: the directory lock lasts
+// as long as this process.
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => {
-  server?.kill("SIGTERM");
-  if (!serving) process.exit(signal === "SIGINT" ? 130 : 143);
+  const end = () => process.exit(signal === "SIGINT" ? 130 : 143);
+  if (!server || server.exitCode !== null || server.signalCode !== null) { if (!serving) end(); return; }
+  if (!serving) server.once("close", end);
+  server.kill("SIGTERM");
 });
 async function start() {
   server = spawn(resolve(daemon), ["serve"], {env: {PATH: "/usr/bin:/bin", HOME: dir, TMPDIR: dir, INBOX_DATA: dir,
