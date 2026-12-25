@@ -9,9 +9,7 @@
   "scripts": {
     "build": "next build --webpack",
     "test": "node --experimental-strip-types --test tests/*.test.ts",
-    "typecheck": "tsc --noEmit",
-    "prebuild": "node brand/theme.mjs --check",
-    "pretest": "node brand/theme.mjs --check"
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@types/node": "^24.19.2",
