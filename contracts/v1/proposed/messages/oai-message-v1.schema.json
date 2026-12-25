@@ -39,7 +39,8 @@
         "path": {
           "type": "string",
           "maxLength": 512,
-          "pattern": "^(?!/)(?!.*(\\.\\.|\\\\|\\x00))[A-Za-z0-9._/-]+$",
+          "pattern": "^[A-Za-z0-9._-][A-Za-z0-9._/-]*$",
+          "not": {"pattern": "\\.\\."},
           "description": "repo-relative"
         },
         "body": {
@@ -103,7 +104,8 @@
         "path": {
           "type": "string",
           "maxLength": 512,
-          "pattern": "^(?!/)(?!.*(\\.\\.|\\\\|\\x00))[A-Za-z0-9._/-]+$",
+          "pattern": "^[A-Za-z0-9._-][A-Za-z0-9._/-]*$",
+          "not": {"pattern": "\\.\\."},
           "description": "repo-relative"
         },
         "body": {
@@ -159,7 +161,8 @@
         "path": {
           "type": "string",
           "maxLength": 512,
-          "pattern": "^(?!/)(?!.*(\\.\\.|\\\\|\\x00))[A-Za-z0-9._/-]+$",
+          "pattern": "^[A-Za-z0-9._-][A-Za-z0-9._/-]*$",
+          "not": {"pattern": "\\.\\."},
           "description": "repo-relative"
         },
         "body": {
@@ -220,7 +223,8 @@
         "path": {
           "type": "string",
           "maxLength": 512,
-          "pattern": "^(?!/)(?!.*(\\.\\.|\\\\|\\x00))[A-Za-z0-9._/-]+$",
+          "pattern": "^[A-Za-z0-9._-][A-Za-z0-9._/-]*$",
+          "not": {"pattern": "\\.\\."},
           "description": "repo-relative"
         },
         "body": {
@@ -311,7 +315,8 @@
         "path": {
           "type": "string",
           "maxLength": 512,
-          "pattern": "^(?!/)(?!.*(\\.\\.|\\\\|\\x00))[A-Za-z0-9._/-]+$",
+          "pattern": "^[A-Za-z0-9._-][A-Za-z0-9._/-]*$",
+          "not": {"pattern": "\\.\\."},
           "description": "repo-relative"
         },
         "body": {
@@ -411,7 +416,8 @@
         "path": {
           "type": "string",
           "maxLength": 512,
-          "pattern": "^(?!/)(?!.*(\\.\\.|\\\\|\\x00))[A-Za-z0-9._/-]+$",
+          "pattern": "^[A-Za-z0-9._-][A-Za-z0-9._/-]*$",
+          "not": {"pattern": "\\.\\."},
           "description": "repo-relative"
         },
         "body": {

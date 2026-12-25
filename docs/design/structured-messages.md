@@ -2,7 +2,7 @@
 
 Status: designed with org-ledger-maintainer; not built. The sender-view schema is
 `contracts/v1/proposed/messages/oai-message-v1.schema.json` (sha256
-`fa79771d2aecd1c4021a644df8c0c68c3172c13ba2793bede0137bbf79668730`). It began as org-ledger's draft (records commit
+`412a92d366621a97ab7a9e34870cb3d395097a737f766cc8c6076e4cabe3849b`). It began as org-ledger's draft (records commit
 `7d799a4d`); this repository now owns it, because the daemon enforces it at ingress. This revision adds `sow_id`,
 fixed bounds on every array and log, the `answers` object of an acknowledgement, and patterns for seats and
 references. No fixtures have run: the schema is not yet checked by any test, and nothing here claims enforcement.
@@ -157,6 +157,8 @@ marks the rest.
   identically on both. Boundary fixtures, run on both transports: 48000 ASCII characters accepted and 48001 refused;
   48000 four-byte characters (192000 bytes) accepted; a sender view of exactly 200000 and 200001 bytes; an escaped
   request of exactly 240000 and 240001 bytes; each refusal writes nothing.
+- **What the schema cannot enforce.** Its patterns stay within Go's `regexp` syntax. `format` is only an annotation in
+  Draft 2020-12, so the daemon itself parses `finished_at` as RFC 3339 and refuses a value that does not.
 - **Unknown kind or version.** A declared `kind` or `schema_version` the daemon does not know is refused with
   `invalid_message`, never downgraded to `note`. Only mail with no `kind` is legacy untyped mail, and it reads and
   exports as `note` as before.
@@ -213,7 +215,8 @@ one repository commit and one new acknowledgement.
 **Acknowledgement keys.** An acknowledgement is not redelivered. Its `record_ref` is `ack/<identity>/<n>`, where
 `<identity>` is the record's hash above and `<n>` is a counter the sync service raises each time it sends one for that
 record. A sender's resend makes the service send the next `n`, which is a new key and a new message, so an
-acknowledgement lost to the sender can always be replaced. If the service crashes and sends the same `n` again, that is
+acknowledgement lost to the sender can always be replaced. The schema requires `repo` and `path` on every `status`, so an
+acknowledgement copies both from the record it answers. If the service crashes and sends the same `n` again, that is
 an exact retry: it returns the original and adds nothing. Tests: an accepted acknowledgement the sender never saw; and a
 restore after the acknowledgement was accepted, where the store lacks it, the sender resends, and the service sends
 the next one.
