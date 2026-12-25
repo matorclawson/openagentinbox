@@ -233,7 +233,8 @@ html[data-palette=light]{color-scheme:light}
 .requests-table th{color:var(--muted)}
 .requests-table td a{color:var(--ink);text-decoration:underline;overflow-wrap:anywhere}
 .requests-table .request-actions{flex-wrap:nowrap}
-.request-actions button{padding:5px 7px}
+/* The activity stream lets buttons break anywhere; these would shrink to a letter a line. */
+.request-actions button{padding:5px 7px;white-space:nowrap}
 .requests-panel .requests-pagination{align-items:center;justify-content:flex-end;margin:12px 0 0}
 .request-confirmation{margin:8px 0}
 @media(max-width:740px){
