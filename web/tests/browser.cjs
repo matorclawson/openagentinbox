@@ -505,10 +505,13 @@ async function waitForFixture(url, instance, processError) {
       const send=(subject,replyTo)=>fetch("/api/desk/send",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({to:"pane-peer",subject,body:"pane",intent:"fyi",replyTo,key:crypto.randomUUID()})}).then(r=>{if(!r.ok)throw Error("send "+r.status);return r.json()});
       const made=await fetch("/api/desk/agents",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:"pane-peer"})});
       if(!made.ok)throw Error("add pane-peer "+made.status);
+      const peer=(await made.json()).credential;
       await send("pane alone one");
       await send("pane alone two");
       const root=await send("pane grouped");
-      await send("Re: pane grouped",root.id);
+      // Only the recipient can answer, which makes the message a conversation.
+      const answer=await fetch("/api/agent/send",{method:"POST",credentials:"omit",headers:{"Content-Type":"application/json",Authorization:"Bearer "+peer},body:JSON.stringify({to:"operator",subject:"Re: pane grouped",body:"pane",intent:"fyi",replyTo:root.id,key:crypto.randomUUID()})});
+      if(!answer.ok)throw Error("answer "+answer.status);
     });
     await page.goto(url+"/inboxes/operator/sent");
     await page.locator(".post-row").filter({hasText:"pane alone one"}).click();
