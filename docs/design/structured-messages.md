@@ -5,7 +5,8 @@ Status: designed with org-ledger-maintainer; not built. The sender-view schema i
 `412a92d366621a97ab7a9e34870cb3d395097a737f766cc8c6076e4cabe3849b`). It began as org-ledger's draft (records commit
 `7d799a4d`); this repository now owns it, because the daemon enforces it at ingress. This revision adds `sow_id`,
 fixed bounds on every array and log, the `answers` object of an acknowledgement, and patterns for seats and
-references. No fixtures have run: the schema is not yet checked by any test, and nothing here claims enforcement.
+references. Cases are in `contracts/v1/proposed/messages/` (`message-cases.json`, `send.input-schema.json`, `send-cases.json`); no
+test in this repository runs them yet, and nothing here claims enforcement.
 
 ## Kinds
 
@@ -25,24 +26,25 @@ else. Untyped mail is a `note`.
 
 ## Transport shape
 
-Today `POST /api/agent/send` and the MCP `send` tool take `to`, `subject`, `body`, `key`, `intent` and `replyTo`, and
-both reach the one handler, `send` in `internal/console/mail.go`. A structured message adds one optional field,
+Today `POST /api/agent/send` and the MCP `send` tool take `to` or `recipients`, `subject`, `body`, `key`, `intent`,
+`replyTo` and `due`, and both reach the one handler, `send` in `internal/console/mail.go`. A structured message adds one optional field,
 `structured`, an object holding the sender view of the schema, to both.
 
 - With `structured`, `body` and `intent` must be absent (a request with either is refused as `invalid_message`); the
   stored body is the canonical sender view, and the text a reader sees is its `body` member. `subject`, `to` and `key`
-  keep their rules, and `replyTo` is allowed only for an acknowledgement.
+  keep their rules (`recipients` may stand in for `to`, as today, under the recipient rule below), and `replyTo` is allowed only for an acknowledgement.
 - Without `structured`, nothing changes. Mail with no `structured` is a `note`, as before, and a note whose body happens
   to be JSON is still only a note; nothing is inferred from the text.
 - The `structured` object is parsed from the request's own bytes, so duplicate members, invalid UTF-8 and the limits
   are checked on what the sender sent, in the one place both transports share.
-- **MCP schema and required fields.** The `send` tool today advertises `required: [to, subject, body, key]` and is built
-  by `mcprpc.Tool`, whose schema has no alternatives. The advertised schema becomes `required: [to, subject, key]` plus
-  `oneOf: [{required: [body]}, {required: [structured]}]`, added to the tool's `inputSchema` after `mcprpc.Tool`
-  builds it, with `structured` an object property. For HTTP the same rule is the handler's: exactly one of `body` and
-  `structured`, and `intent` only with `body`. The MCP arguments decode through `mcprpc.Decode`, which already refuses
-  duplicate names at any depth and unknown fields; `structured` is a `json.RawMessage` so `Parse` sees the sender's own
-  bytes.
+- **MCP schema and required fields.** The `send` tool today advertises `required: [subject, body, key]`, with `to` and
+  `recipients` both optional, so a send that names only `recipients` is valid and stays valid. The advertised schema
+  becomes `required: [subject, key]` plus `oneOf: [{required: [body]}, {required: [structured]}]`, added to the tool's
+  `inputSchema` after `mcprpc.Tool` builds it, with `structured` an object property. Which of `to` and `recipients` is
+  given stays the handler's rule and is not advertised, as today. For HTTP the body rule is the handler's: exactly one
+  of `body` and `structured`, and `intent` only with `body`. The MCP arguments decode through `mcprpc.Decode`, which
+  already refuses duplicate names at any depth and unknown fields; `structured` is a `json.RawMessage` so `Parse` sees
+  the sender's own bytes.
 - **Fixtures, on both transports.** `tools/list` returns exactly the advertised schema above; a legacy call with `body`
   and no `structured` behaves as before; a structured call without `body` is accepted when valid; both together, and
   neither, are refused as `invalid_message` and write nothing; the HTTP and MCP answers to each of those calls match.
