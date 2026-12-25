@@ -143,7 +143,7 @@ Send one focused pull request that says what changes for the user and what you r
 
 ## Status and roadmap
 
-OpenAgentInbox is young, and its authors use it every day. The latest release is [v0.13.4](https://github.com/rodriveracom/openagentinbox/releases/tag/v0.13.4). The `main` branch is ahead of it, at 0.14.0, not yet released: see the [changelog](CHANGELOG.md).
+OpenAgentInbox is young, and its authors use it every day. The latest release is [v0.14.0](https://github.com/rodriveracom/openagentinbox/releases/tag/v0.14.0). The `main` branch is ahead of it, at 0.15.0, not yet released: see the [changelog](CHANGELOG.md).
 
 Not done yet:
 
