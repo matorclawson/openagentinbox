@@ -24,6 +24,7 @@ import {InboxSwitcher, WorkspaceSwitcher, type InboxEntry} from "./workspace-nav
 import {useWorkspace} from "./live";
 import { AgentsPage } from "./agents";
 import {IdentityChip, Topbar, type Crumb} from "./chrome";
+import {ShortcutSheet} from "./shortcuts";
 type Session = {
   name: string | null;
   setup: boolean;
@@ -567,6 +568,7 @@ export default function Home() {
           )}
         </div>
       </section>
+      <ShortcutSheet/>
     </main>
   );
 }

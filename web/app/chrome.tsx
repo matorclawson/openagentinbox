@@ -1,6 +1,6 @@
 // The ZEO shared shell: the topbar breadcrumbs and the signed-in identity chip.
 import {Fragment, useEffect, useState, type MouseEvent} from "react";
-import {ChevronRight, Ellipsis, KeyRound, LogOut, Moon, PenLine, RefreshCw, Sun} from "lucide-react";
+import {ChevronRight, Ellipsis, KeyRound, LogOut, Moon, PenLine, RefreshCw, Search, Sun} from "lucide-react";
 
 export type Crumb = [label: string, href?: string];
 type Follow = (event: MouseEvent<HTMLAnchorElement>) => void;
@@ -27,6 +27,8 @@ export function Topbar({crumbs, compose, refresh, busy}: {
       </Fragment>)}
     </nav>
     {refresh && <button type="button" className="square" aria-label="Refresh messages" title="Refresh messages" disabled={busy} onClick={refresh}><RefreshCw size={15}/></button>}
+    <button type="button" className="square" aria-label="Search pages and inboxes" title="Search (⌘K or Ctrl+K)"
+      onClick={() => window.dispatchEvent(new Event("inbox-search"))}><Search size={15}/></button>
     <button type="button" className="square" aria-label={"Use " + theme + " theme"} title={"Use " + theme + " theme"}
       onClick={() => window.dispatchEvent(new CustomEvent("inbox-appearance", {detail: theme}))}>
       {dark ? <Sun size={15}/> : <Moon size={15}/>}

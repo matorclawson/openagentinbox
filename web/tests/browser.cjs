@@ -395,8 +395,8 @@ async function waitForFixture(url, instance, processError) {
     await page.goto(permalink);
     await page.getByText("The reading list is ready.").waitFor();
     await page.keyboard.press("ControlOrMeta+k");
-    const switcher = page.getByRole("dialog", {name: "Switch inbox"});
-    await switcher.getByRole("searchbox", {name: "Find an inbox"}).fill(seat);
+    const switcher = page.getByRole("dialog", {name: "Search"});
+    await switcher.getByRole("searchbox", {name: "Find a page or inbox"}).fill(seat);
     await switcher.getByRole("link").filter({hasText: seat}).first().click();
     await switcher.waitFor({state: "hidden"});
     if(!page.url().endsWith("/inboxes/"+seat))throw Error("Wrong inbox URL");
@@ -404,6 +404,17 @@ async function waitForFixture(url, instance, processError) {
     await page.getByText("The reading list is ready.").waitFor();
     await page.goForward();
     await page.getByRole("heading",{name:"Inbox",exact:true}).waitFor();
+    await page.keyboard.press("?");
+    const sheet = page.getByRole("dialog", {name: "Keyboard shortcuts"});
+    await sheet.waitFor();
+    await page.keyboard.press("Escape");
+    await sheet.waitFor({state: "hidden"});
+    await page.getByRole("button", {name: "Search pages and inboxes"}).click();
+    await switcher.getByRole("searchbox", {name: "Find a page or inbox"}).fill("abt ver");
+    await page.keyboard.press("Enter");
+    await switcher.waitFor({state: "hidden"});
+    await page.getByText("Installed server version").waitFor();
+    if(!page.url().endsWith("/settings?tab=about"))throw Error("Search did not open Settings, About");
     await page.goto(permalink);
     await page.getByText("The reading list is ready.").waitFor();
     await page.getByRole("button",{name:"Agents",exact:true}).click();

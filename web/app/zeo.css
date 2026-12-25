@@ -114,3 +114,6 @@ html[data-zeo-app] .mail-tools form input{background:transparent;box-shadow:none
 html[data-zeo-app] .desk .composer{padding:clamp(14px,3vw,24px)}
 html[data-zeo-app] .desk .composer.inline-composer{padding:16px clamp(12px,3vw,28px)}
 html[data-zeo-app] .gate .auth::before{display:none}
+.shortcut-list{display:grid;gap:6px;margin:0}
+.shortcut-list>div{display:flex;justify-content:space-between;gap:16px}
+.shortcut-list :is(dt,dd){margin:0}
