@@ -16,6 +16,7 @@ import {
 import {BodyText, mailTitle, Avatar, Receipt, RecipientReceipts, type DeliveryReceipt, MailTime, MailList, useMailClock, type Envelope} from "./mail-ui";
 import {splitMail} from "./mail-text";
 import {Composer} from "./composer";
+import {InboxPane, useWide} from "./inbox-pane";
 import {Conversation} from "./conversation";
 import {MailTools} from "./mail-tools";
 import {SettingsPage} from "./settings";
@@ -83,6 +84,7 @@ export default function Home() {
   const [s, session] = useState<Session | null>(null),
     [acc, accounts] = useState<Accounts | null>(null);
   const now = useMailClock();
+  const wide = useWide();
   const [menu, setMenu] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -457,6 +459,9 @@ export default function Home() {
                   </div>
                 )}
   </>}
+  const paneBox = messageId ? readerBox : box;
+  const paneSent = messageId ? previousPath.endsWith("/sent") : false;
+  const withPane = wide && Boolean(messageId || (folder === "inbox" && threadId));
   return (
     <main className="shell">
       <aside className={menu?"expanded":""}>
@@ -483,6 +488,9 @@ export default function Home() {
       <section className="desk" inert={menu}>
         <Topbar crumbs={crumbs} compose={folder === "compose" ? undefined : () => compose()}
           refresh={threadId ? refreshMail : undefined} busy={busy}/>
+        <div className={withPane ? "split-view" : undefined}>
+        {withPane && <InboxPane key={paneBox + paneSent} box={paneBox} sent={paneSent} current={messageId}
+          thread={threadId ? decodeURIComponent(threadId) : selected?.row.thread} newest={newest} now={now} follow={follow}/>}
         <div className="canvas">
           {feedback}
           {messageId && encodeURIComponent(selected?.row.id ?? "") !== messageId ? (<p>{error ? "Message unavailable." : "Opening message…"}</p>) : selected && messageId ? (
@@ -590,6 +598,7 @@ export default function Home() {
               </div>
             </>
           )}
+        </div>
         </div>
       </section>
       <ShortcutSheet/>

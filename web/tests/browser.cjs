@@ -486,6 +486,25 @@ async function waitForFixture(url, instance, processError) {
     if(JSON.parse(seatCLI("whoami").stdout).name!=="customer-support")throw Error("Rename did not reach native CLI");
     await page.goto(permalink);
     await page.getByText("The reading list is ready.").waitFor();
+    // Beside an opened message the inbox list stays, holds its place, and does not move between siblings.
+    await page.goto(permalink);
+    await page.getByText("The reading list is ready.").waitFor();
+    const pane=page.locator(".inbox-pane");
+    await pane.locator(".pane-row").first().waitFor();
+    const hrefs=await pane.locator(".pane-row").evaluateAll(rows=>rows.map(row=>row.getAttribute("href")));
+    const boxes=[];
+    for(const href of hrefs.slice(0,3)){
+      await pane.locator(`.pane-row[href="${href}"]`).click();
+      await page.waitForURL("**"+href);
+      await pane.locator(`.pane-row[href="${href}"][aria-current]`).waitFor();
+      boxes.push(await pane.evaluate(el=>{const b=el.getBoundingClientRect();return [b.x,b.width].join()}));
+    }
+    if(new Set(boxes).size!==1)throw Error("The list moved between siblings: "+boxes.join(" | "));
+    await page.setViewportSize({width:390,height:844});
+    await pane.waitFor({state:"detached"});
+    await page.setViewportSize({width:1200,height:800});
+    await page.goto(permalink);
+    await page.getByText("The reading list is ready.").waitFor();
     // A token is copied, never typed: its own line, a Copy button that says what happened, the one-time wording,
     // and no overlap or overflow from 320 to 1440 px.
     await page.getByRole("button",{name:"Agents",exact:true}).click();
