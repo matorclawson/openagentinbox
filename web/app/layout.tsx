@@ -1,5 +1,6 @@
 import "./reset.css";
 import "./zeo-tokens.css";
+import "./zeo-components.css";
 import "./style.css";
 import "./preferences.css";
 import "./zeo.css";

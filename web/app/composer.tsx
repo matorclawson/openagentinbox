@@ -42,10 +42,14 @@ const email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export function Composer({operator, agents, emailEnabled, emailDomain, target, inline, send, draftKey}: Props) {
   const inputId = useId();
   const [saved] = useState(() => loadDraft(draftKey));
-  // A reply keeps its addressee even when the saved text was written against an earlier message.
-  const [recipients, setRecipients] = useState(target ? [target.to] : saved?.recipients ?? []);
+  // An inline reply keeps the message it was written against while it has a draft.
+  const [held, setHeld] = useState(inline ? saved?.target : undefined);
+  const aim = held ?? target;
+  const [chosen, setRecipients] = useState(target ? [target.to] : saved?.recipients ?? []);
+  const recipients = inline && aim ? [aim.to] : chosen;
   const [query, setQuery] = useState("");
-  const [subject, setSubject] = useState(saved?.subject || (target?.subject ?? ""));
+  const [typed, setSubject] = useState(saved?.subject || (target?.subject ?? ""));
+  const subject = inline && aim ? aim.subject : typed;
   const [intent, setIntent] = useState<Intent>(saved?.intent ?? "fyi");
   const [due, setDue] = useState(saved?.due ?? "");
   const [body, setBody] = useState(saved?.body ?? "");
@@ -60,7 +64,7 @@ export function Composer({operator, agents, emailEnabled, emailDomain, target, i
   const hasEmail = recipients.some(name => name.includes("@"));
   const external = hasEmail && !recipients[0].toLowerCase().endsWith("@" + emailDomain?.toLowerCase());
   const canAttach = external && emailEnabled;
-  const canSelect = !hasEmail && !target?.id;
+  const canSelect = !hasEmail && !aim?.id;
   const matches = hasEmail ? [] : [...new Set([operator, ...agents])]
     .filter(name => !recipients.includes(name) && name.toLowerCase().includes(address.toLowerCase()))
     .slice(0, 8);
@@ -69,12 +73,14 @@ export function Composer({operator, agents, emailEnabled, emailDomain, target, i
   const choices = address ? [...matches, ...(emailOption ? [address] : [])] : [];
 
   // The prefilled addressee and subject of a reply are not a draft on their own.
-  const dirty = !!(body || due || attachment || intent !== "fyi" || subject !== (target?.subject ?? "") ||
+  const dirty = !!(body || due || attachment || intent !== "fyi" || subject !== (aim?.subject ?? "") ||
     (!target && recipients.length));
   useEffect(() => {
-    saveDraft(draftKey, dirty ? {recipients, subject, body, intent, due} : null);
+    saveDraft(draftKey, dirty ? {recipients, subject, body, intent, due, target: inline ? aim : undefined} : null);
+    // With nothing left to keep, the reply follows the newest message again.
+    if (!dirty) setHeld(undefined);
     saveFile(draftKey, attachment);
-  }, [draftKey, dirty, recipients, subject, body, intent, due, attachment]);
+  }, [draftKey, dirty, chosen, subject, body, intent, due, inline, aim, attachment]);
   useEffect(() => {
     if (!attachment) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
@@ -114,7 +120,7 @@ export function Composer({operator, agents, emailEnabled, emailDomain, target, i
     try {
       const payload: Omit<SendFields, "key"> = {
         ...(recipients.length === 1 ? {to: recipients[0]} : {recipients}),
-        subject, body, intent: external ? "fyi" : intent, replyTo: target?.id,
+        subject, body, intent: external ? "fyi" : intent, replyTo: aim?.id,
         due: !external && intent !== "fyi" && due ? new Date(due).getTime() : undefined,
       };
       if (canAttach && attachment) {
@@ -155,13 +161,13 @@ export function Composer({operator, agents, emailEnabled, emailDomain, target, i
     }}>
     <fieldset disabled={busy}>
       <div className="compose-address"><span>From</span><span className="recipient-chip"><Avatar name={operator}/>{operator}</span></div>
-      {inline ? <div className="compose-address"><span>To</span><b>{target?.to}</b></div> :
+      {inline ? <div className="compose-address"><span>To</span><b>{aim?.to}</b></div> :
         <div className="recipient-picker">
           {canSelect ? <label htmlFor={inputId}>To</label> : <span>To</span>}
           <div className="recipient-field">
             {recipients.map(name => <span className="recipient-chip" key={name}>
               <Avatar name={name}/>{name}
-              {!target?.id && <button type="button" aria-label={"Remove " + name} onClick={() => {
+              {!aim?.id && <button type="button" aria-label={"Remove " + name} onClick={() => {
                 setRecipients(recipients.filter(recipient => recipient !== name));
                 setAttachment(null);
               }}><X size={14}/></button>}
