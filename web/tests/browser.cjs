@@ -540,8 +540,22 @@ async function waitForFixture(url, instance, processError) {
     if (JSON.parse(seatCLI("receipt", askedID).stdout).due !== chosen.time) throw Error("The chosen defer time was not kept");
     await answers.getByRole("button", {name: "Accept"}).click();
     await answers.getByRole("button", {name: "Accept"}).waitFor({state: "detached"});
+    // A slow answer does not take over the message opened in the meantime.
+    const other = seatCLI("request", "operator", "Choose a date", "Which day?");
+    if (other.status !== 0) throw Error("Seat could not ask again: " + other.stderr);
+    const otherPath = "/messages/" + JSON.parse(other.stdout).id;
+    let release;
+    const held = new Promise(resolve => release = resolve);
+    await page.route("**/api/desk/request", async route => { await held; await route.continue(); });
     await answers.getByRole("button", {name: "Done"}).click();
-    await answers.waitFor({state: "detached"});
+    await page.locator(`.inbox-pane .pane-row[href="${otherPath}"]`).click();
+    await page.getByRole("heading", {name: "Choose a date"}).waitFor();
+    const late = page.waitForResponse(response => response.url().endsWith("/api/desk/message/" + askedID));
+    release();
+    await late;
+    await page.unroute("**/api/desk/request");
+    await page.waitForTimeout(300);
+    if (!await page.getByRole("heading", {name: "Choose a date"}).isVisible()) throw Error("A late answer replaced the open message");
     if (JSON.parse(seatCLI("receipt", askedID).stdout).state !== "resolved") throw Error("Done did not resolve the request");
     await page.goto(permalink);
     await page.getByText("The reading list is ready.").waitFor();
