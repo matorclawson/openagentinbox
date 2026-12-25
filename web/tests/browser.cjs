@@ -466,9 +466,9 @@ async function waitForFixture(url, instance, processError) {
     await page.reload();
     await draft.waitFor();
     if (await draft.inputValue() !== "A reply that must survive") throw Error("Reply draft was lost on reload");
+    await page.getByRole("button", {name: "Agents", exact: true}).click();
+    await page.getByRole("navigation", {name: "Agent pages"}).waitFor();
     await page.goBack();
-    await page.getByText("The reading list is ready.").waitFor();
-    await page.goForward();
     await draft.waitFor();
     if (await draft.inputValue() !== "A reply that must survive") throw Error("Reply draft was lost in history");
     await page.evaluate(() => sessionStorage.setItem("openagentinbox.draft-owner", "someone else"));
