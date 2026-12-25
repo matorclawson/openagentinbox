@@ -604,3 +604,4 @@ body :is(code,kbd,samp),.envelope-fields pre,.reader .reference code{font-family
 .pane-row .sender-stamp{width:28px;height:28px}
 .pane-row:hover{background:var(--zeo-inset)}
 .pane-row[aria-current]{background:var(--zeo-card);border-color:var(--zeo-border-ink);box-shadow:var(--zeo-shadow-card)}
+@media(max-width:999px){.split-view{display:block}.inbox-pane{display:none}}
