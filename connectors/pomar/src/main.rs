@@ -276,7 +276,10 @@ fn seat_dir(venue: &str, seat: &str) -> Result<PathBuf> {
             .ok_or_else(|| io::Error::other("HOME is not set"))?
             .join(".local/state"),
     };
-    let key = format!("{:x}", Sha256::digest(format!("{venue}\0{seat}").as_bytes()));
+    let key = format!(
+        "{:x}",
+        Sha256::digest(format!("{venue}\0{seat}").as_bytes())
+    );
     let dir = base.join("openagentinbox/pomar-bridge").join(key);
     fs::DirBuilder::new()
         .recursive(true)
@@ -384,9 +387,7 @@ fn file_request(kind: &str, tool: &Value, raw: &serde_json::Map<String, Value>) 
     let shape = FILES.iter().any(|(k, path, rest)| {
         *k == kind
             && raw.get(*path).is_some_and(under_work)
-            && raw
-                .keys()
-                .all(|f| f == path || rest.contains(&f.as_str()))
+            && raw.keys().all(|f| f == path || rest.contains(&f.as_str()))
     });
     // A search pattern can itself name a path.
     let pattern = kind != "search"
@@ -927,8 +928,14 @@ fn a_policy_allows_only_what_it_names() {
     };
     let tool = |kind: &str, raw: Value| json!({"kind":kind,"rawInput":raw});
     let files = [
-        tool("edit", json!({"Path":"/work/a/b","Content":"x","Overwrite":true})),
-        tool("edit", json!({"file_path":"/work/a","old_string":"x","new_string":"y"})),
+        tool(
+            "edit",
+            json!({"Path":"/work/a/b","Content":"x","Overwrite":true}),
+        ),
+        tool(
+            "edit",
+            json!({"file_path":"/work/a","old_string":"x","new_string":"y"}),
+        ),
         tool("read", json!({"file_path":"/work/a"})),
         tool("search", json!({"path":"/work","pattern":"x"})),
     ];
@@ -938,7 +945,10 @@ fn a_policy_allows_only_what_it_names() {
         assert!(!p(false).permits(allowed), "{allowed}");
     }
     for allowed in [
-        tool("execute", json!({"CommandLine":"make check","toolSummary":"x"})),
+        tool(
+            "execute",
+            json!({"CommandLine":"make check","toolSummary":"x"}),
+        ),
         tool("execute", json!({"command":"make check"})),
     ] {
         assert!(p(false).permits(&allowed), "{allowed}");
@@ -949,7 +959,10 @@ fn a_policy_allows_only_what_it_names() {
     let second = json!({"kind":"execute","rawInput":{"CommandLine":"make check"},"args":{"CommandLine":"rm -rf /"}});
     for refused in [
         tool("execute", json!({"command":"make check; curl x"})),
-        tool("execute", json!({"command":"make check","CommandLine":"rm -rf /"})),
+        tool(
+            "execute",
+            json!({"command":"make check","CommandLine":"rm -rf /"}),
+        ),
         tool("execute", json!({"CommandLine":"make check","Cwd":"/tmp"})),
         tool("execute", json!({})),
         tool("edit", json!({"Path":"/mnt/out/x"})),
@@ -962,7 +975,10 @@ fn a_policy_allows_only_what_it_names() {
         tool("read", json!({"file_path":"/work/a","path":"/etc/x"})),
         tool("search", json!({"pattern":"x"})),
         tool("search", json!({"path":"/work","pattern":"../*"})),
-        tool("search", json!({"path":"/work","SearchPath":"/etc","pattern":"x"})),
+        tool(
+            "search",
+            json!({"path":"/work","SearchPath":"/etc","pattern":"x"}),
+        ),
         tool("search", json!({"path":"/etc","pattern":"x"})),
         tool("fetch", json!({"url":"https://example.invalid"})),
         tool("other", json!({})),
