@@ -74,6 +74,8 @@ html[data-zeo-app] .crumbs a{color:var(--zeo-ink-2)}
 html[data-zeo-app] .crumbs [aria-current]{color:var(--zeo-ink);font-weight:700}
 html[data-zeo-app] .shell .desk>header.topbar button{height:32px;min-height:32px;padding:0 10px;font-size:13px;flex:none}
 html[data-zeo-app] .shell .desk>header.topbar button.square{width:32px;padding:0}
+/* The sidebar already offers this search where it is shown. */
+@media(min-width:741px){html[data-zeo-app] .shell .desk>header.topbar button.topbar-search{display:none}}
 html[data-zeo-app] .shell .canvas{padding-top:24px}
 
 /* Page headings sit on the desk; the mascot art belongs to the sign-in gate only. */

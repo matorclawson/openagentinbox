@@ -430,6 +430,30 @@ async function waitForFixture(url, instance, processError) {
       await recipientReceipts.getByRole("listitem").filter({hasText: name}).filter({hasText: "Request · pending"}).waitFor();
     }
 
+    // A second sender in the thread must not take over a reply already being written.
+    const replyBox = page.getByLabel("Reply", {exact: true});
+    const addressee = page.locator(".inline-composer .compose-address b");
+    await call("reply", researchDelivery.id, "operator", "Re: " + groupSubject, "Mine first.");
+    const groupThread = new URL(permalink);
+    groupThread.pathname = conversation.pathname.replace(mail.rows[0].id, researchDelivery.id);
+    await page.goto(groupThread.href);
+    await replyBox.fill("Meant for research");
+    if (await addressee.innerText() !== "research") throw Error("Inline reply did not start with the latest sender");
+    const second = seatCLI("reply", seatDelivery.id, "operator", "Re: " + groupSubject, "Mine second.");
+    if (second.status !== 0) throw Error("Second sender could not reply: " + second.stderr);
+    await page.reload();
+    await page.getByText("Mine second.", {exact: true}).waitFor();
+    if (await addressee.innerText() !== "research") throw Error("A newer message retargeted the saved reply");
+    if (await replyBox.inputValue() !== "Meant for research") throw Error("Inline draft was lost on reload");
+    await replyBox.press("Control+Enter");
+    await page.getByText("Reply sent.", {exact: true}).waitFor();
+    if ((await call("read", (await call("inbox")).rows[0].id)).body !== "Meant for research")
+      throw Error("The saved reply did not reach its addressee");
+    await page.locator(".inline-composer .compose-address b").filter({hasText: seat}).waitFor();
+    await replyBox.fill("Discard me");
+    await page.getByRole("button", {name: "Discard draft"}).click();
+    if (await addressee.innerText() !== seat) throw Error("Discard did not return to the latest sender");
+
     await page.goto(permalink);
     await page.getByText("The reading list is ready.").waitFor();
     await page.getByRole("button", {name: "Reply", exact: true}).click();
