@@ -219,7 +219,13 @@ async function waitForFixture(url, instance, processError) {
     await agentsTab(/^Settings/);
     await page.getByLabel("CLI to revoke",{exact:true}).selectOption({index:1});
     await page.getByRole("button",{name:"Revoke CLI…",exact:true}).click();
-    await page.getByRole("button",{name:"Cancel",exact:true}).click();
+    const focusedText=()=>page.evaluate(()=>document.activeElement.textContent.trim());
+    if(await focusedText()!=="Cancel")throw Error("The confirmation did not take focus");
+    await page.keyboard.press("Escape");
+    if(await focusedText()!=="Revoke CLI…")throw Error("Escape did not return focus to the revoke button");
+    await page.getByRole("button",{name:"Revoke CLI…",exact:true}).press("Enter");
+    await page.keyboard.press("Enter");
+    if(await focusedText()!=="Revoke CLI…")throw Error("Cancel did not return focus to the revoke button");
     if(child.spawnSync(native,["status",url],{env:fixtureEnv,encoding:"utf8"}).status!==0)throw Error("CLI revoked without confirmation");
     await page.getByRole("button",{name:"Revoke CLI…",exact:true}).click();
     await page.getByRole("button",{name:"Yes, revoke CLI",exact:true}).click();
@@ -614,7 +620,15 @@ async function waitForFixture(url, instance, processError) {
     await page.mouse.click(370, 400);
     if (await mailboxes.getAttribute("aria-expanded") !== "false") throw Error("The shade did not close the drawer");
     await mailboxes.click();
-    await page.locator(".account-footer summary").click();
+    // Escape closes the account menu first and leaves the drawer open around it.
+    const account = page.locator(".account-footer summary");
+    await account.press("Enter");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Escape");
+    if (await page.locator(".account-footer details[open]").count()) throw Error("Escape did not close the account menu");
+    if (!await account.evaluate(el => el === document.activeElement)) throw Error("Escape did not return focus to the account menu");
+    if (await mailboxes.getAttribute("aria-expanded") !== "true") throw Error("Escape in the account menu closed the drawer");
+    await account.click();
     await page.getByRole("button", { name: "Sign out", exact: true }).click();
     await page.getByRole("button", { name: "Sign in", exact: true }).waitFor();
     console.log(

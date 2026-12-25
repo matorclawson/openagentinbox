@@ -41,7 +41,13 @@ export function IdentityChip({name, link, follow, signOut}: {
   name: string; link?: () => void; follow: Follow; signOut: () => void;
 }) {
   return <footer className="account-footer">
-    <details>
+    <details onKeyDown={event => {
+      const menu = event.currentTarget;
+      if (event.key !== "Escape" || !menu.open) return;
+      event.stopPropagation();
+      menu.open = false;
+      menu.querySelector("summary")?.focus();
+    }}>
       <summary aria-label={"Account menu for " + name}>
         <span className="monogram" aria-hidden="true">{name.slice(0, 2).toUpperCase()}</span>
         <span className="identity"><strong>{name}</strong><small>Workspace owner</small></span>
