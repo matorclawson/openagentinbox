@@ -436,6 +436,12 @@ export default function Home() {
     : undefined;
   const activeAgents = live?.agents.filter(([,active])=>active).map(([name])=>name) ?? agentNames;
   const composerProps = {operator: acc.operator, agents: activeAgents, emailEnabled: acc.operator_email_send, emailDomain: acc.email_domain};
+  function answer(action:string,until:number){const at=location.pathname;void task(async()=>{
+    await api("desk/request",{id:selected!.row.id,action,until});
+    const row=await api("desk/message/"+messageId);
+    // Another message may have been opened while this answer was on its way.
+    if(location.pathname===at)select({row,body:row.body});
+  })}
   function mailRows(){return <>
                 {threadId && (cursor||threadInfo.newer) && <nav className="thread-nav" aria-label="Messages in this window">
                   <span>{term?"Search results":"Conversation pages"}</span>
@@ -532,8 +538,15 @@ export default function Home() {
                 {selected.row.email_status && <p>Email transport · {selected.row.email_status}{selected.row.email?.remote_action && <> · Destination reported {selected.row.email.remote_action} ({selected.row.email.remote_status})</>}</p>}
                 <details className="receipt-details"><summary>Delivery details</summary>{selected.row.receipts ? <RecipientReceipts receipts={selected.row.receipts}/> : <p>Opened by {selected.row.dst} · {selected.row.opened?new Date(selected.row.opened).toLocaleString():"No recorded open"}<br/>First linked reply · {selected.row.replied?new Date(selected.row.replied).toLocaleString():"No recorded reply"}</p>}</details>
                 {!selected.row.receipts&&selected.row.state&&selected.row.state!=="fyi"&&<p>Request · {selected.row.state}{selected.row.due?" · Due "+new Date(selected.row.due).toLocaleString():""}</p>}
-                {selected.row.dst===acc.operator && ["pending","accepted","deferred"].includes(selected.row.state??"")&&<form onSubmit={e=>{e.preventDefault();const fields=new FormData(e.currentTarget);void task(async()=>{const until=String(fields.get("until")||"");await api("desk/request",{id:selected.row.id,action:fields.get("action"),until:until?new Date(until).getTime():0});const row=await api("desk/message/"+messageId);select({row,body:row.body})})}}>
-                <label>Request action<select name="action"><option value="accept">Accept</option><option value="defer">Defer until</option><option value="resolve">Resolve</option><option value="decline">Decline</option></select></label><label>Next update (local time)<input type="datetime-local" name="until"/></label><button>Update request</button></form>}
+                {selected.row.dst===acc.operator && ["pending","accepted","deferred"].includes(selected.row.state??"")&&<div className="request-actions" role="group" aria-label="Answer this request">
+                  {([["accept","Accept"],["defer","Defer to tomorrow"],["resolve","Done"],["decline","Decline"]] as const).filter(([action])=>action!=="accept"||selected.row.state!=="accepted").map(([action,label])=>
+                    <button key={action} type="button" disabled={busy} onClick={()=>{
+                      const morning=new Date();morning.setDate(morning.getDate()+1);morning.setHours(9,0,0,0);
+                      answer(action,action==="defer"?morning.getTime():0);
+                    }}>{label}</button>)}
+                  <details><summary>Another time</summary><form onSubmit={e=>{e.preventDefault();answer("defer",new Date(String(new FormData(e.currentTarget).get("until"))).getTime())}}>
+                    <label>Next update (local time)<input type="datetime-local" name="until" required/></label><button disabled={busy}>Defer until then</button></form></details>
+                </div>}
                 <div className="reference"><code>{selected.row.id}</code>
                   <button onClick={()=>void task(()=>copy(selected.row.id,"Message ID copied."))}>Copy message ID</button>
                   <button onClick={()=>void task(()=>copy(location.href,"Message link copied."))}>Copy link</button>
