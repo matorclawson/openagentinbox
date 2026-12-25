@@ -5,9 +5,9 @@ Delivers OpenAgentInbox messages to one Pomar seat as turns and replies with the
     openagentinbox-pomar-bridge --mailbox NAME --seat SEAT --venue DIR --allow-sender NAME \
       --subject-prefix TEXT --since SEQ --out DIR [--policy FILE] [--once]
 
-`--mailbox` is a local `openagentinbox-client` profile. `--oai` and `--pomar` name other client and Pomar binaries. Without `--policy` every permission request is refused. Inbox pages are read back to `--since` or the newest claim.
+`--mailbox` is a local `openagentinbox-client` profile. `--oai` and `--pomar` name other client and Pomar binaries. Without `--policy` every permission request is refused. Inbox pages are read back to `--since` on every poll, so keep it recent.
 
-Claims are kept in `~/.local/state/openagentinbox/pomar-bridge/` (`XDG_STATE_HOME` is ignored, so one user has one ledger per seat), one mode-0700 directory per canonical venue and seat. A seat held by an unresolved claim takes no input until `--reconcile ID`, with `--without-diff` if its diff cannot be recovered.
+Claims are kept in `~/.local/state/openagentinbox/pomar-bridge/` (`XDG_STATE_HOME` is ignored, but `HOME` is trusted: run a seat's bridge with the same `HOME` every time, or it starts a second ledger), one mode-0700 directory per canonical venue and seat. A seat held by an unresolved claim takes no input until `--reconcile ID`, with `--without-diff` if its diff cannot be recovered.
 
 ## Moving from the built-in bridge
 

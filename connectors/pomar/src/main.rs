@@ -205,17 +205,11 @@ fn text<'a>(v: &'a Value, k: &str) -> Result<&'a str> {
         .ok_or_else(|| io::Error::other("missing message field"))
 }
 
-/// Allowlisted unclaimed messages, oldest first. Pages are followed back to
-/// `--since`, or to the newest claim: claims are taken oldest first, so nothing
-/// unclaimed lies below it.
+/// Allowlisted unclaimed messages, oldest first. Pages are always followed back
+/// to `--since`: the sender and subject filters may differ between runs, so an
+/// earlier claim says nothing about the mail below it.
 fn pending(o: &Options, done: &Value) -> Result<Vec<Value>> {
-    let floor = done
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter_map(|(_, r)| r["seq"].as_u64())
-        .chain(o.since)
-        .max();
+    let floor = o.since;
     let mut rows: Vec<Value> = vec![];
     let mut before = String::new();
     loop {
@@ -681,7 +675,7 @@ fn handle(o: &Options, row: &Value, state: &mut Value) -> Result<Value> {
     let ident = text(row, "id")?;
     let message = json_of(&oai(o, &["read", ident])?)?;
     let body = text(&message, "body")?;
-    let mut record = json!({"seq":row["seq"],"src":row["src"],"subject":row["subject"],"status":"claimed","replied":false,
+    let mut record = json!({"src":row["src"],"subject":row["subject"],"status":"claimed","replied":false,
         "body_sha256":format!("{:x}", Sha256::digest(body.as_bytes()))});
     if let Some(p) = &o.policy {
         record["policy_sha256"] = json!(p.sha256);

@@ -268,12 +268,23 @@ def check_every_page_is_read():
         assert sorted(state) == ["m1", "m2"], state
         assert [c for c in (d / "calls").read_text().splitlines() if c.startswith("prompt")] == [
             "prompt body of m1", "prompt body of m2"]
-        # After a restart the newest claim bounds the walk, and nothing runs again.
+        # A restart walks the pages again and runs nothing twice.
         (d / "pages").unlink()
         calls = (d / "calls").read_text()
         assert bridge().returncode == 0
-        assert (d / "pages").read_text().split() == ["newest"]
+        assert (d / "pages").read_text().split() == ["newest", "older"]
         assert (d / "calls").read_text() == calls
+
+
+def check_widened_filter_finds_older_mail():
+    with tempfile.TemporaryDirectory() as raw:
+        d = Path(raw).resolve()
+        bridge = stand_ins(d)
+        (d / "paged").touch()
+        assert bridge("--subject-prefix", "task two").returncode == 0
+        assert sorted(json.loads((state_dir(d) / "state.json").read_text())) == ["m2"]
+        assert bridge().returncode == 0
+        assert sorted(json.loads((state_dir(d) / "state.json").read_text())) == ["m1", "m2"]
 
 
 def main():
@@ -323,6 +334,7 @@ def main():
     check_correction_after_lost_reply()
     check_intake_is_explicit()
     check_every_page_is_read()
+    check_widened_filter_finds_older_mail()
     print("PASS pomar mail bridge")
 
 
