@@ -498,7 +498,7 @@ export default function Home() {
           refresh={threadId ? refreshMail : undefined} busy={busy}/>
         <div className={withPane ? "split-view" : undefined}>
         {withPane && <InboxPane key={paneBox + paneSent} box={paneBox} sent={paneSent} current={messageId}
-          thread={threadId ? decodeURIComponent(threadId) : selected?.row.thread} newest={newest} now={now} follow={follow}/>}
+          thread={threadId ? decodeURIComponent(threadId) : encodeURIComponent(selected?.row.id ?? "") === messageId ? selected?.row.thread : undefined} newest={newest} now={now} follow={follow}/>}
         <div className="canvas">
           {feedback}
           {messageId && encodeURIComponent(selected?.row.id ?? "") !== messageId ? (<p>{error ? "Message unavailable." : "Opening message…"}</p>) : selected && messageId ? (
