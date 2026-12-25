@@ -1,0 +1,145 @@
+/* ZEO Design System v1.2.1: Putty Light, Inverted Chalk Dark, Dispatch Teal. Loaded last. */
+@font-face{font-family:"Instrument Sans";src:url("/fonts/instrument-sans-latin.woff2") format("woff2");font-weight:400 700;font-display:swap}
+@font-face{font-family:"Spline Sans Mono";src:url("/fonts/spline-sans-mono-latin.woff2") format("woff2");font-weight:300 700;font-display:swap}
+/* The existing screens read the brand variables, so point those at the ZEO tokens. */
+html[data-zeo-app],html[data-zeo-app][data-zeo-theme]{
+  --font-serif:"Source Serif 4",Georgia,serif;--color-destructive:var(--zeo-err-ink);
+  --color-background:var(--zeo-bg);--color-foreground:var(--zeo-ink);
+  --color-card:var(--zeo-surface);--color-card-foreground:var(--zeo-ink);--color-warm-white:var(--zeo-card);
+  --color-popover:var(--zeo-card);--color-popover-foreground:var(--zeo-ink);
+  --color-primary:var(--zeo-accent);--color-primary-foreground:var(--zeo-accent-ink);
+  --color-secondary:var(--zeo-accent);--color-accent:var(--zeo-accent);--color-ring:var(--zeo-accent);
+  --color-muted:var(--zeo-inset);--color-muted-foreground:var(--zeo-ink-2);
+  --color-border:var(--zeo-border-hair);--color-input:var(--zeo-border-hair);--color-navy:var(--zeo-ink);
+  --color-sage:var(--zeo-accent);--color-terracotta:var(--zeo-accent);
+  --background-image-hero:none;
+  --font-display:"Instrument Sans",system-ui,sans-serif;--font-mono:"Spline Sans Mono",ui-monospace,monospace;
+  --radius-lg:4px;--radius-md:3px;--radius-sm:3px;--radius-2xl:4px;
+  --shadow-soft:var(--zeo-shadow-switch);--shadow-card:var(--zeo-shadow-card);
+}
+html[data-zeo-app] body{background:var(--zeo-bg);color:var(--zeo-ink);font-family:var(--font-display)}
+html[data-zeo-app] :is(h1,h2,h3,button,.wordmark){font-family:"Space Grotesk",system-ui,sans-serif;letter-spacing:-.01em}
+html[data-zeo-app] :is(.shell,.gate){background:var(--zeo-bg);color:var(--zeo-ink)}
+html[data-zeo-app] .shell{--teal:var(--zeo-accent);--paper:var(--zeo-card);grid-template-columns:var(--zeo-rail-w) minmax(0,1fr)}
+
+/* Switches: ink border and a hard offset that shortens when pressed. */
+html[data-zeo-app] :is(.desk,.gate,.inbox-dialog) button{border:1.5px solid var(--zeo-border-ink);border-radius:3px;background:var(--zeo-card);color:var(--zeo-ink);box-shadow:var(--zeo-shadow-switch)}
+html[data-zeo-app] :is(.desk,.gate,.inbox-dialog) button:active:not(:disabled){box-shadow:var(--zeo-shadow-switch-active);translate:1px 1px}
+html[data-zeo-app] :is(.desk,.gate) button.primary{background:var(--zeo-accent);color:var(--zeo-accent-ink)}
+html[data-zeo-app] .desk :is(.thread-message-toggle,button.post-row,.recipient-results button,.recipient-chip button,.stream li button){box-shadow:none;border-width:0 0 1px;border-color:var(--zeo-border-hair);translate:none}
+html[data-zeo-app] :is(.shell,.gate) :is(.card,.mail-panel,.reader,.agentrow,.overview){background:var(--zeo-card);border:1.5px solid var(--zeo-border-ink);border-radius:4px;box-shadow:var(--zeo-shadow-card)}
+html[data-zeo-app] :is(input,select,textarea){border:1.5px solid var(--zeo-border-ink);border-radius:3px;background:var(--zeo-card);color:var(--zeo-ink)}
+html[data-zeo-app] .mail-tools form input{border:0}
+
+/* Dark instrument rail, in both themes. */
+html[data-zeo-app] .shell>aside{
+  --ink:var(--zeo-rail-ink);--muted:var(--zeo-rail-muted);--line:var(--zeo-rail-border);--paper:var(--zeo-rail-active);
+  --color-muted:var(--zeo-rail-active);--color-background:var(--zeo-rail-bg);
+  background:var(--zeo-rail-bg);color:var(--zeo-rail-ink);border-right:1.5px solid var(--zeo-rail-edge);padding:12px 10px}
+html[data-zeo-app] .shell aside .brand{display:flex;align-items:center;gap:9px;margin:0;color:var(--zeo-rail-ink);font-size:13px;text-transform:uppercase;letter-spacing:.02em}
+html[data-zeo-app] .gate .brand{display:flex;align-items:center;gap:9px;color:var(--zeo-ink)}
+html[data-zeo-app] .emblem{display:grid;place-items:center;width:28px;height:28px;border-radius:3px;background:var(--zeo-accent);color:var(--zeo-accent-ink)}
+html[data-zeo-app] .wordmark{display:grid;line-height:1.3;color:inherit}
+html[data-zeo-app] .wordmark small{font:500 var(--zeo-text-meta) var(--font-mono);letter-spacing:.06em;color:var(--zeo-rail-muted)}
+html[data-zeo-app] .gate .wordmark small{color:var(--zeo-ink-2)}
+html[data-zeo-app] .brand-home{text-decoration:none}
+html[data-zeo-app] .rail-label,html[data-zeo-app] .shell aside .inbox-switcher h2{font:600 var(--zeo-text-meta) var(--font-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--zeo-rail-muted);margin:14px 8px 4px}
+html[data-zeo-app] .shell aside nav{margin:0 0 14px;gap:2px}
+html[data-zeo-app] .shell aside nav button{color:var(--zeo-rail-ink);border:0;box-shadow:none;border-radius:3px;padding:7px 9px;min-height:32px;background:transparent;font-size:13px}
+html[data-zeo-app] .shell aside nav button:hover,html[data-zeo-app] .shell aside nav button[aria-current]{background:var(--zeo-rail-active)}
+html[data-zeo-app] .shell aside nav button[aria-current]{box-shadow:inset 3px 0 var(--zeo-accent)}
+html[data-zeo-app] .shell aside nav svg{width:15px;height:15px}
+html[data-zeo-app] .shell aside .workspace{background:var(--zeo-rail-active);border:1px solid var(--zeo-rail-border);border-radius:3px;margin:14px 0 0;color:var(--zeo-rail-ink)}
+html[data-zeo-app] .shell aside .workspace small{color:var(--zeo-rail-muted)}
+html[data-zeo-app] .shell aside :is(.workspace a,.workspace button,.workspace input){color:var(--zeo-rail-ink);background:transparent;border-color:var(--zeo-rail-border)}
+
+/* Signed-in identity chip. */
+html[data-zeo-app] .shell aside .account-footer{margin-top:auto;display:block;width:100%;border-top:1px solid var(--zeo-rail-border);padding:10px 0 0}
+html[data-zeo-app] .account-footer details{display:flex;flex-direction:column;width:100%}
+html[data-zeo-app] .account-footer summary{display:flex;align-items:center;gap:10px;padding:8px 10px;cursor:pointer;list-style:none;border:1.5px solid var(--zeo-rail-ink);border-radius:var(--zeo-r-md);background:var(--zeo-rail-active);box-shadow:2px 2px 0 var(--zeo-rail-ink)}
+html[data-zeo-app] .account-footer summary::-webkit-details-marker{display:none}
+html[data-zeo-app] .monogram{display:grid;place-items:center;width:28px;height:28px;flex:none;border-radius:3px;background:var(--zeo-accent);color:var(--zeo-accent-ink);font:700 var(--zeo-text-meta) var(--font-mono)}
+html[data-zeo-app] .identity{display:grid;flex:1;min-width:0;line-height:1.3;font-size:13px;overflow-wrap:anywhere}
+html[data-zeo-app] .identity small{font-size:var(--zeo-text-meta);color:var(--zeo-rail-muted)}
+html[data-zeo-app] .account-menu{display:grid;gap:2px;padding:8px 0 0}
+html[data-zeo-app] .account-menu :is(a,button){display:flex;align-items:center;justify-content:flex-start;gap:7px;padding:6px 9px;font-size:13px;color:var(--zeo-rail-ink);background:transparent;border:0;border-radius:3px;text-decoration:none}
+html[data-zeo-app] .account-menu :is(a,button):hover{background:var(--zeo-rail-active)}
+
+/* 48px topbar with uniform 32px controls. */
+html[data-zeo-app] .shell .desk>header.topbar{display:flex;align-items:center;gap:10px;height:48px;min-height:48px;padding:0 24px;position:sticky;top:0;z-index:4;background:var(--zeo-surface);border-bottom:1.5px solid var(--zeo-border-ink);text-transform:none}
+html[data-zeo-app] .crumbs{display:flex;align-items:center;gap:6px;margin:0 auto 0 0;min-width:0;font:500 12px var(--font-mono);white-space:nowrap;overflow:hidden}
+html[data-zeo-app] .crumbs>*{overflow:hidden;text-overflow:ellipsis}
+html[data-zeo-app] .crumbs svg{flex:none;color:var(--zeo-ink-2)}
+html[data-zeo-app] .crumbs a{color:var(--zeo-ink-2)}
+html[data-zeo-app] .crumbs [aria-current]{color:var(--zeo-ink);font-weight:700}
+html[data-zeo-app] .shell .desk>header.topbar button{height:32px;min-height:32px;padding:0 10px;font-size:13px;flex:none}
+html[data-zeo-app] .shell .desk>header.topbar button.square{width:32px;padding:0}
+/* The sidebar already offers this search where it is shown. */
+@media(min-width:741px){html[data-zeo-app] .shell .desk>header.topbar button.topbar-search{display:none}}
+html[data-zeo-app] .shell .canvas{padding-top:24px}
+
+/* Page headings sit on the desk; the mascot art belongs to the sign-in gate only. */
+html[data-zeo-app] .shell :is(.mail-art,.mail-heading>.mail-art,.section-title .mator){display:none}
+html[data-zeo-app] .shell :is(.mail-heading h1,.section-title h1,.preferences>h1,.conversation-heading h1){font-size:26px;letter-spacing:-.025em;color:var(--zeo-ink)}
+html[data-zeo-app] .shell .mail-heading p{font:500 12px var(--font-mono);color:var(--zeo-ink-2)}
+
+@media(max-width:740px){
+  html[data-zeo-app] .shell>aside{border-right:0;border-bottom:1.5px solid var(--zeo-rail-edge);padding:8px 12px}
+  html[data-zeo-app] .shell aside:not(.expanded)>:not(.brand-home):not(.mobile-menu){display:none}
+  html[data-zeo-app] .shell aside .mobile-menu{background:var(--zeo-rail-active);color:var(--zeo-rail-ink);border:1px solid var(--zeo-rail-border);height:36px}
+  html[data-zeo-app] .shell aside :is(.rail-label,nav,.account-footer){width:100%}
+  html[data-zeo-app] .shell .desk>header.topbar{padding:0 12px;gap:8px}
+  html[data-zeo-app] .shell .desk>header.topbar button{height:36px;min-height:36px}
+  html[data-zeo-app] .shell .desk>header.topbar button.square{width:36px}
+}
+
+/* Older brand rules are more specific than the shell rules above; restate these. */
+html[data-zeo-app] :is(.shell aside,.gate) .brand span.wordmark{color:inherit}
+html[data-zeo-app] :is(.shell aside,.gate) .brand span.emblem{color:var(--zeo-accent-ink)}
+html[data-zeo-app] :is(.shell aside,.gate) .brand .emblem svg{color:var(--zeo-accent-ink);width:17px;margin:0}
+html[data-zeo-app] .shell .desk>header.topbar button svg{color:inherit}
+html[data-zeo-app] .mail-tools form input{background:transparent;box-shadow:none}
+html[data-zeo-app] .desk .composer{padding:clamp(14px,3vw,24px)}
+html[data-zeo-app] .desk .composer.inline-composer{padding:16px clamp(12px,3vw,28px)}
+html[data-zeo-app] .gate .auth::before{display:none}
+.shortcut-list{display:grid;gap:6px;margin:0}
+.shortcut-list>div{display:flex;justify-content:space-between;gap:16px}
+.shortcut-list :is(dt,dd){margin:0}
+.compose-actions{display:flex;flex-wrap:wrap;gap:12px}
+/* An older dark rule would otherwise leave fields with a faint border. */
+html[data-zeo-app][data-zeo-theme=dark] :is(.desk,.gate) :is(input,select,textarea){border-color:var(--zeo-border-ink)}
+html[data-zeo-app][data-zeo-theme=dark] .desk .mail-tools form input{border-color:transparent}
+
+/* Below 768px the rail is a top bar, and its menu slides over the page. */
+html[data-zeo-app] .drawer-shade{display:none}
+@media(max-width:767px){
+  html[data-zeo-app] .shell{display:block}
+  html[data-zeo-app] .shell>aside{position:static;height:auto;display:flex;flex-direction:row;flex-wrap:wrap;align-items:center;gap:8px;overflow:visible;border-right:0;border-bottom:1.5px solid var(--zeo-rail-edge);padding:8px 12px}
+  html[data-zeo-app] .shell aside .brand-home{margin-right:auto}
+  html[data-zeo-app] .shell aside:not(.expanded)>:not(.brand-home):not(.mobile-menu){display:none}
+  html[data-zeo-app] .shell aside .mobile-menu{display:inline-flex;height:36px;background:var(--zeo-rail-active);color:var(--zeo-rail-ink);border:1px solid var(--zeo-rail-border)}
+  html[data-zeo-app] .shell>aside.expanded{position:fixed;inset:0 auto 0 0;z-index:20;width:min(300px,86vw);height:100dvh;flex-direction:column;flex-wrap:nowrap;align-items:stretch;overflow-y:auto;border-right:1.5px solid var(--zeo-rail-edge);border-bottom:0;animation:drawer-in .16s ease-out}
+  html[data-zeo-app] .shell aside.expanded>*{flex:none}
+  html[data-zeo-app] .shell aside.expanded .account-footer{margin-top:auto}
+  html[data-zeo-app] .shell aside :is(.rail-label,nav,.account-footer,.inbox-switcher,.workspace-switcher){width:100%;margin-left:0;margin-right:0}
+  html[data-zeo-app] .shell aside nav{display:grid}
+  html[data-zeo-app] .shell aside nav button{justify-content:flex-start}
+  html[data-zeo-app] .drawer-shade{display:block;position:fixed;inset:0;z-index:15;background:var(--zeo-scrim)}
+}
+@keyframes drawer-in{from{translate:-100% 0}}
+@media(prefers-reduced-motion:reduce){html[data-zeo-app] .shell>aside.expanded{animation:none}}
+
+/* On a phone each overdue request is a block, so nothing hides off to the side. */
+@media(max-width:560px){
+  html[data-zeo-app] .requests-table :is(table,tbody,tr,td){display:block;width:100%}
+  html[data-zeo-app] .requests-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  html[data-zeo-app] .requests-table tr{border-bottom:1.5px solid var(--zeo-border-ink);padding:8px 0}
+  html[data-zeo-app] .requests-table td{display:flex;flex-wrap:wrap;gap:8px;padding:3px 0;border:0;white-space:normal}
+  html[data-zeo-app] .requests-table td::before{content:attr(data-label);flex:none;width:64px;font:500 var(--zeo-text-meta) var(--font-mono);color:var(--zeo-ink-2)}
+  html[data-zeo-app] .requests-table td>.error{flex-basis:100%;margin:4px 0}
+}
+/* Only the titles in the activity feed read as text; the request actions stay switches. */
+html[data-zeo-app] .desk .stream li button{border:0;padding:0;background:none}
+/* Found on the 1,000-message fixture: warning text in dark, and the rail's archived count in light. */
+html[data-zeo-app][data-zeo-theme=dark] .shell :is(.agent-tabs .badge,.danger-zone h2){color:var(--zeo-err-ink)}
+html[data-zeo-app] .shell aside .inactive-inboxes summary small{color:var(--zeo-rail-muted)}

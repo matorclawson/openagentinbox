@@ -88,13 +88,20 @@ function AddAgents({ data, known, operator, changed }: { data: Live | null; know
       } catch (e) {
         // Keep what was not created in the box, so it can be sent again.
         setText(names.slice(done.length).join("\n"));
-        throw Error(names[done.length] + ": " + (e as Error).message + (done.length ? " (" + count(done.length, "agent") + " before it created)" : ""));
-      } finally {
-        if (done.length) await changed();
+        // A create can commit and lose its answer, the first one too, so always reload the list.
+        const fresh = await changed().then(() => true, () => false);
+        throw Error(names[done.length] + ": " + (e as Error).message + (done.length ? ". Created before it: " + done.join(", ") : "") + ". The rest are still in the box; " +
+          (fresh ? "check the agent list" : "the agent list could not be refreshed, so reload the page") + " before adding " + names[done.length] + " again.");
       }
+      await changed();
       setMessage("Created " + done.join(", ") + ".");
     } else {
-      await post("onboarding", { id: target, names });
+      try {
+        await post("onboarding", { id: target, names });
+      } catch (e) {
+        const fresh = await changed().then(() => true, () => false);
+        throw fresh ? e : Error((e as Error).message + ". The agent list could not be refreshed; reload the page before trying again.");
+      }
       const client = paired.find(p => p[0] === target)![1];
       keep(names.map(name => ({ name, target, client })));
       setMessage("Added " + names.join(", ") + " to " + client + ".");
@@ -312,7 +319,7 @@ function RevokeZone({ data, known }: { data: Live | null; known: string[] }) {
       <label>CLI to revoke<select aria-label="CLI to revoke" value={chosenClient?.[0] ?? ""} onChange={e => pickClient(e.target.value)}>
         <option value="">Choose a CLI</option>{paired.map(c => <option key={c[0]} value={c[0]}>{clientName(c)}</option>)}
       </select></label>
-      <Confirm key={chosenClient?.[0] ?? ""} label="Revoke CLI…" disabled={busy || !chosenClient} yes="Yes, revoke CLI"
+      <Confirm key={chosenClient?.[0] ?? ""} label="Revoke CLI…" removesRow={paired.length === 1} disabled={busy || !chosenClient} yes="Yes, revoke CLI"
         question={chosenClient && <><strong>{clientName(chosenClient)}</strong> is disconnected and its unclaimed names are dropped. Agents already set up keep their own access.</>}
         run={() => void act(async () => { await post("pair/revoke", { id: chosenClient![0] }); pickClient(""); setMessage("CLI revoked.") })} />
     </div>}

@@ -42,6 +42,7 @@ verify-go: check-go-venue
 	bash scripts/build-clients.sh dist/ui
 
 verify-web: check-web-venue
+	node scripts/check-zeo-tokens.mjs . --ui-dir web
 	mkdir -p build
 	go build -o build/openagentinboxd ./cmd/openagentinboxd
 	bash scripts/build-clients.sh dist/ui

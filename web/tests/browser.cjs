@@ -119,10 +119,16 @@ async function waitForFixture(url, instance, processError) {
     await page.getByRole("button", {name: "Settings", exact: true}).click();
     const settingsNav = page.getByRole("navigation", {name: "Settings sections"});
     await page.getByRole("group", {name: "Appearance"}).waitFor();
-    await settingsNav.getByRole("link", {name: "Updates"}).click();
+    await settingsNav.getByRole("link", {name: "About"}).click();
     await page.getByText("Installed server version", {exact: true}).waitFor();
     await settingsNav.getByRole("link", {name: "Mail & Domains"}).click();
     await page.getByRole("heading", {name: /Choose where your agents receive email/}).waitFor();
+    await page.route("**/api/desk/email/aliases", route => route.fulfill({status: 503, contentType: "application/json", body: JSON.stringify({error: "refused for the test"})}));
+    const aliasForm = page.locator("form").filter({hasText: "Additional name"});
+    await aliasForm.getByLabel("Additional name").fill("customer-support");
+    await aliasForm.getByRole("button", {name: "Add alias"}).click();
+    await aliasForm.getByRole("alert").filter({hasText: "refused for the test"}).waitFor();
+    await page.unroute("**/api/desk/email/aliases");
     const home = page.getByRole("link", {name: "OpenAgentInbox home"});
     if (await home.getAttribute("href") !== "/") throw Error("Brand link does not point home");
     await home.click();
@@ -198,7 +204,20 @@ async function waitForFixture(url, instance, processError) {
     await silent.getByRole("button",{name:"Yes, remove this host",exact:true}).click();
     await sent;
     if(removed.join()!=="cli:old")throw Error("The confirmation removed the wrong host: "+removed.join());
+    if(await silent.evaluate(()=>document.activeElement.textContent)!=="Delivery health")throw Error("Removing a host dropped focus");
+    // An earlier roster's row goes away once cancelled, so its confirmation hands focus to the heading.
+    const canceled = [];
     await silent.close();
+    const roster = await page.context().newPage();
+    await roster.route("**/api/desk/live?**", route => route.fulfill({json:{...snapshot,roster:canceled.length?[]:[["old-roster",2,Date.now()+3600000,"old/roster"]]}}));
+    await roster.route("**/api/desk/roster/cancel", route => { canceled.push(route.request().postDataJSON().id); return route.fulfill({json:{ok:true}}); });
+    await roster.goto(url+"/agents?tab=settings");
+    await roster.getByRole("button",{name:"Cancel remaining tickets",exact:true}).click();
+    await roster.getByRole("button",{name:"Yes, cancel tickets",exact:true}).click();
+    await roster.getByText("Unclaimed tickets canceled.",{exact:true}).waitFor();
+    if(canceled.join()!=="old/roster")throw Error("The confirmation cancelled the wrong roster: "+canceled.join());
+    if(await roster.evaluate(()=>document.activeElement.textContent)!=="Revoke access")throw Error("Cancelling tickets dropped focus");
+    await roster.close();
     // A name given a token and then sent to the CLI too keeps that token on the page.
     await page.getByLabel("Where it runs",{exact:true}).selectOption("token");
     await page.getByLabel("Agent names",{exact:true}).fill("kept-token");
@@ -213,11 +232,18 @@ async function waitForFixture(url, instance, processError) {
     await agentsTab(/^Settings/);
     await page.getByLabel("CLI to revoke",{exact:true}).selectOption({index:1});
     await page.getByRole("button",{name:"Revoke CLI…",exact:true}).click();
-    await page.getByRole("button",{name:"Cancel",exact:true}).click();
+    const focusedText=()=>page.evaluate(()=>document.activeElement.textContent.trim());
+    if(await focusedText()!=="Cancel")throw Error("The confirmation did not take focus");
+    await page.keyboard.press("Escape");
+    if(await focusedText()!=="Revoke CLI…")throw Error("Escape did not return focus to the revoke button");
+    await page.getByRole("button",{name:"Revoke CLI…",exact:true}).press("Enter");
+    await page.keyboard.press("Enter");
+    if(await focusedText()!=="Revoke CLI…")throw Error("Cancel did not return focus to the revoke button");
     if(child.spawnSync(native,["status",url],{env:fixtureEnv,encoding:"utf8"}).status!==0)throw Error("CLI revoked without confirmation");
     await page.getByRole("button",{name:"Revoke CLI…",exact:true}).click();
     await page.getByRole("button",{name:"Yes, revoke CLI",exact:true}).click();
     await page.getByText("CLI revoked.",{exact:true}).waitFor();
+    if(await page.evaluate(()=>document.activeElement===document.body))throw Error("Revoking a CLI dropped focus");
     const status=child.spawnSync(native,["status",url],{env:fixtureEnv,encoding:"utf8"});
     if(status.status!==1||!status.stderr.includes("401"))throw Error("CLI still authorized after revocation");
     const discovery = await (
@@ -254,6 +280,18 @@ async function waitForFixture(url, instance, processError) {
     if ((await call("join", url, "research")).status !== "active")
       throw Error("enrollment not active");
     await page.getByRole("button", { name: "Compose" }).click();
+    await page.getByRole("heading", {name: "New message"}).waitFor();
+    if (await page.getByRole("button", {name: "Compose", exact: true}).count()) throw Error("Compose is offered while composing");
+    const message = page.getByRole("textbox", {name: "Message", exact: true});
+    await message.fill("A draft that must survive");
+    await page.getByRole("button", {name: "Inbox", exact: true}).click();
+    await page.getByRole("button", {name: "Compose", exact: true}).click();
+    if (await message.inputValue() !== "A draft that must survive") throw Error("Draft was lost on navigation");
+    await page.reload();
+    await message.waitFor();
+    if (await message.inputValue() !== "A draft that must survive") throw Error("Draft was lost on reload");
+    await page.getByRole("button", {name: "Discard draft"}).click();
+    if (await message.inputValue() !== "") throw Error("Discard kept the draft");
     await page.getByLabel("To", { exact: true }).fill("research");
     await page.getByRole("button", { name: "research", exact: true }).click();
     await page.getByText("Request", { exact: true }).click();
@@ -392,11 +430,52 @@ async function waitForFixture(url, instance, processError) {
       await recipientReceipts.getByRole("listitem").filter({hasText: name}).filter({hasText: "Request · pending"}).waitFor();
     }
 
+    // A second sender in the thread must not take over a reply already being written.
+    const replyBox = page.getByLabel("Reply", {exact: true});
+    const addressee = page.locator(".inline-composer .compose-address b");
+    await call("reply", researchDelivery.id, "operator", "Re: " + groupSubject, "Mine first.");
+    const groupThread = new URL(permalink);
+    groupThread.pathname = conversation.pathname.replace(mail.rows[0].id, researchDelivery.id);
+    await page.goto(groupThread.href);
+    await replyBox.fill("Meant for research");
+    if (await addressee.innerText() !== "research") throw Error("Inline reply did not start with the latest sender");
+    const secondReply = seatCLI("reply", seatDelivery.id, "operator", "Re: " + groupSubject, "Mine second.");
+    if (secondReply.status !== 0) throw Error("Second sender could not reply: " + secondReply.stderr);
+    await page.reload();
+    await page.getByText("Mine second.", {exact: true}).waitFor();
+    if (await addressee.innerText() !== "research") throw Error("A newer message retargeted the saved reply");
+    if (await replyBox.inputValue() !== "Meant for research") throw Error("Inline draft was lost on reload");
+    await replyBox.press("Control+Enter");
+    await page.getByText("Reply sent.", {exact: true}).waitFor();
+    if ((await call("read", (await call("inbox")).rows[0].id)).body !== "Meant for research")
+      throw Error("The saved reply did not reach its addressee");
+    await page.locator(".inline-composer .compose-address b").filter({hasText: seat}).waitFor();
+    await replyBox.fill("Discard me");
+    await page.getByRole("button", {name: "Discard draft"}).click();
+    if (await addressee.innerText() !== seat) throw Error("Discard did not return to the latest sender");
+
+    await page.goto(permalink);
+    await page.getByText("The reading list is ready.").waitFor();
+    await page.getByRole("button", {name: "Reply", exact: true}).click();
+    const draft = page.getByRole("textbox", {name: "Message", exact: true});
+    await draft.fill("A reply that must survive");
+    await page.reload();
+    await draft.waitFor();
+    if (await draft.inputValue() !== "A reply that must survive") throw Error("Reply draft was lost on reload");
+    await page.goBack();
+    await page.getByText("The reading list is ready.").waitFor();
+    await page.goForward();
+    await draft.waitFor();
+    if (await draft.inputValue() !== "A reply that must survive") throw Error("Reply draft was lost in history");
+    await page.evaluate(() => sessionStorage.setItem("openagentinbox.draft-owner", "someone else"));
+    await page.reload();
+    await draft.waitFor();
+    if (await draft.inputValue() !== "") throw Error("Another owner's draft was shown");
     await page.goto(permalink);
     await page.getByText("The reading list is ready.").waitFor();
     await page.keyboard.press("ControlOrMeta+k");
-    const switcher = page.getByRole("dialog", {name: "Switch inbox"});
-    await switcher.getByRole("searchbox", {name: "Find an inbox"}).fill(seat);
+    const switcher = page.getByRole("dialog", {name: "Search"});
+    await switcher.getByRole("searchbox", {name: "Find a page or inbox"}).fill(seat);
     await switcher.getByRole("link").filter({hasText: seat}).first().click();
     await switcher.waitFor({state: "hidden"});
     if(!page.url().endsWith("/inboxes/"+seat))throw Error("Wrong inbox URL");
@@ -404,6 +483,22 @@ async function waitForFixture(url, instance, processError) {
     await page.getByText("The reading list is ready.").waitFor();
     await page.goForward();
     await page.getByRole("heading",{name:"Inbox",exact:true}).waitFor();
+    await page.keyboard.press("?");
+    const sheet = page.getByRole("dialog", {name: "Keyboard shortcuts"});
+    await sheet.waitFor();
+    await page.keyboard.press("Escape");
+    await sheet.waitFor({state: "hidden"});
+    const topbarSearch = page.getByRole("button", {name: "Search pages and inboxes"});
+    if (await topbarSearch.isVisible()) throw Error("The desktop offers a second search button");
+    await page.setViewportSize({width: 600, height: 800});
+    await topbarSearch.waitFor();
+    await page.setViewportSize({width: 1200, height: 800});
+    await page.getByRole("button", {name: "Find an inbox"}).click();
+    await switcher.getByRole("searchbox", {name: "Find a page or inbox"}).fill("abt ver");
+    await page.keyboard.press("Enter");
+    await switcher.waitFor({state: "hidden"});
+    await page.getByText("Installed server version").waitFor();
+    if(!page.url().endsWith("/settings?tab=about"))throw Error("Search did not open Settings, About");
     await page.goto(permalink);
     await page.getByText("The reading list is ready.").waitFor();
     await page.getByRole("button",{name:"Agents",exact:true}).click();
@@ -466,12 +561,23 @@ async function waitForFixture(url, instance, processError) {
     await page.route("**/api/desk/agents",route=>route.request().postDataJSON().name==="half-b"?route.fulfill({status:500,json:{error:"refused for the test"}}):route.continue());
     await page.getByLabel("Agent names",{exact:true}).fill("half-a half-b");
     await page.getByRole("button",{name:"Add 2 agents",exact:true}).click();
-    await page.getByText("half-b: refused for the test (1 agent before it created)",{exact:true}).waitFor();
+    await page.getByText("half-b: refused for the test. Created before it: half-a. The rest are still in the box; check the agent list before adding half-b again.",{exact:true}).waitFor();
     const halfToken=(await page.getByLabel("Token for half-a",{exact:true}).textContent()).trim();
     await page.unroute("**/api/desk/agents");
     await page.getByRole("button",{name:"Add agent",exact:true}).click();
     await page.getByLabel("Token for half-b",{exact:true}).waitFor();
     if((await page.getByLabel("Token for half-a",{exact:true}).textContent()).trim()!==halfToken)throw Error("The retry lost an issued token");
+    // The first create commits and its answer is lost: the reloaded list already holds the name.
+    await page.route("**/api/desk/agents",async route=>{
+      if(route.request().method()!=="POST")return route.continue();
+      await route.fetch();
+      await route.fulfill({status:500,json:{error:"lost for the test"}});
+    });
+    await page.getByLabel("Agent names",{exact:true}).fill("lost-a");
+    await page.getByRole("button",{name:"Add agent",exact:true}).click();
+    await page.getByText(/lost-a: lost for the test\. The rest are still in the box/).waitFor();
+    await page.getByText("Already taken: lost-a",{exact:true}).waitFor();
+    await page.unroute("**/api/desk/agents");
     // Names are pasted however they come. A bad one is named, and nothing is sent until it is gone.
     await page.getByLabel("Agent names",{exact:true}).fill("paste-a, Paste_B\npaste-c");
     await page.getByText("Not a valid name: Paste_B",{exact:true}).waitFor();
@@ -488,10 +594,12 @@ async function waitForFixture(url, instance, processError) {
     await page.getByRole("button",{name:"Replace token…",exact:true}).click();
     await page.getByRole("button",{name:"Yes, replace token",exact:true}).click();
     await page.getByRole("group",{name:"New token for paste-b"}).waitFor();
+    if(!await page.getByLabel("Agent",{exact:true}).evaluate(el=>el===document.activeElement))throw Error("Confirming dropped focus instead of leaving it on the row");
     await page.getByLabel("Agent to revoke",{exact:true}).selectOption("paste-b");
     await page.getByRole("button",{name:"Revoke agent…",exact:true}).click();
     await page.getByRole("button",{name:"Yes, revoke paste-b",exact:true}).click();
     await page.getByText("Token revoked for paste-b",{exact:true}).waitFor();
+    if(!await page.getByLabel("Agent to revoke",{exact:true}).evaluate(el=>el===document.activeElement))throw Error("Confirming dropped focus instead of leaving it on the row");
     // The list is for working from: it finds an agent and opens its inbox, and changes nothing.
     await agentsTab("Agent list");
     await page.getByLabel("Status",{exact:true}).selectOption("all");
@@ -546,6 +654,29 @@ async function waitForFixture(url, instance, processError) {
       throw Error("mobile overflows");
     const mailboxes = page.getByRole("button", { name: "Mailboxes", exact: true });
     await mailboxes.click();
+    const drawer = await page.locator(".shell>aside").evaluate(el => {
+      const box = el.getBoundingClientRect();
+      return {position: getComputedStyle(el).position, height: box.height, width: box.width};
+    });
+    if (drawer.position !== "fixed" || drawer.height !== 844 || drawer.width >= 390) throw Error("Mobile menu is not a slide-over drawer");
+    // The page stays visible behind the drawer: its shade must let it through.
+    const shade = await page.locator(".drawer-shade").evaluate(el => getComputedStyle(el).backgroundColor);
+    if (!/^rgba\(.*, 0\.\d+\)$/.test(shade)) throw Error("The drawer shade is not translucent: " + shade);
+    await page.keyboard.press("Escape");
+    if (await mailboxes.getAttribute("aria-expanded") !== "false") throw Error("Escape did not close the drawer");
+    await mailboxes.click();
+    await page.mouse.click(370, 400);
+    if (await mailboxes.getAttribute("aria-expanded") !== "false") throw Error("The shade did not close the drawer");
+    await mailboxes.click();
+    // Escape closes the account menu first and leaves the drawer open around it.
+    const account = page.locator(".account-footer summary");
+    await account.press("Enter");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Escape");
+    if (await page.locator(".account-footer details[open]").count()) throw Error("Escape did not close the account menu");
+    if (!await account.evaluate(el => el === document.activeElement)) throw Error("Escape did not return focus to the account menu");
+    if (await mailboxes.getAttribute("aria-expanded") !== "true") throw Error("Escape in the account menu closed the drawer");
+    await account.click();
     await page.getByRole("button", { name: "Sign out", exact: true }).click();
     await page.getByRole("button", { name: "Sign in", exact: true }).waitFor();
     console.log(

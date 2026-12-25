@@ -1,13 +1,12 @@
 "use client";
 import { useEffect, useState, useRef, type FormEvent } from "react";
 import {
-  Settings, Menu, ArrowDownLeft, ArrowUpRight, ChevronRight, MessageSquare,
+  Settings, Menu, ArrowDownLeft, ArrowUpRight, MessageSquare,
   Inbox,
   Send,
   Users,
   PenLine,
   RefreshCw,
-  LogOut,
   ArrowLeft,
   Mail,
   KeyRound,
@@ -24,6 +23,9 @@ import {Mator} from "./brand-art";
 import {InboxSwitcher, WorkspaceSwitcher, type InboxEntry} from "./workspace-nav";
 import {useWorkspace} from "./live";
 import { AgentsPage } from "./agents";
+import {IdentityChip, Topbar, type Crumb} from "./chrome";
+import {ShortcutSheet} from "./shortcuts";
+import {claimDrafts, clearDrafts} from "./drafts";
 type Session = {
   name: string | null;
   setup: boolean;
@@ -55,8 +57,8 @@ async function api(path: string, body?: object) {
 function Brand() {
   return (
     <div className="brand">
-      <img className="brand-icon" src="/brand/icon.png" alt="" width="32" height="32"/>
-      <span>Open</span>AgentInbox
+      <span className="emblem" aria-hidden="true"><Inbox size={17} strokeWidth={1.75}/></span>
+      <span className="wordmark">OpenAgentInbox<small>ZEO-OI // DISPATCH</small></span>
     </div>
   );
 }
@@ -82,6 +84,25 @@ export default function Home() {
     [acc, accounts] = useState<Accounts | null>(null);
   const now = useMailClock();
   const [menu, setMenu] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!menu) return;
+    // The page behind the drawer is inert, so it must not stay open on a wide window.
+    const wide = window.matchMedia("(min-width: 768px)");
+    const widen = () => { if (wide.matches) setMenu(false); };
+    function escape(event: KeyboardEvent) {
+      if (event.key !== "Escape" || document.querySelector("dialog[open]")) return;
+      setMenu(false);
+      menuButton.current?.focus();
+    }
+    widen();
+    wide.addEventListener("change", widen);
+    window.addEventListener("keydown", escape);
+    return () => {
+      wide.removeEventListener("change", widen);
+      window.removeEventListener("keydown", escape);
+    };
+  }, [menu]);
   const [path, setPath] = useState("/");
   const [shareSeat, setShareSeat] = useState("");
   const [pathname,queryString=""]=path.split("?");
@@ -124,8 +145,6 @@ export default function Home() {
     [busy, work] = useState(false),
     [error, warn] = useState(""),
     [notice, say] = useState("");
-  const [composeTarget, setComposeTarget] = useState<{to: string; subject: string; id?: string}>();
-  const [composeVersion, setComposeVersion] = useState(0);
   const [linked, setLinked] = useState("");
   const {data:live,connection}=useWorkspace(s?.name);
   const agentNames=live?.agents.map(([name])=>name)??acc?.agents??[];
@@ -149,6 +168,7 @@ export default function Home() {
     const info = await api("session");
     session(info);
     if (info.name) {
+      claimDrafts(info.name);
       const a = await api("desk/accounts");
       accounts(a);
       if(location.pathname==="/")navigate("/inboxes/"+a.operator,true);else setPath(location.pathname+location.search);
@@ -259,9 +279,10 @@ export default function Home() {
     say(success);
   }
   function compose(to = "", subject = "", replyTo="") {
-    setComposeTarget(to ? {to, subject, id: replyTo || undefined} : undefined);
-    setComposeVersion(version => version + 1);
     go("compose");
+    // The addressee lives in the history entry, so reload and Back keep the reply and its draft.
+    if (to) history.replaceState({...history.state, target: {to, subject, id: replyTo || undefined}}, "");
+    else history.replaceState({...history.state, target: undefined}, "");
   }
   async function connect(code = "") {
     const r = await api("connect", { code });
@@ -275,6 +296,9 @@ export default function Home() {
       await init();
     });
   }
+  const composeTarget: {to: string; subject: string; id?: string} | undefined =
+    typeof window === "undefined" ? undefined : history.state?.target;
+  const composeKey = composeTarget?.id ? "reply." + composeTarget.id : composeTarget ? "to." + composeTarget.to : "new";
   const feedback = (
     <>
       {error && (
@@ -387,6 +411,13 @@ export default function Home() {
   const titleText=currentThread?.title.trim()??"";
   const title=splitMail(titleText).subject||titleText.split(/\r?\n/).find(line=>line.trim()&&!/^(?:Priority|Final|Kind|Record-Ref|Record-Branch|Probe|Auto): /.test(line))||"Untitled conversation";
   function refreshMail(){void task(()=>load())}
+  const boxCrumb = (seat: string): Crumb => [seat, "/inboxes/" + encodeURIComponent(seat)];
+  const crumbs: Crumb[] = messageId ? [boxCrumb(readerBox), ["Message"]]
+    : folder === "settings" ? [["Settings", "/settings"], [settingsTab === "about" || settingsTab === "updates" ? "About" : settingsTab === "mail" ? "Mail & Domains" : settingsTab === "activity" ? "Activity" : "General"]]
+    : folder === "agents" ? [["Agents", "/agents"], [params.get("tab") === "add" ? "Add an agent" : params.get("tab") === "settings" ? "Agent settings" : "Agent list"]]
+    : folder === "compose" ? [["Compose"]]
+    : threadId ? [boxCrumb(box), ["Conversation"]]
+    : [boxCrumb(box), [folder === "sent" ? "Sent" : "Inbox"]];
   const parent = threadId && box === acc.operator && !term && !threadInfo.newer
     ? rows.find(row => row.dst === acc.operator && row.src !== acc.operator)
     : undefined;
@@ -407,7 +438,7 @@ export default function Home() {
                   : <div className={!threadId && compact ? "compact-list" : ""}>
                       <MailList rows={rows} box={box} sent={folder==="sent"} inThread={!!threadId} query={term} now={now} follow={follow}/>
                     </div>}
-                {replyTarget && <Composer key={threadId + "/" + replyTarget.id} {...composerProps} inline target={replyTarget} send={async message=>{
+                {replyTarget && <Composer key={threadId + "/" + replyTarget.id} draftKey={"thread." + threadId} {...composerProps} inline target={replyTarget} send={async message=>{
                   await api("desk/send",message);
                   if (anchor || before || after || timeWindow || pathname !== conversationPath) navigate(conversationPath);
                   else void task(load);
@@ -430,51 +461,28 @@ export default function Home() {
     <main className="shell">
       <aside className={menu?"expanded":""}>
         <a className="brand-home" href="/" onClick={follow} aria-label="OpenAgentInbox home"><Brand /></a>
-        <button className="mobile-menu" aria-expanded={menu} onClick={()=>setMenu(!menu)}><Menu size={17}/> Mailboxes</button>
+        <button className="mobile-menu" ref={menuButton} aria-expanded={menu} onClick={()=>setMenu(!menu)}><Menu size={17}/> Mailboxes</button>
         <WorkspaceSwitcher/>
-        <button className="primary" onClick={() => compose()}>
-          <PenLine size={16} />
-          Compose
-        </button>
+        <h2 className="rail-label">Modules</h2>
         <nav aria-label="Main navigation">
           {([["inbox", "Inbox", Inbox], ["sent", "Sent", Send], ["agents", "Agents", Users], ["settings", "Settings", Settings]] as const)
             .map(([view, label, Icon]) => <button key={view} aria-current={folder === view ? "page" : undefined}
-              onClick={() => go(view)}><Icon/>{label}</button>)}
+              onClick={() => go(view)}><Icon strokeWidth={1.75}/>{label}</button>)}
         </nav>
         <InboxSwitcher entries={inboxEntries} operator={acc.operator}
           current={!messageId && (folder === "inbox" || folder === "sent") ? box : ""}
           sent={folder === "sent"} follow={follow}/>
-        <footer className="account-footer">
-          <strong>{s.name}</strong>
-          {s.openpassword && !s.linked && (
-            <button onClick={() => void task(() => connect())}>
-              <KeyRound />
-              Link OpenPassword
-            </button>
-          )}
-          <button
-            onClick={() =>
-              void task(async () => {
-                await api("logout", {});
-                location.replace("/");
-              })
-            }
-          >
-            <LogOut />
-            Sign out
-          </button>
-        </footer>
+        <IdentityChip name={s.name} link={s.openpassword && !s.linked ? () => void task(() => connect()) : undefined}
+          follow={follow} signOut={() => void task(async () => {
+            await api("logout", {});
+            clearDrafts();
+            location.replace("/");
+          })}/>
       </aside>
-      <section className="desk">
-        {threadId?<header className="conversation-chrome">
-          <a className="conversation-inbox" href={"/inboxes/"+box} onClick={follow}>
-            <Inbox size={19} aria-hidden="true"/><span><small>Inbox</small><strong>{box}</strong></span>
-          </a>
-          <button type="button" aria-label="Refresh messages" title="Refresh messages" disabled={busy} onClick={refreshMail}><RefreshCw size={17}/></button>
-        </header>:<header>
-          <span>Workspace</span><ChevronRight size={14}/>
-          {messageId?"Message":folder==="inbox"||folder==="sent"?box:folder}
-        </header>}
+      {menu && <div className="drawer-shade" aria-hidden="true" onClick={()=>setMenu(false)}/>}
+      <section className="desk" inert={menu}>
+        <Topbar crumbs={crumbs} compose={folder === "compose" ? undefined : () => compose()}
+          refresh={threadId ? refreshMail : undefined} busy={busy}/>
         <div className="canvas">
           {feedback}
           {messageId && encodeURIComponent(selected?.row.id ?? "") !== messageId ? (<p>{error ? "Message unavailable." : "Opening message…"}</p>) : selected && messageId ? (
@@ -531,9 +539,8 @@ export default function Home() {
           ) : folder === "compose" ? (
             <>
               <div className="section-title"><h1>New message</h1></div>
-              <Composer key={composeVersion} {...composerProps} target={composeTarget} send={async message=>{
+              <Composer key={composeKey} draftKey={composeKey} {...composerProps} target={composeTarget} send={async message=>{
                 await api("desk/send",message);
-                setComposeTarget(undefined);
                 go("sent",acc.operator);
                 say(message.to?.includes("@") ? "Email queued for delivery." : "Message sent.");
               }}/>
@@ -585,6 +592,7 @@ export default function Home() {
           )}
         </div>
       </section>
+      <ShortcutSheet/>
     </main>
   );
 }
