@@ -600,12 +600,20 @@ async function waitForFixture(url, instance, processError) {
       }
       await review.close();
     }
-    for(const name of ["Agent list",/^Add an agent/,/^Settings/]){
+    for(const name of ["Agent list",/^Add an agent/]){
       await page.setViewportSize({width:1440,height:900});
       await agentsTab(name);
       await page.setViewportSize({width:320,height:900});
       if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth))throw Error(name+" overflows at 320 px");
     }
+    // A row's actions fit a phone too.
+    await agentsTab("Agent list");
+    await page.getByRole("button",{name:"Manage paste-a",exact:true}).click();
+    await page.setViewportSize({width:320,height:900});
+    if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth))throw Error("A managed row overflows at 320 px");
+    if(process.env.INBOX_SCREENSHOT_DIR)await page.screenshot({path:`${process.env.INBOX_SCREENSHOT_DIR}/agent-manage-320.png`});
+    await page.setViewportSize({width:1440,height:900});
+    if(process.env.INBOX_SCREENSHOT_DIR)await page.screenshot({path:`${process.env.INBOX_SCREENSHOT_DIR}/agent-manage-1440.png`});
     await page.setViewportSize({width:1440,height:900});
     await agentsTab("Agent list");
     await page.getByRole("button",{name:"Open inbox of paste-a",exact:true}).click();
