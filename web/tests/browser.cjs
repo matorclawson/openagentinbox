@@ -574,6 +574,21 @@ async function waitForFixture(url, instance, processError) {
     await sentPane.getByRole("button",{name:"Older"}).click();
     await oldest.waitFor();
     if(page.url()!==opened)throw Error("Loading older mail left the opened message");
+    // More new mail than a page holds, arriving at once, leaves nothing Older cannot reach.
+    const send=(from,to)=>page.evaluate(async([from,to])=>{
+      for(let i=from;i<=to;i++){
+        const r=await fetch("/api/desk/send",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({to:"pane-peer",subject:"pane burst "+i,body:"pane",intent:"fyi",key:crypto.randomUUID()})});
+        if(!r.ok)throw Error("burst "+r.status);
+      }
+    },[from,to]);
+    await page.route("**/api/desk/threads?**",route=>route.abort());
+    await send(1,45);
+    await page.unroute("**/api/desk/threads?**");
+    await send(46,46);
+    const burst=n=>sentPane.locator("strong").getByText("pane burst "+n,{exact:true});
+    await burst(46).waitFor();
+    await sentPane.getByRole("button",{name:"Older"}).click();
+    await burst(1).waitFor();
     await page.setViewportSize({width:390,height:844});
     await pane.waitFor({state:"detached"});
     await page.setViewportSize({width:1200,height:800});

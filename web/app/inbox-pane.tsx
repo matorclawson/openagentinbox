@@ -19,9 +19,9 @@ export function useWide() {
 export function InboxPane({ box, sent, current, thread, newest, now, follow }: {
   box: string; sent: boolean; current: string; thread?: string; newest?: string; now: number; follow: MouseEventHandler<HTMLAnchorElement>;
 }) {
-  const [rows, set] = useState<Envelope[] | null>(null), [failed, fail] = useState(false);
-  // The cursor after the oldest row shown; undefined until the first page arrives.
-  const [next, more] = useState<string | null>(), [busy, wait] = useState(false);
+  // The rows shown and the cursor after the oldest of them.
+  const [list, set] = useState<{ rows: Envelope[]; next: string | null } | null>(null), [failed, fail] = useState(false), [busy, wait] = useState(false);
+  const rows = list?.rows, next = list?.next;
   const page = (before = ""): Promise<{ rows?: Envelope[]; next?: string | null }> =>
     fetch("/api/desk/threads?" + new URLSearchParams({ box, folder: sent ? "sent" : "inbox", before }), { cache: "no-store" })
       .then(response => { if (!response.ok) throw Error(); return response.json() });
@@ -29,19 +29,24 @@ export function InboxPane({ box, sent, current, thread, newest, now, follow }: {
     let active = true;
     page().then(data => {
       if (!active) return;
-      const fresh = data.rows ?? [], key = (row: Envelope) => row.thread || row.id, seen = new Set(fresh.map(key));
-      // New mail refreshes the top and leaves the older rows already loaded.
-      set(old => [...fresh, ...(old ?? []).filter(row => !seen.has(key(row)))]);
-      more(cursor => cursor === undefined ? data.next ?? null : cursor);
+      const fresh = data.rows ?? [], cursor = data.next ?? null, key = (row: Envelope) => row.thread || row.id, seen = new Set(fresh.map(key));
+      set(old => {
+        // Older rows stay only if the new page still reaches them. After a burst it does not, and
+        // keeping them would leave conversations between the two that Older could never load.
+        const oldest = fresh[fresh.length - 1];
+        if (!old || !cursor || !old.rows.some(row => row.id === oldest.id)) return { rows: fresh, next: cursor };
+        return { rows: [...fresh, ...old.rows.filter(row => !seen.has(key(row)))], next: old.next };
+      });
       fail(false);
     }).catch(() => { if (active) fail(true) });
     return () => { active = false };
   }, [box, sent, newest]);
   function older() {
+    const from = next!;
     wait(true);
-    page(next!).then(data => {
-      set(old => [...(old ?? []), ...(data.rows ?? [])]);
-      more(data.next ?? null);
+    page(from).then(data => {
+      // A refresh may have restarted the list while this page was on its way.
+      set(old => old && old.next === from ? { rows: [...old.rows, ...(data.rows ?? [])], next: data.next ?? null } : old);
       fail(false);
     }).catch(() => fail(true)).finally(() => wait(false));
   }
