@@ -9,12 +9,15 @@ const {setTimeout: delay} = require("node:timers/promises");
   fs.mkdirSync(out, {recursive: true});
   const receipt = JSON.parse(fs.readFileSync(path.join(data, "fixture-receipt.json"), "utf8"));
   const port = 21000 + (process.pid % 20000), url = "http://127.0.0.1:" + port;
-  const server = child.spawn(daemon, ["serve"], {stdio: "ignore", env: {PATH: "/usr/bin:/bin", HOME: data, TMPDIR: data, INBOX_DATA: data,
-    INBOX_LISTEN: "127.0.0.1", INBOX_ORIGIN: url, INBOX_PORT: String(port), INBOX_UI: path.resolve(__dirname, "../out")}});
+  const env = {PATH: "/usr/bin:/bin", HOME: data, TMPDIR: data, INBOX_DATA: data,
+    INBOX_LISTEN: "127.0.0.1", INBOX_ORIGIN: url, INBOX_PORT: String(port), INBOX_UI: path.resolve(__dirname, "../out")};
+  const serve = extra => child.spawn(daemon, ["serve"], {stdio: "ignore", env: {...env, ...extra}});
+  const up = async () => { for (let i = 0; !(await fetch(url + "/api/health").catch(() => null))?.ok; i++) { if (i > 100) throw Error("no daemon"); await delay(100); } };
+  let server = serve();
   let browser;
   const report = {timings: {}, shifts: [], overflow: [], wrapped: [], contrast: [], errors: []};
   try {
-    for (let i = 0; !(await fetch(url + "/api/health").catch(() => null))?.ok; i++) { if (i > 100) throw Error("no daemon"); await delay(100); }
+    await up();
     const chrome = process.env.CHROME_PATH || "/Applications/Google Chrome.app";
     browser = await chromium.launch({executablePath: chrome.endsWith(".app") ? chrome + "/Contents/MacOS/Google Chrome" : chrome});
     const context = await browser.newContext({viewport: {width: 1440, height: 900}});
@@ -142,6 +145,29 @@ const {setTimeout: delay} = require("node:timers/promises");
     await page.getByText("Domain settings saved.").waitFor();
     await settle();
     await page.screenshot({path: path.join(out, "full-mail-configured.png"), fullPage: true});
+    // Mail setup with the transport connected: the socket is real, the relay is a loopback address nothing
+    // listens on, so no mail leaves. Activating a domain needs public DNS and is not exercised here.
+    const stopped = new Promise(done => server.once("exit", done));
+    server.kill("SIGTERM");
+    await stopped;
+    server = serve({INBOX_EMAIL_DOMAIN: "agents.example.test", INBOX_EMAIL_SOCKET: path.join(data, "mail.sock"), INBOX_EMAIL_RELAY: "127.0.0.1:9"});
+    await up();
+    for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]]) for (const scheme of ["light", "dark"]) {
+      await page.setViewportSize({width, height});
+      await page.emulateMedia({colorScheme: scheme});
+      await go("/settings?tab=mail", "main input");
+      await page.getByText("local receiving socket is running").waitFor();
+      const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      if (over > 0) report.overflow.push({name: "mail-connected", width, scheme, over});
+      for (const label of await wrapped()) report.wrapped.push({name: "mail-connected", width, scheme, label});
+      if (width === 1440) for (const [element, detail] of await contrast()) report.contrast.push({name: "mail-connected", scheme, element, detail});
+      await page.screenshot({path: path.join(out, `mail-connected-${width}-${scheme}.png`), fullPage: true});
+    }
+    const sender = page.getByLabel("Allow this inbox to send Internet email");
+    await sender.check();
+    await page.locator(".mail-sender-toggle input:checked:enabled").waitFor();
+    await settle();
+    await page.screenshot({path: path.join(out, "mail-connected-sending.png"), fullPage: true});
     // Contact sheets, one per width and theme.
     const sheet = await context.newPage();
     for (const [width, scale] of [[1440, 460], [1024, 420], [390, 240]]) for (const scheme of ["light", "dark"]) {
