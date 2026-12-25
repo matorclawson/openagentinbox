@@ -630,6 +630,9 @@ async function waitForFixture(url, instance, processError) {
       return {position: getComputedStyle(el).position, height: box.height, width: box.width};
     });
     if (drawer.position !== "fixed" || drawer.height !== 844 || drawer.width >= 390) throw Error("Mobile menu is not a slide-over drawer");
+    // The page stays visible behind the drawer: its shade must let it through.
+    const shade = await page.locator(".drawer-shade").evaluate(el => getComputedStyle(el).backgroundColor);
+    if (!/^rgba\(.*, 0\.\d+\)$/.test(shade)) throw Error("The drawer shade is not translucent: " + shade);
     await page.keyboard.press("Escape");
     if (await mailboxes.getAttribute("aria-expanded") !== "false") throw Error("Escape did not close the drawer");
     await mailboxes.click();

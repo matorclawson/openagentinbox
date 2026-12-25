@@ -476,7 +476,7 @@ body{background:var(--cream);color:var(--charcoal)}
 body :is(code,kbd,samp),.envelope-fields pre,.reader .reference code{font-family:var(--code)}
 .brand svg{color:var(--orange);flex:none}aside .brand svg{color:var(--zeo-rail-muted);width:30px}
 .shell,.gate{font-family:var(--display)}
-.shell{background-color:var(--cream);background-image:var(--zeo-card);background-size:5px 5px}
+.shell{background-color:var(--cream);background-size:5px 5px}
 .shell>.desk{min-width:0}.shell .desk>header{border-color:var(--zeo-border-hair)}
 .card,.agentrow,.mail-panel,.reader,.desk button.post-row,button,input,textarea,select{background-color:var(--paper)}
 .shell .workspace,.shell aside nav button,.shell aside>.primary,.desk button,.mail-panel,.reader{border-radius:6px}

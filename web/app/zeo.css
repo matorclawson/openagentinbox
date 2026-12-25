@@ -123,7 +123,7 @@ html[data-zeo-app] .drawer-shade{display:none}
   html[data-zeo-app] .shell aside :is(.rail-label,nav,.account-footer,.inbox-switcher,.workspace-switcher){width:100%;margin-left:0;margin-right:0}
   html[data-zeo-app] .shell aside nav{display:grid}
   html[data-zeo-app] .shell aside nav button{justify-content:flex-start}
-  html[data-zeo-app] .drawer-shade{display:block;position:fixed;inset:0;z-index:15;background:var(--zeo-rail-bg)}
+  html[data-zeo-app] .drawer-shade{display:block;position:fixed;inset:0;z-index:15;background:var(--zeo-scrim)}
 }
 @keyframes drawer-in{from{translate:-100% 0}}
 @media(prefers-reduced-motion:reduce){html[data-zeo-app] .shell>aside.expanded{animation:none}}
