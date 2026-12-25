@@ -250,3 +250,25 @@ html[data-zeo-app="chaperone"][data-zeo-theme="dark"] {
   --zeo-accent-hover: #ed89c5;
   --zeo-accent-ink: #141413;
 }
+
+html[data-zeo-app="editorialstudio"] {
+  --zeo-accent: #c92424;
+  --zeo-accent-hover: #a81c1c;
+  --zeo-accent-ink: #ffffff;
+}
+html[data-zeo-app="editorialstudio"][data-zeo-theme="dark"] {
+  --zeo-accent: #f05252;
+  --zeo-accent-hover: #f57373;
+  --zeo-accent-ink: #141413;
+}
+
+html[data-zeo-app="broadcastingstudio"] {
+  --zeo-accent: #7c28b8;
+  --zeo-accent-hover: #631d96;
+  --zeo-accent-ink: #ffffff;
+}
+html[data-zeo-app="broadcastingstudio"][data-zeo-theme="dark"] {
+  --zeo-accent: #b56bff;
+  --zeo-accent-hover: #c98fff;
+  --zeo-accent-ink: #141413;
+}
