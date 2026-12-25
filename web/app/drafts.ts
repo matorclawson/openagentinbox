@@ -1,5 +1,8 @@
 // Unsent messages survive navigation and reload in this tab until sent, discarded or signed out.
-export type Draft = {recipients: string[]; subject: string; body: string; intent: "fyi" | "request" | "urgent"; due: string};
+export type Draft = {
+  recipients: string[]; subject: string; body: string; intent: "fyi" | "request" | "urgent"; due: string;
+  target?: {to: string; subject: string; id?: string};
+};
 
 const prefix = "openagentinbox.draft.";
 // A File cannot be written to storage, so an attachment lasts only until the page is reloaded.
