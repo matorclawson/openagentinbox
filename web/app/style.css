@@ -591,3 +591,17 @@ body :is(code,kbd,samp),.envelope-fields pre,.reader .reference code{font-family
 .shell .desk .destructive{background:var(--zeo-accent);color:var(--zeo-card);border-color:var(--zeo-err-ink)}
 .agents-page code{overflow-wrap:anywhere}
 .agents-page>p.hint{margin-top:18px}
+/* The list beside an opened message or conversation: one fixed column, its own scroll. */
+.split-view{display:grid;grid-template-columns:var(--zeo-list-w) minmax(0,1fr);align-items:start}
+.inbox-pane{position:sticky;top:var(--zeo-topbar-h);height:calc(100dvh - var(--zeo-topbar-h));overflow-y:auto;padding:12px;border-right:1.5px solid var(--zeo-border-ink);background:var(--zeo-surface)}
+.inbox-pane h2{margin:0 0 10px;font-size:var(--zeo-text-h2)}
+.inbox-pane h2 small{font-weight:400;overflow-wrap:anywhere}
+.inbox-pane ul{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+.pane-row{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:8px;align-items:center;padding:8px;border:1.5px solid transparent;border-radius:var(--zeo-r-md);color:var(--zeo-ink);font-size:var(--zeo-text-meta)}
+.pane-row>span{display:grid;min-width:0}
+.pane-row .pane-who,.pane-row strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pane-row strong{font-size:var(--zeo-text-body)}
+.pane-row .sender-stamp{width:28px;height:28px}
+.pane-row:hover{background:var(--zeo-inset)}
+.pane-row[aria-current]{background:var(--zeo-card);border-color:var(--zeo-border-ink);box-shadow:var(--zeo-shadow-card)}
+@media(max-width:999px){.split-view{display:block}.inbox-pane{display:none}}

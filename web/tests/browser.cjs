@@ -515,6 +515,85 @@ async function waitForFixture(url, instance, processError) {
     if(JSON.parse(seatCLI("whoami").stdout).name!=="customer-support")throw Error("Rename did not reach native CLI");
     await page.goto(permalink);
     await page.getByText("The reading list is ready.").waitFor();
+    // Beside an opened message the inbox list stays, holds its place, and does not move between siblings.
+    await page.goto(permalink);
+    await page.getByText("The reading list is ready.").waitFor();
+    const pane=page.locator(".inbox-pane");
+    await pane.locator(".pane-row").first().waitFor();
+    const hrefs=await pane.locator(".pane-row").evaluateAll(rows=>rows.map(row=>row.getAttribute("href")));
+    const boxes=[];
+    for(const href of hrefs.slice(0,3)){
+      await pane.locator(`.pane-row[href="${href}"]`).click();
+      await page.waitForURL("**"+href);
+      await pane.locator(`.pane-row[href="${href}"][aria-current]`).waitFor();
+      boxes.push(await pane.evaluate(el=>{const b=el.getBoundingClientRect();return [b.x,b.width].join()}));
+    }
+    if(new Set(boxes).size!==1)throw Error("The list moved between siblings: "+boxes.join(" | "));
+    // Opened from Sent, the pane stays Sent across siblings, grouped and alone, reload and Back.
+    await page.evaluate(async()=>{
+      const send=(subject,replyTo)=>fetch("/api/desk/send",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({to:"pane-peer",subject,body:"pane",intent:"fyi",replyTo,key:crypto.randomUUID()})}).then(r=>{if(!r.ok)throw Error("send "+r.status);return r.json()});
+      const made=await fetch("/api/desk/agents",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:"pane-peer"})});
+      if(!made.ok)throw Error("add pane-peer "+made.status);
+      const peer=(await made.json()).credential;
+      await send("pane alone one");
+      await send("pane alone two");
+      const root=await send("pane grouped");
+      // Only the recipient can answer, which makes the message a conversation.
+      const answer=await fetch("/api/agent/send",{method:"POST",credentials:"omit",headers:{"Content-Type":"application/json",Authorization:"Bearer "+peer},body:JSON.stringify({to:"operator",subject:"Re: pane grouped",body:"pane",intent:"fyi",replyTo:root.id,key:crypto.randomUUID()})});
+      if(!answer.ok)throw Error("answer "+answer.status);
+    });
+    await page.goto(url+"/inboxes/operator/sent");
+    await page.locator(".post-row").filter({hasText:"pane alone one"}).click();
+    const sentPane=page.locator('.inbox-pane[aria-label="Sent by operator"]');
+    const stays=async what=>{await sentPane.locator(".pane-row[aria-current]").waitFor({timeout:5000}).catch(()=>{throw Error("The Sent pane was lost "+what)})};
+    await stays("on opening");
+    await sentPane.locator(".pane-row").filter({hasText:"pane alone two"}).click();
+    await stays("on a sibling message");
+    await sentPane.locator(".pane-row").filter({hasText:"pane grouped"}).click();
+    await page.waitForURL("**/inboxes/operator/threads/**");
+    await stays("on a conversation");
+    await sentPane.locator(".pane-row").filter({hasText:"pane alone one"}).click();
+    await stays("on returning to a message");
+    await page.reload();
+    await stays("on reload");
+    await page.goBack();
+    await stays("on Back");
+    // The pane reaches past the newest page without leaving the opened message.
+    await page.evaluate(async()=>{
+      for(let i=1;i<=45;i++){
+        const r=await fetch("/api/desk/send",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({to:"pane-peer",subject:"pane filler "+i,body:"pane",intent:"fyi",key:crypto.randomUUID()})});
+        if(!r.ok)throw Error("filler "+r.status);
+      }
+    });
+    await page.goto(url+"/inboxes/operator/sent");
+    await page.locator(".post-row").filter({hasText:"pane filler 45"}).click();
+    const oldest=sentPane.locator(".pane-row").filter({hasText:"pane alone one"});
+    await sentPane.locator(".pane-row[aria-current]").waitFor();
+    if(await oldest.count())throw Error("The first pane page already holds the oldest message");
+    const opened=page.url();
+    await sentPane.getByRole("button",{name:"Older"}).click();
+    await oldest.waitFor();
+    if(page.url()!==opened)throw Error("Loading older mail left the opened message");
+    // More new mail than a page holds, arriving at once, leaves nothing Older cannot reach.
+    const send=(from,to)=>page.evaluate(async([from,to])=>{
+      for(let i=from;i<=to;i++){
+        const r=await fetch("/api/desk/send",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({to:"pane-peer",subject:"pane burst "+i,body:"pane",intent:"fyi",key:crypto.randomUUID()})});
+        if(!r.ok)throw Error("burst "+r.status);
+      }
+    },[from,to]);
+    await page.route("**/api/desk/threads?**",route=>route.abort());
+    await send(1,45);
+    await page.unroute("**/api/desk/threads?**");
+    await send(46,46);
+    const burst=n=>sentPane.locator("strong").getByText("pane burst "+n,{exact:true});
+    await burst(46).waitFor();
+    await sentPane.getByRole("button",{name:"Older"}).click();
+    await burst(1).waitFor();
+    await page.setViewportSize({width:390,height:844});
+    await pane.waitFor({state:"detached"});
+    await page.setViewportSize({width:1200,height:800});
+    await page.goto(permalink);
+    await page.getByText("The reading list is ready.").waitFor();
     // A token is copied, never typed: its own line, a Copy button that says what happened, the one-time wording,
     // and no overlap or overflow from 320 to 1440 px.
     await page.getByRole("button",{name:"Agents",exact:true}).click();

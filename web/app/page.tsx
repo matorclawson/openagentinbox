@@ -16,6 +16,7 @@ import {
 import {BodyText, mailTitle, Avatar, Receipt, RecipientReceipts, type DeliveryReceipt, MailTime, MailList, useMailClock, type Envelope} from "./mail-ui";
 import {splitMail} from "./mail-text";
 import {Composer} from "./composer";
+import {InboxPane, useWide} from "./inbox-pane";
 import {Conversation} from "./conversation";
 import {MailTools} from "./mail-tools";
 import {SettingsPage} from "./settings";
@@ -83,6 +84,7 @@ export default function Home() {
   const [s, session] = useState<Session | null>(null),
     [acc, accounts] = useState<Accounts | null>(null);
   const now = useMailClock();
+  const wide = useWide();
   const [menu, setMenu] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -253,9 +255,16 @@ export default function Home() {
     }).catch(()=>{});
     return ()=>{active=false};
   },[live?.cursor,messageId,s?.name]);
+  // The mailbox and folder whose list opened the mail on screen. The address of a message names
+  // neither, so it travels with the history entry, through further messages, reload and Back.
+  function paneContext(): {box: string; sent: boolean} | undefined {
+    const list = /^\/inboxes\/([^/]+)(\/sent)?\/?$/.exec(location.pathname);
+    if (list) return {box: decodeURIComponent(list[1]), sent: Boolean(list[2])};
+    return /^\/(messages\/|inboxes\/[^/]+\/threads\/)/.test(location.pathname) ? history.state?.pane : undefined;
+  }
   function navigate(to: string, replace = false) {
     if (replace) history.replaceState(null, "", to);
-    else if (location.pathname+location.search !== to) history.pushState({from:location.pathname}, "", to);
+    else if (location.pathname+location.search !== to) history.pushState({from:location.pathname, pane:paneContext()}, "", to);
     setMenu(false);
     setPath(to);
     warn(""); say("");
@@ -406,7 +415,8 @@ export default function Home() {
   if (!inboxEntries.some(([name]) => name === acc.operator)) inboxEntries.unshift([acc.operator, "active", 0, 0]);
   const previousPath = typeof window==="undefined" ? "" : String(history.state?.from??"");
   const fromBox = /^\/inboxes\/([^/?]+)/.exec(previousPath)?.[1];
-  const readerBox = fromBox || (selected?.row.dst.includes("@") || selected?.row.src===acc.operator ? selected?.row.src : selected?.row.dst) || acc.operator;
+  const pane: {box: string; sent: boolean} | undefined = typeof window==="undefined" ? undefined : history.state?.pane;
+  const readerBox = (messageId && pane?.box) || fromBox || (selected?.row.dst.includes("@") || selected?.row.src===acc.operator ? selected?.row.src : selected?.row.dst) || acc.operator;
   const currentThread=threadInfo.key===pathname?threadInfo:null;
   const titleText=currentThread?.title.trim()??"";
   const title=splitMail(titleText).subject||titleText.split(/\r?\n/).find(line=>line.trim()&&!/^(?:Priority|Final|Kind|Record-Ref|Record-Branch|Probe|Auto): /.test(line))||"Untitled conversation";
@@ -457,6 +467,9 @@ export default function Home() {
                   </div>
                 )}
   </>}
+  const paneBox = messageId ? readerBox : box;
+  const paneSent = Boolean(pane?.sent && (messageId || pane.box === decodeURIComponent(box)));
+  const withPane = wide && Boolean(messageId || (folder === "inbox" && threadId));
   return (
     <main className="shell">
       <aside className={menu?"expanded":""}>
@@ -483,6 +496,9 @@ export default function Home() {
       <section className="desk" inert={menu}>
         <Topbar crumbs={crumbs} compose={folder === "compose" ? undefined : () => compose()}
           refresh={threadId ? refreshMail : undefined} busy={busy}/>
+        <div className={withPane ? "split-view" : undefined}>
+        {withPane && <InboxPane key={paneBox + paneSent} box={paneBox} sent={paneSent} current={messageId}
+          thread={threadId ? decodeURIComponent(threadId) : encodeURIComponent(selected?.row.id ?? "") === messageId ? selected?.row.thread : undefined} newest={newest} now={now} follow={follow}/>}
         <div className="canvas">
           {feedback}
           {messageId && encodeURIComponent(selected?.row.id ?? "") !== messageId ? (<p>{error ? "Message unavailable." : "Opening message…"}</p>) : selected && messageId ? (
@@ -590,6 +606,7 @@ export default function Home() {
               </div>
             </>
           )}
+        </div>
         </div>
       </section>
       <ShortcutSheet/>
