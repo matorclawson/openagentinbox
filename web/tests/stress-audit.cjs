@@ -86,12 +86,12 @@ const {setTimeout: delay} = require("node:timers/promises");
       await page.setViewportSize({width, height});
       for (const [group, list] of [["messages", [...receipt.ids.siblings, ...receipt.ids.attachments].map(id => "/messages/" + id)],
         ["seat tabs", ["/agents", "/agents?tab=add", ...(seatSettings ? ["/agents?tab=settings"] : [])]], ["settings tabs", ["/settings", "/settings?tab=about", "/settings?tab=mail"]],
-        ["mailboxes", ["/inboxes/operator", "/inboxes/operator/sent", "/inboxes/qa"]]]) {
+        ["mailboxes", ["/inboxes/operator", "/inboxes/qa", "/inboxes/operator", "/inboxes/operator/sent"]]]) {
         const seen = [];
         // Arrive the way a person does: load the first screen, then click to each sibling.
         await go(list[0]);
-        for (const route of list) {
-          if (route !== list[0]) {
+        for (const [step, route] of list.entries()) {
+          if (step) {
             const link = page.locator(`a[href="${route}"]:visible`).first();
             // Sent is a rail button, and a mailbox outside the recent list is reached through Find an inbox.
             const found = await link.count() > 0, mailbox = /^\/inboxes\/([^/]+)$/.exec(route);
