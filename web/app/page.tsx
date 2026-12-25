@@ -438,9 +438,11 @@ export default function Home() {
     : undefined;
   const activeAgents = live?.agents.filter(([,active])=>active).map(([name])=>name) ?? agentNames;
   const composerProps = {operator: acc.operator, agents: activeAgents, emailEnabled: acc.operator_email_send, emailDomain: acc.email_domain};
-  function answer(action:string,until:number){void task(async()=>{
+  function answer(action:string,until:number){const at=location.pathname;void task(async()=>{
     await api("desk/request",{id:selected!.row.id,action,until});
-    const row=await api("desk/message/"+messageId);select({row,body:row.body});
+    const row=await api("desk/message/"+messageId);
+    // Another message may have been opened while this answer was on its way.
+    if(location.pathname===at)select({row,body:row.body});
   })}
   function mailRows(){return <>
                 {threadId && (cursor||threadInfo.newer) && <nav className="thread-nav" aria-label="Messages in this window">
