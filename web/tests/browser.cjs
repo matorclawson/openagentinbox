@@ -502,8 +502,10 @@ async function waitForFixture(url, instance, processError) {
     if(new Set(boxes).size!==1)throw Error("The list moved between siblings: "+boxes.join(" | "));
     // Opened from Sent, the pane stays Sent across siblings, grouped and alone, reload and Back.
     await page.evaluate(async()=>{
-      const send=(subject,replyTo)=>fetch("/api/desk/send",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({to:"research",subject,body:"pane",intent:"fyi",replyTo,key:crypto.randomUUID()})}).then(r=>{if(!r.ok)throw Error("send "+r.status);return r.json()});
-      const first=await send("pane alone one");
+      const send=(subject,replyTo)=>fetch("/api/desk/send",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({to:"pane-peer",subject,body:"pane",intent:"fyi",replyTo,key:crypto.randomUUID()})}).then(r=>{if(!r.ok)throw Error("send "+r.status);return r.json()});
+      const made=await fetch("/api/desk/agents",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:"pane-peer"})});
+      if(!made.ok)throw Error("add pane-peer "+made.status);
+      await send("pane alone one");
       await send("pane alone two");
       const root=await send("pane grouped");
       await send("Re: pane grouped",root.id);
