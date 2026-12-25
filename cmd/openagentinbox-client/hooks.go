@@ -68,8 +68,8 @@ func readSettings(path string) (raw []byte, doc map[string]any, mode fs.FileMode
 }
 
 // withoutOwn removes this profile's hooks from every event, with whatever that
-// leaves empty. It returns how many each event held and whether each was the
-// wanted command, and refuses a shape it cannot read.
+// leaves empty. It returns how many each event held and whether each runs the
+// wanted command every time, and refuses a shape it cannot read.
 func withoutOwn(doc map[string]any, profile, command string) (held map[string][]bool, err error) {
 	held = map[string][]bool{}
 	if doc["hooks"] == nil {
@@ -111,7 +111,11 @@ func withoutOwn(doc map[string]any, profile, command string) (held map[string][]
 				// Only a command hook runs the line: the same text under another type, or
 				// none, is not this hook.
 				kind, _ := hook["type"].(string)
-				held[event] = append(held[event], line == command && kind == "command")
+				// A SessionStart matcher limits the hook to some ways of starting. Stop
+				// takes no matcher.
+				matcher := group["matcher"]
+				always := event != "SessionStart" || matcher == nil || matcher == "" || matcher == "*"
+				held[event] = append(held[event], line == command && kind == "command" && always)
 			}
 			if len(rest) == before {
 				kept = append(kept, group)
@@ -144,7 +148,7 @@ func hookProblems(held map[string][]bool) (problems []string) {
 		case len(got) > 1:
 			problems = append(problems, fmt.Sprintf("%s: the mail hook is there %d times", event, len(got)))
 		case !got[0]:
-			problems = append(problems, event+": the mail hook runs another client path")
+			problems = append(problems, event+": the mail hook runs another client path or not every time")
 		}
 	}
 	slices.Sort(problems)
@@ -160,7 +164,12 @@ func hooksCheck(path, profile, command string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return hookProblems(held), nil
+	problems := hookProblems(held)
+	// Installing cannot mend this one: the setting is the owner's choice.
+	if doc["disableAllHooks"] == true {
+		problems = append(problems, "disableAllHooks is set, so no hook runs")
+	}
+	return problems, nil
 }
 
 // hooksInstall leaves exactly one of this profile's hooks at each event and

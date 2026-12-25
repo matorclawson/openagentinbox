@@ -225,3 +225,42 @@ func TestHooksPublishNewCreatesNothingItCannotLinkWhole(t *testing.T) {
 		t.Fatal("left a file at the final path")
 	}
 }
+
+func TestHooksThatDoNotAlwaysRun(t *testing.T) {
+	profile, command := "/p.json", "OPENAGENTINBOX_PROFILE='/p.json' '/bin/oai' notify hook"
+	hooks := `[{"type":"command","command":"` + command + `"}]`
+	file := filepath.Join(t.TempDir(), "settings.json")
+	write := func(extra, matcher string) {
+		body := `{` + extra + `"hooks":{"SessionStart":[{` + matcher + `"hooks":` + hooks + `}],"Stop":[{"hooks":` + hooks + `}]}}`
+		if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	problems := func() []string {
+		found, err := hooksCheck(file, profile, command)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	for _, matcher := range []string{``, `"matcher":"",`, `"matcher":"*",`} {
+		write("", matcher)
+		if found := problems(); len(found) != 0 {
+			t.Fatalf("matcher %q: %q", matcher, found)
+		}
+	}
+	write("", `"matcher":"compact",`)
+	if found := problems(); len(found) != 1 || !strings.HasPrefix(found[0], "SessionStart:") {
+		t.Fatalf("restricted matcher passed: %q", found)
+	}
+	if result, err := hooksInstall(file, profile, command, false); err != nil || !result.Changed {
+		t.Fatal(result, err)
+	}
+	if found := problems(); len(found) != 0 {
+		t.Fatalf("after install: %q", found)
+	}
+	write(`"disableAllHooks":true,`, "")
+	if found := problems(); len(found) != 1 || !strings.Contains(found[0], "disableAllHooks") {
+		t.Fatalf("disabled hooks passed: %q", found)
+	}
+}
