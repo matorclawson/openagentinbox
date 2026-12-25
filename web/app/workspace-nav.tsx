@@ -7,7 +7,6 @@ const pages: [label: string, href: string][] = [
   ["Compose", "/compose"],
   ["Agents", "/agents"],
   ["Add an agent", "/agents?tab=add"],
-  ["Agent settings", "/agents?tab=settings"],
   ["Settings", "/settings"],
   ["About and version", "/settings?tab=about"],
   ["Mail & Domains", "/settings?tab=mail"],

@@ -141,5 +141,5 @@ html[data-zeo-app] .drawer-shade{display:none}
 /* Only the titles in the activity feed read as text; the request actions stay switches. */
 html[data-zeo-app] .desk .stream li button{border:0;padding:0;background:none}
 /* Found on the 1,000-message fixture: warning text in dark, and the rail's archived count in light. */
-html[data-zeo-app][data-zeo-theme=dark] .shell :is(.agent-tabs .badge,.danger-zone h2){color:var(--zeo-err-ink)}
+html[data-zeo-app][data-zeo-theme=dark] .shell .agent-tabs .badge{color:var(--zeo-err-ink)}
 html[data-zeo-app] .shell aside .inactive-inboxes summary small{color:var(--zeo-rail-muted)}

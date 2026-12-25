@@ -211,12 +211,12 @@ async function waitForFixture(url, instance, processError) {
     const roster = await page.context().newPage();
     await roster.route("**/api/desk/live?**", route => route.fulfill({json:{...snapshot,roster:canceled.length?[]:[["old-roster",2,Date.now()+3600000,"old/roster"]]}}));
     await roster.route("**/api/desk/roster/cancel", route => { canceled.push(route.request().postDataJSON().id); return route.fulfill({json:{ok:true}}); });
-    await roster.goto(url+"/agents?tab=settings");
+    await roster.goto(url+"/agents?tab=add");
     await roster.getByRole("button",{name:"Cancel remaining tickets",exact:true}).click();
     await roster.getByRole("button",{name:"Yes, cancel tickets",exact:true}).click();
     await roster.getByText("Unclaimed tickets canceled.",{exact:true}).waitFor();
     if(canceled.join()!=="old/roster")throw Error("The confirmation cancelled the wrong roster: "+canceled.join());
-    if(await roster.evaluate(()=>document.activeElement.textContent)!=="Revoke access")throw Error("Cancelling tickets dropped focus");
+    if(!(await roster.evaluate(()=>document.activeElement.textContent)).startsWith("Paired CLIs"))throw Error("Cancelling tickets dropped focus");
     await roster.close();
     // A name given a token and then sent to the CLI too keeps that token on the page.
     await page.getByLabel("Where it runs",{exact:true}).selectOption("token");
@@ -229,18 +229,17 @@ async function waitForFixture(url, instance, processError) {
     await page.getByText(/^Added kept-token to /).waitFor();
     if((await page.getByLabel("Token for kept-token",{exact:true}).textContent()).trim()!==kept)throw Error("Adding to the CLI dropped the token");
     // Revoking asks first: backing out leaves the CLI paired.
-    await agentsTab(/^Settings/);
-    await page.getByLabel("CLI to revoke",{exact:true}).selectOption({index:1});
-    await page.getByRole("button",{name:"Revoke CLI…",exact:true}).click();
+    const revokeCLI=page.getByRole("button",{name:/^Revoke CLI /});
+    await revokeCLI.click();
     const focusedText=()=>page.evaluate(()=>document.activeElement.textContent.trim());
     if(await focusedText()!=="Cancel")throw Error("The confirmation did not take focus");
     await page.keyboard.press("Escape");
     if(await focusedText()!=="Revoke CLI…")throw Error("Escape did not return focus to the revoke button");
-    await page.getByRole("button",{name:"Revoke CLI…",exact:true}).press("Enter");
+    await revokeCLI.press("Enter");
     await page.keyboard.press("Enter");
     if(await focusedText()!=="Revoke CLI…")throw Error("Cancel did not return focus to the revoke button");
     if(child.spawnSync(native,["status",url],{env:fixtureEnv,encoding:"utf8"}).status!==0)throw Error("CLI revoked without confirmation");
-    await page.getByRole("button",{name:"Revoke CLI…",exact:true}).click();
+    await revokeCLI.click();
     await page.getByRole("button",{name:"Yes, revoke CLI",exact:true}).click();
     await page.getByText("CLI revoked.",{exact:true}).waitFor();
     if(await page.evaluate(()=>document.activeElement===document.body))throw Error("Revoking a CLI dropped focus");
@@ -502,7 +501,6 @@ async function waitForFixture(url, instance, processError) {
     await page.goto(permalink);
     await page.getByText("The reading list is ready.").waitFor();
     await page.getByRole("button",{name:"Agents",exact:true}).click();
-    await agentsTab(/^Settings/);
     await page.getByText("Rename inboxes from a roster",{exact:true}).click();
     await page.getByLabel("Existing address and current seat name").fill("seat-75 customer-support");
     await page.getByRole("button",{name:"Preview mappings"}).click();
@@ -525,8 +523,8 @@ async function waitForFixture(url, instance, processError) {
     await page.getByRole("button",{name:"Add agent",exact:true}).click();
     const issued=page.getByRole("group",{name:"New token for copy-demo",exact:true});
     await page.getByRole("note").getByText(/shown once/).waitFor();
-    // A revoked name stays taken, so the way to another token is Replace token in Settings.
-    await page.getByRole("note").getByText(/use Replace token in Settings/).waitFor();
+    // A revoked name stays taken, so the way to another token is Replace token on the agent's row.
+    await page.getByRole("note").getByText(/use Replace token under Manage/).waitFor();
     await page.getByLabel("Command for copy-demo",{exact:true}).getByText("openagentinbox-client --seat copy-demo inbox").waitFor();
     const issuedToken=(await issued.getByLabel("Token for copy-demo",{exact:true}).textContent()).trim();
     if(issuedToken.length<20)throw Error("Issued token missing");
@@ -588,24 +586,34 @@ async function waitForFixture(url, instance, processError) {
     for(const name of ["paste-a","paste-b","paste-c"])await page.getByLabel("Token for "+name,{exact:true}).waitFor();
     await page.getByLabel("Agent names",{exact:true}).fill("paste-a");
     await page.getByText("Already taken: paste-a",{exact:true}).waitFor();
-    // Replacing and revoking one agent's token are in Settings, and both ask first.
-    await agentsTab(/^Settings/);
-    await page.getByLabel("Agent",{exact:true}).selectOption("paste-b");
-    await page.getByRole("button",{name:"Replace token…",exact:true}).click();
-    await page.getByRole("button",{name:"Yes, replace token",exact:true}).click();
-    await page.getByRole("group",{name:"New token for paste-b"}).waitFor();
-    if(!await page.getByLabel("Agent",{exact:true}).evaluate(el=>el===document.activeElement))throw Error("Confirming dropped focus instead of leaving it on the row");
-    await page.getByLabel("Agent to revoke",{exact:true}).selectOption("paste-b");
-    await page.getByRole("button",{name:"Revoke agent…",exact:true}).click();
-    await page.getByRole("button",{name:"Yes, revoke paste-b",exact:true}).click();
-    await page.getByText("Token revoked for paste-b",{exact:true}).waitFor();
-    if(!await page.getByLabel("Agent to revoke",{exact:true}).evaluate(el=>el===document.activeElement))throw Error("Confirming dropped focus instead of leaving it on the row");
-    // The list is for working from: it finds an agent and opens its inbox, and changes nothing.
+    // Replacing and revoking one agent's token are on its row, and both ask first.
     await agentsTab("Agent list");
     await page.getByLabel("Status",{exact:true}).selectOption("all");
     await page.getByLabel("Find an agent",{exact:true}).fill("paste-b");
+    if(await page.getByRole("button",{name:/Revoke agent|Replace token/}).count())throw Error("Token changes showed before Manage");
+    await page.getByRole("button",{name:"Manage paste-b",exact:true}).click();
+    const onRow=()=>page.evaluate(()=>document.activeElement.hasAttribute("data-home"));
+    await page.getByRole("button",{name:"Replace token…",exact:true}).click();
+    await page.getByRole("button",{name:"Yes, replace token",exact:true}).click();
+    await page.getByRole("group",{name:"New token for paste-b"}).waitFor();
+    if(!await onRow())throw Error("Confirming dropped focus instead of leaving it on the row");
+    // A token is shown once, so another replacement says so first, and a refused one leaves it on the page.
+    await page.route("**/api/desk/rotate",route=>route.fulfill({status:500,json:{error:"refused for the test"}}));
+    await page.getByLabel("Find an agent",{exact:true}).fill("paste-a");
+    await page.getByRole("button",{name:"Manage paste-a",exact:true}).click();
+    await page.getByRole("button",{name:"Replace token…",exact:true}).click();
+    await page.getByText(/The new token shown for paste-b leaves this page, so copy it first\./).waitFor();
+    await page.getByRole("button",{name:"Yes, replace token",exact:true}).click();
+    await page.getByRole("alert").filter({hasText:"refused for the test"}).waitFor();
+    if(!await page.getByRole("group",{name:"New token for paste-b"}).count())throw Error("A refused replacement dropped the token on the page");
+    await page.unroute("**/api/desk/rotate");
+    await page.getByLabel("Find an agent",{exact:true}).fill("paste-b");
+    await page.getByRole("button",{name:"Manage paste-b",exact:true}).click();
+    await page.getByRole("button",{name:"Revoke agent…",exact:true}).click();
+    await page.getByRole("button",{name:"Yes, revoke paste-b",exact:true}).click();
+    await page.getByText("Token revoked for paste-b",{exact:true}).waitFor();
+    if(!await onRow())throw Error("Confirming dropped focus instead of leaving it on the row");
     await page.getByRole("row").filter({hasText:"paste-b"}).getByRole("cell",{name:/Access revoked/}).waitFor();
-    if(await page.getByRole("button",{name:/Revoke|Replace/}).count())throw Error("The agent list offers token changes");
     await page.getByLabel("Find an agent",{exact:true}).fill("");
     await page.getByLabel("Status",{exact:true}).selectOption("revoked");
     await page.getByRole("button",{name:"Open inbox of paste-b",exact:true}).waitFor();
@@ -621,7 +629,7 @@ async function waitForFixture(url, instance, processError) {
       const review = await page.context().newPage();
       await review.setViewportSize({width:1440,height:900});
       await review.route("**/api/desk/live?**", route => route.fulfill({json:roster}));
-      for (const [query, file] of [["", "agent-list"], ["?tab=add", "add-agent"], ["?tab=settings", "settings"]]) {
+      for (const [query, file] of [["", "agent-list"], ["?tab=add", "add-agent"]]) {
         await review.goto(url+"/agents"+query);
         await review.getByRole("navigation",{name:"Agent pages"}).waitFor();
         if (!query) {
@@ -633,12 +641,20 @@ async function waitForFixture(url, instance, processError) {
       }
       await review.close();
     }
-    for(const name of ["Agent list",/^Add an agent/,/^Settings/]){
+    for(const name of ["Agent list",/^Add an agent/]){
       await page.setViewportSize({width:1440,height:900});
       await agentsTab(name);
       await page.setViewportSize({width:320,height:900});
       if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth))throw Error(name+" overflows at 320 px");
     }
+    // A row's actions fit a phone too.
+    await agentsTab("Agent list");
+    await page.getByRole("button",{name:"Manage paste-a",exact:true}).click();
+    await page.setViewportSize({width:320,height:900});
+    if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth))throw Error("A managed row overflows at 320 px");
+    if(process.env.INBOX_SCREENSHOT_DIR)await page.screenshot({path:`${process.env.INBOX_SCREENSHOT_DIR}/agent-manage-320.png`});
+    await page.setViewportSize({width:1440,height:900});
+    if(process.env.INBOX_SCREENSHOT_DIR)await page.screenshot({path:`${process.env.INBOX_SCREENSHOT_DIR}/agent-manage-1440.png`});
     await page.setViewportSize({width:1440,height:900});
     await agentsTab("Agent list");
     await page.getByRole("button",{name:"Open inbox of paste-a",exact:true}).click();

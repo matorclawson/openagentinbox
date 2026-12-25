@@ -111,13 +111,10 @@ async function freePort() {
     await page.getByText("Request from stranger dismissed.", { exact: true }).waitFor();
     await row("stranger").waitFor({ state: "detached" });
 
-    // Revoking the CLI is in Settings; the requests it vouched for are with adding agents.
-    await agentsTab("Settings");
-    await page.getByLabel("CLI to revoke", { exact: true }).selectOption({ index: 1 });
-    await page.getByRole("button", { name: "Revoke CLI…", exact: true }).click();
+    // The CLI is revoked from its own row, on the same page as the requests it vouched for.
+    await page.getByRole("button", { name: /^Revoke CLI / }).click();
     await page.getByRole("button", { name: "Yes, revoke CLI", exact: true }).click();
     await page.getByText("CLI revoked.", { exact: true }).waitFor();
-    await agentsTab(/^Add an agent/);
     await row("orphaned").getByText("Not from a paired client.").waitFor();
     if (await row("orphaned").getByText(/Asked through the paired client /).count()) throw Error("a revoked pairing still vouches");
     await page.getByRole("button", { name: "Dismiss orphaned", exact: true }).click();
