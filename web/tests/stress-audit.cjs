@@ -50,10 +50,14 @@ const {setTimeout: delay} = require("node:timers/promises");
       return Object.entries(low);
     });
     const thread = "/inboxes/operator/threads/" + receipt.ids.longThread;
-    const routes = [["inbox", "/inboxes/operator"], ["needs-reply", "/inboxes/operator?view=requests"], ["sent", "/inboxes/operator/sent"],
+    let routes = [["inbox", "/inboxes/operator"], ["needs-reply", "/inboxes/operator?view=requests"], ["sent", "/inboxes/operator/sent"],
       ["thread-40", thread], ["message", "/messages/" + receipt.ids.siblings[0]], ["attachment", "/messages/" + receipt.ids.attachments[1]], ["compose", "/compose"], ["seats", "/agents"],
       ["enrollment", "/agents?tab=add"], ["seat-settings", "/agents?tab=settings"], ["settings", "/settings"], ["about", "/settings?tab=about"],
       ["mail", "/settings?tab=mail"], ["activity", "/activity"]];
+    // A console that manages each agent from its row has no separate settings tab to audit.
+    await go("/agents", "tbody tr");
+    const seatSettings = await page.locator('a[href="/agents?tab=settings"]').count() > 0;
+    if (!seatSettings) routes = routes.filter(([name]) => name !== "seat-settings");
     for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]]) for (const scheme of ["light", "dark"]) {
       await page.setViewportSize({width, height});
       await page.emulateMedia({colorScheme: scheme});
@@ -78,7 +82,7 @@ const {setTimeout: delay} = require("node:timers/promises");
       await page.emulateMedia({colorScheme: scheme});
       await page.setViewportSize({width, height});
       for (const [group, list] of [["messages", [...receipt.ids.siblings, ...receipt.ids.attachments].map(id => "/messages/" + id)],
-        ["seat tabs", ["/agents", "/agents?tab=add", "/agents?tab=settings"]], ["settings tabs", ["/settings", "/settings?tab=about", "/settings?tab=mail"]],
+        ["seat tabs", ["/agents", "/agents?tab=add", ...(seatSettings ? ["/agents?tab=settings"] : [])]], ["settings tabs", ["/settings", "/settings?tab=about", "/settings?tab=mail"]],
         ["mailboxes", ["/inboxes/operator", "/inboxes/operator/sent", "/inboxes/qa"]]]) {
         const seen = [];
         // Arrive the way a person does: load the first screen, then click to each sibling.
