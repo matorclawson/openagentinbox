@@ -439,8 +439,8 @@ async function waitForFixture(url, instance, processError) {
     await page.goto(groupThread.href);
     await replyBox.fill("Meant for research");
     if (await addressee.innerText() !== "research") throw Error("Inline reply did not start with the latest sender");
-    const second = seatCLI("reply", seatDelivery.id, "operator", "Re: " + groupSubject, "Mine second.");
-    if (second.status !== 0) throw Error("Second sender could not reply: " + second.stderr);
+    const secondReply = seatCLI("reply", seatDelivery.id, "operator", "Re: " + groupSubject, "Mine second.");
+    if (secondReply.status !== 0) throw Error("Second sender could not reply: " + secondReply.stderr);
     await page.reload();
     await page.getByText("Mine second.", {exact: true}).waitFor();
     if (await addressee.innerText() !== "research") throw Error("A newer message retargeted the saved reply");
