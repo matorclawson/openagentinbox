@@ -500,6 +500,30 @@ async function waitForFixture(url, instance, processError) {
       boxes.push(await pane.evaluate(el=>{const b=el.getBoundingClientRect();return [b.x,b.width].join()}));
     }
     if(new Set(boxes).size!==1)throw Error("The list moved between siblings: "+boxes.join(" | "));
+    // Opened from Sent, the pane stays Sent across siblings, grouped and alone, reload and Back.
+    await page.evaluate(async()=>{
+      const send=(subject,replyTo)=>fetch("/api/desk/send",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({to:"research",subject,body:"pane",intent:"fyi",replyTo,key:crypto.randomUUID()})}).then(r=>{if(!r.ok)throw Error("send "+r.status);return r.json()});
+      const first=await send("pane alone one");
+      await send("pane alone two");
+      const root=await send("pane grouped");
+      await send("Re: pane grouped",root.id);
+    });
+    await page.goto(url+"/inboxes/operator/sent");
+    await page.locator(".post-row").filter({hasText:"pane alone one"}).click();
+    const sentPane=page.locator('.inbox-pane[aria-label="Sent by operator"]');
+    const stays=async what=>{await sentPane.locator(".pane-row[aria-current]").waitFor({timeout:5000}).catch(()=>{throw Error("The Sent pane was lost "+what)})};
+    await stays("on opening");
+    await sentPane.locator(".pane-row").filter({hasText:"pane alone two"}).click();
+    await stays("on a sibling message");
+    await sentPane.locator(".pane-row").filter({hasText:"pane grouped"}).click();
+    await page.waitForURL("**/inboxes/operator/threads/**");
+    await stays("on a conversation");
+    await sentPane.locator(".pane-row").filter({hasText:"pane alone one"}).click();
+    await stays("on returning to a message");
+    await page.reload();
+    await stays("on reload");
+    await page.goBack();
+    await stays("on Back");
     await page.setViewportSize({width:390,height:844});
     await pane.waitFor({state:"detached"});
     await page.setViewportSize({width:1200,height:800});
