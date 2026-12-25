@@ -15,7 +15,14 @@ OAI = r'''#!/usr/bin/env python3
 import json, os, sys
 d = os.environ["FAKE"]
 cmd = sys.argv[3]
-if cmd == "inbox":
+if cmd == "inbox" and os.path.exists(d + "/paged"):
+    older = len(sys.argv) > 4
+    assert not older or sys.argv[4] == "2"
+    rows = [{"id": "m1", "seq": 1, "src": "boss", "subject": "task one"}] if older else [
+        {"id": "m2", "seq": 2, "src": "boss", "subject": "task two"}]
+    open(d + "/pages", "a").write(("older" if older else "newest") + "\n")
+    print(json.dumps({"rows": rows, "next": "" if older else "2"}))
+elif cmd == "inbox":
     print(json.dumps({"rows": [
         {"id": "m2", "seq": 2, "src": "boss", "subject": "task two"},
         {"id": "m1", "seq": 1, "src": "boss", "subject": "task one"},
@@ -86,9 +93,8 @@ def state_dir(d, seat="s"):
 
 
 def fake_env(d, **extra):
-    env = dict(os.environ, FAKE=str(d), HOME=str(d / "home"), **extra)
-    env.pop("XDG_STATE_HOME", None)
-    return env
+    # XDG_STATE_HOME must not move the claims: state_dir() expects them under HOME.
+    return dict(os.environ, FAKE=str(d), HOME=str(d / "home"), XDG_STATE_HOME=str(d / "xdg"), **extra)
 
 
 def stand_ins(d):
@@ -251,6 +257,25 @@ def check_intake_is_explicit():
         assert sorted(json.loads((state_dir(d) / "state.json").read_text())) == ["m2"]
 
 
+def check_every_page_is_read():
+    with tempfile.TemporaryDirectory() as raw:
+        d = Path(raw).resolve()
+        bridge = stand_ins(d)
+        (d / "paged").touch()
+        assert bridge().returncode == 0
+        assert (d / "pages").read_text().split() == ["newest", "older"]
+        state = json.loads((state_dir(d) / "state.json").read_text())
+        assert sorted(state) == ["m1", "m2"], state
+        assert [c for c in (d / "calls").read_text().splitlines() if c.startswith("prompt")] == [
+            "prompt body of m1", "prompt body of m2"]
+        # After a restart the newest claim bounds the walk, and nothing runs again.
+        (d / "pages").unlink()
+        calls = (d / "calls").read_text()
+        assert bridge().returncode == 0
+        assert (d / "pages").read_text().split() == ["newest"]
+        assert (d / "calls").read_text() == calls
+
+
 def main():
     code, state, calls, replies = check([])
     assert code == 0 and sorted(state) == ["m1", "m2"], state
@@ -297,6 +322,7 @@ def main():
     check_reply_retry()
     check_correction_after_lost_reply()
     check_intake_is_explicit()
+    check_every_page_is_read()
     print("PASS pomar mail bridge")
 
 

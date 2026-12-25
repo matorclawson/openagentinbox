@@ -205,22 +205,47 @@ fn text<'a>(v: &'a Value, k: &str) -> Result<&'a str> {
         .ok_or_else(|| io::Error::other("missing message field"))
 }
 
-/// Allowlisted unclaimed messages, oldest first. Only the newest page is read.
+/// Allowlisted unclaimed messages, oldest first. Pages are followed back to
+/// `--since`, or to the newest claim: claims are taken oldest first, so nothing
+/// unclaimed lies below it.
 fn pending(o: &Options, done: &Value) -> Result<Vec<Value>> {
-    let inbox = json_of(&oai(o, &["inbox"])?)?;
-    let mut rows: Vec<Value> = inbox["rows"]
-        .as_array()
-        .ok_or_else(|| io::Error::other("invalid inbox"))?
-        .iter()
-        .filter(|r| {
-            o.senders.iter().any(|s| r["src"] == s.as_str())
-                && r["seq"].as_u64() > o.since
-                && r["subject"].as_str().is_some_and(|s| s.starts_with(&o.prefix))
-                // The id names a patch file.
-                && r["id"].as_str().is_some_and(|id| valid(id) && done.get(id).is_none())
-        })
-        .cloned()
-        .collect();
+    let floor = done
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(_, r)| r["seq"].as_u64())
+        .chain(o.since)
+        .max();
+    let mut rows: Vec<Value> = vec![];
+    let mut before = String::new();
+    loop {
+        let mut words = vec!["inbox"];
+        if !before.is_empty() {
+            words.push(&before);
+        }
+        let inbox = json_of(&oai(o, &words)?)?;
+        let page = inbox["rows"]
+            .as_array()
+            .ok_or_else(|| io::Error::other("invalid inbox"))?;
+        rows.extend(
+            page.iter()
+                .filter(|r| {
+                    o.senders.iter().any(|s| r["src"] == s.as_str())
+                        && r["seq"].as_u64() > floor
+                        && r["subject"].as_str().is_some_and(|s| s.starts_with(&o.prefix))
+                        // The id names a patch file.
+                        && r["id"].as_str().is_some_and(|id| valid(id) && done.get(id).is_none())
+                })
+                .cloned(),
+        );
+        let lowest = page.iter().filter_map(|r| r["seq"].as_u64()).min();
+        let next = inbox["next"].as_str().unwrap_or("");
+        if next.is_empty() || lowest.is_none() || lowest <= floor {
+            break;
+        }
+        ensure(next != before, "inbox cursor did not advance")?;
+        before = next.to_owned();
+    }
     rows.sort_by_key(|r| r["seq"].as_u64());
     Ok(rows)
 }
@@ -265,17 +290,12 @@ fn lock(path: &Path) -> Result<File> {
 
 /// This user's private directory for one seat of one venue.
 fn seat_dir(venue: &str, seat: &str) -> Result<PathBuf> {
-    let absolute = |name: &str| {
-        std::env::var_os(name)
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-    };
-    let base = match absolute("XDG_STATE_HOME") {
-        Some(path) => path,
-        None => absolute("HOME")
-            .ok_or_else(|| io::Error::other("HOME is not set"))?
-            .join(".local/state"),
-    };
+    // Not XDG_STATE_HOME: two settings of it would give one seat two locks and two ledgers.
+    let base = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .ok_or_else(|| io::Error::other("HOME is not set"))?
+        .join(".local/state");
     let key = format!(
         "{:x}",
         Sha256::digest(format!("{venue}\0{seat}").as_bytes())
@@ -661,7 +681,7 @@ fn handle(o: &Options, row: &Value, state: &mut Value) -> Result<Value> {
     let ident = text(row, "id")?;
     let message = json_of(&oai(o, &["read", ident])?)?;
     let body = text(&message, "body")?;
-    let mut record = json!({"src":row["src"],"subject":row["subject"],"status":"claimed","replied":false,
+    let mut record = json!({"seq":row["seq"],"src":row["src"],"subject":row["subject"],"status":"claimed","replied":false,
         "body_sha256":format!("{:x}", Sha256::digest(body.as_bytes()))});
     if let Some(p) = &o.policy {
         record["policy_sha256"] = json!(p.sha256);
