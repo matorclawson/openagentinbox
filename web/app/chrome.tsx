@@ -27,7 +27,7 @@ export function Topbar({crumbs, compose, refresh, busy}: {
       </Fragment>)}
     </nav>
     {refresh && <button type="button" className="square" aria-label="Refresh messages" title="Refresh messages" disabled={busy} onClick={refresh}><RefreshCw size={15}/></button>}
-    <button type="button" className="square" aria-label="Search pages and inboxes" title="Search (⌘K or Ctrl+K)"
+    <button type="button" className="square topbar-search" aria-label="Search pages and inboxes" title="Search (⌘K or Ctrl+K)"
       onClick={() => window.dispatchEvent(new Event("inbox-search"))}><Search size={15}/></button>
     <button type="button" className="square" aria-label={"Use " + theme + " theme"} title={"Use " + theme + " theme"}
       onClick={() => window.dispatchEvent(new CustomEvent("inbox-appearance", {detail: theme}))}>
