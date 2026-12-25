@@ -572,6 +572,10 @@ body :is(code,kbd,samp),.envelope-fields pre,.reader .reference code{font-family
 .agent-table th,.agent-table td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
 .agent-table tbody th{font-weight:600;overflow-wrap:anywhere}
 .agent-table td:last-child{text-align:right}
+.agent-table td:last-child>button+button{margin-left:6px}
+.agent-table .agent-actions td{text-align:left}
+.agent-actions .revoke-row{margin-block:2px}
+.agent-actions .confirm{flex-basis:100%}
 .shell .desk .agent-table button{padding:3px 10px;font-size:13px;min-height:0;white-space:nowrap}
 .agent-table .state-listening{color:var(--zeo-ok-ink);font-weight:600}
 .agent-table .state-revoked{color:var(--zeo-err-ink)}
@@ -579,8 +583,6 @@ body :is(code,kbd,samp),.envelope-fields pre,.reader .reference code{font-family
 @media(max-width:560px){.agent-table th,.agent-table td{padding:5px 4px;font-size:12px}.agent-table thead th:nth-child(3),.agent-table td:nth-child(3),.agent-table thead th:nth-child(4),.agent-table td:nth-child(4),.agent-table thead th:nth-child(5),.agent-table td:nth-child(5){display:none}}
 .confirm{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .confirm p{flex-basis:100%;margin:0}
-.danger-zone{margin-top:48px;padding:20px;border:2px solid var(--zeo-err-ink);border-radius:12px}
-.danger-zone h2{margin-top:0;color:var(--zeo-err-ink)}
 .revoke-row{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin-block:14px}
 .revoke-row label{min-width:min(100%,18rem)}
 .revoke-row select{max-width:100%}

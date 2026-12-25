@@ -14,11 +14,11 @@ export function Confirm({ label, name, question, yes, disabled, removesRow, run 
     <p>{question}</p>
     <button type="button" className="destructive" disabled={disabled} onClick={event => {
       // The trigger may be disabled or removed while this runs, so focus something that stays:
-      // the row's selector, or the section heading when there is none or the row goes too.
+      // the row's name, or the section heading when there is none or the row goes too.
       const button = event.currentTarget;
-      const select = removesRow ? null : button.closest(".revoke-row")?.querySelector("select");
-      const target = select ?? button.closest("section")?.querySelector("h2");
-      if (target && !select) target.tabIndex = -1;
+      const home = removesRow ? null : button.closest(".revoke-row")?.querySelector<HTMLElement>("[data-home]");
+      const target = home ?? button.closest("section")?.querySelector("h2");
+      if (target && !home) target.tabIndex = -1;
       target?.focus();
       ask(false); run() }}>{yes}</button>
     <button type="button" autoFocus onClick={cancel}>Cancel</button>

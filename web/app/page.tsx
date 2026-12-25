@@ -414,7 +414,7 @@ export default function Home() {
   const boxCrumb = (seat: string): Crumb => [seat, "/inboxes/" + encodeURIComponent(seat)];
   const crumbs: Crumb[] = messageId ? [boxCrumb(readerBox), ["Message"]]
     : folder === "settings" ? [["Settings", "/settings"], [settingsTab === "about" || settingsTab === "updates" ? "About" : settingsTab === "mail" ? "Mail & Domains" : settingsTab === "activity" ? "Activity" : "General"]]
-    : folder === "agents" ? [["Agents", "/agents"], [params.get("tab") === "add" ? "Add an agent" : params.get("tab") === "settings" ? "Agent settings" : "Agent list"]]
+    : folder === "agents" ? [["Agents", "/agents"], [params.get("tab") === "add" ? "Add an agent"  : "Agent list"]]
     : folder === "compose" ? [["Compose"]]
     : threadId ? [boxCrumb(box), ["Conversation"]]
     : [boxCrumb(box), [folder === "sent" ? "Sent" : "Inbox"]];
@@ -547,7 +547,7 @@ export default function Home() {
             </>
           ) : folder === "agents" ? (
             <AgentsPage
-              tab={params.get("tab")==="add"?"add":params.get("tab")==="settings"?"settings":"list"}
+              tab={params.get("tab")==="add"?"add":"list"}
               follow={follow}
               data={live}
               accounts={acc.agents}
