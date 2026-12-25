@@ -256,6 +256,16 @@ async function waitForFixture(url, instance, processError) {
     await page.getByRole("button", { name: "Compose" }).click();
     await page.getByRole("heading", {name: "New message"}).waitFor();
     if (await page.getByRole("button", {name: "Compose", exact: true}).count()) throw Error("Compose is offered while composing");
+    const message = page.getByRole("textbox", {name: "Message", exact: true});
+    await message.fill("A draft that must survive");
+    await page.getByRole("button", {name: "Inbox", exact: true}).click();
+    await page.getByRole("button", {name: "Compose", exact: true}).click();
+    if (await message.inputValue() !== "A draft that must survive") throw Error("Draft was lost on navigation");
+    await page.reload();
+    await message.waitFor();
+    if (await message.inputValue() !== "A draft that must survive") throw Error("Draft was lost on reload");
+    await page.getByRole("button", {name: "Discard draft"}).click();
+    if (await message.inputValue() !== "") throw Error("Discard kept the draft");
     await page.getByLabel("To", { exact: true }).fill("research");
     await page.getByRole("button", { name: "research", exact: true }).click();
     await page.getByText("Request", { exact: true }).click();

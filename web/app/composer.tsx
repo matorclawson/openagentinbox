@@ -1,8 +1,9 @@
 "use client";
 
-import {useId, useRef, useState, type FormEvent} from "react";
+import {useEffect, useId, useRef, useState, type FormEvent} from "react";
 import {Paperclip, Send, X} from "lucide-react";
 import {Avatar} from "./mail-ui";
+import {loadDraft, loadFile, saveDraft, saveFile} from "./drafts";
 
 type Intent = "fyi" | "request" | "urgent";
 type ReplyTarget = {to: string; subject: string; id?: string};
@@ -28,6 +29,7 @@ type Props = {
   target?: ReplyTarget;
   inline?: boolean;
   send: (message: SendFields) => Promise<void>;
+  draftKey: string;
 };
 
 const intents: {value: Intent; label: string}[] = [
@@ -37,15 +39,17 @@ const intents: {value: Intent; label: string}[] = [
 ];
 const email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-export function Composer({operator, agents, emailEnabled, emailDomain, target, inline, send}: Props) {
+export function Composer({operator, agents, emailEnabled, emailDomain, target, inline, send, draftKey}: Props) {
   const inputId = useId();
-  const [recipients, setRecipients] = useState(target ? [target.to] : []);
+  const [saved] = useState(() => loadDraft(draftKey));
+  // A reply keeps its addressee even when the saved text was written against an earlier message.
+  const [recipients, setRecipients] = useState(target ? [target.to] : saved?.recipients ?? []);
   const [query, setQuery] = useState("");
-  const [subject, setSubject] = useState(target?.subject ?? "");
-  const [intent, setIntent] = useState<Intent>("fyi");
-  const [due, setDue] = useState("");
-  const [body, setBody] = useState("");
-  const [attachment, setAttachment] = useState<File | null>(null);
+  const [subject, setSubject] = useState(saved?.subject || (target?.subject ?? ""));
+  const [intent, setIntent] = useState<Intent>(saved?.intent ?? "fyi");
+  const [due, setDue] = useState(saved?.due ?? "");
+  const [body, setBody] = useState(saved?.body ?? "");
+  const [attachment, setAttachment] = useState<File | null>(() => loadFile(draftKey));
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
@@ -63,6 +67,31 @@ export function Composer({operator, agents, emailEnabled, emailDomain, target, i
   const emailOption = recipients.length === 0 && email.test(address) &&
     (emailEnabled || address.toLowerCase().endsWith("@" + emailDomain?.toLowerCase()));
   const choices = address ? [...matches, ...(emailOption ? [address] : [])] : [];
+
+  // The prefilled addressee and subject of a reply are not a draft on their own.
+  const dirty = !!(body || due || attachment || intent !== "fyi" || subject !== (target?.subject ?? "") ||
+    (!target && recipients.length));
+  useEffect(() => {
+    saveDraft(draftKey, dirty ? {recipients, subject, body, intent, due} : null);
+    saveFile(draftKey, attachment);
+  }, [draftKey, dirty, recipients, subject, body, intent, due, attachment]);
+  useEffect(() => {
+    if (!attachment) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [attachment]);
+
+  function discard() {
+    setRecipients(target ? [target.to] : []);
+    setQuery("");
+    setSubject(target?.subject ?? "");
+    setIntent("fyi");
+    setDue("");
+    setBody("");
+    setAttachment(null);
+    setError("");
+  }
 
   function choose(name: string) {
     setRecipients([...recipients, name]);
@@ -99,6 +128,11 @@ export function Composer({operator, agents, emailEnabled, emailDomain, target, i
       const content = JSON.stringify(payload);
       if (submission.current.content !== content) submission.current = {content, key: crypto.randomUUID()};
       await send({...payload, key: submission.current.key});
+      // The form may unmount as soon as the send returns, so clear the store here.
+      saveDraft(draftKey, null);
+      saveFile(draftKey, null);
+      setSubject(target?.subject ?? "");
+      if (!target) setRecipients([]);
       setBody("");
       setIntent("fyi");
       setDue("");
@@ -173,7 +207,10 @@ export function Composer({operator, agents, emailEnabled, emailDomain, target, i
         }}>Remove file</button></>}
       </div>}
       {error && <p className="error" role="alert">{error}</p>}
-      <button className="primary"><Send size={16}/>{busy ? "Sending…" : inline ? "Send reply" : "Send message"}</button>
+      <div className="compose-actions">
+        <button className="primary"><Send size={16}/>{busy ? "Sending…" : inline ? "Send reply" : "Send message"}</button>
+        {dirty && <button type="button" onClick={discard}>Discard draft</button>}
+      </div>
     </fieldset>
   </form>;
 }

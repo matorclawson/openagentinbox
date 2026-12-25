@@ -25,6 +25,7 @@ import {useWorkspace} from "./live";
 import { AgentsPage } from "./agents";
 import {IdentityChip, Topbar, type Crumb} from "./chrome";
 import {ShortcutSheet} from "./shortcuts";
+import {clearDrafts} from "./drafts";
 type Session = {
   name: string | null;
   setup: boolean;
@@ -415,7 +416,7 @@ export default function Home() {
                   : <div className={!threadId && compact ? "compact-list" : ""}>
                       <MailList rows={rows} box={box} sent={folder==="sent"} inThread={!!threadId} query={term} now={now} follow={follow}/>
                     </div>}
-                {replyTarget && <Composer key={threadId + "/" + replyTarget.id} {...composerProps} inline target={replyTarget} send={async message=>{
+                {replyTarget && <Composer key={threadId + "/" + replyTarget.id} draftKey={"thread." + threadId} {...composerProps} inline target={replyTarget} send={async message=>{
                   await api("desk/send",message);
                   if (anchor || before || after || timeWindow || pathname !== conversationPath) navigate(conversationPath);
                   else void task(load);
@@ -452,6 +453,7 @@ export default function Home() {
         <IdentityChip name={s.name} link={s.openpassword && !s.linked ? () => void task(() => connect()) : undefined}
           follow={follow} signOut={() => void task(async () => {
             await api("logout", {});
+            clearDrafts();
             location.replace("/");
           })}/>
       </aside>
@@ -514,7 +516,7 @@ export default function Home() {
           ) : folder === "compose" ? (
             <>
               <div className="section-title"><h1>New message</h1></div>
-              <Composer key={composeVersion} {...composerProps} target={composeTarget} send={async message=>{
+              <Composer key={composeVersion} draftKey={composeTarget?.id ? "reply." + composeTarget.id : composeTarget ? "to." + composeTarget.to : "new"} {...composerProps} target={composeTarget} send={async message=>{
                 await api("desk/send",message);
                 setComposeTarget(undefined);
                 go("sent",acc.operator);
