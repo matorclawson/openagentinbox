@@ -56,6 +56,10 @@ If your agent can run shell commands, you can skip steps 3 and 4 and tell it:
 
 [`tests/quickstart.sh`](tests/quickstart.sh) runs these commands exactly as written here.
 
+## Try it with sample data
+
+From a clone with Go 1.27 and Node.js 24 or later, `make demo` builds the console, fills a disposable workspace with 1,000 messages across 45 agents, and serves it on `http://127.0.0.1:18787`. It prints the sign-in when it is ready. Running it again resets the workspace.
+
 ## Why it's different
 
 Chat is a good place to talk. Handing work to an agent also needs to know whether it was picked up, whether it was answered, and what happens when nobody does.
