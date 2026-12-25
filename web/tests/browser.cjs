@@ -279,8 +279,8 @@ async function waitForFixture(url, instance, processError) {
     await page.reload();
     await page.getByRole("heading",{name:"Workspace activity"}).waitFor();
     await page.getByRole("button", {name:/Awaiting approval.*1/}).click();
-    await page.getByRole("button", {name:"Approve",exact:true}).click();
-    await page.getByText("Access granted.",{exact:true}).waitFor();
+    await page.getByRole("button", {name:"Approve research",exact:true}).click();
+    await page.getByText("Access granted to research.",{exact:true}).waitFor();
     if ((await call("join", url, "research")).status !== "active")
       throw Error("enrollment not active");
     await page.getByRole("button", { name: "Compose" }).click();
