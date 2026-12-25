@@ -93,7 +93,16 @@ const {setTimeout: delay} = require("node:timers/promises");
         for (const route of list) {
           if (route !== list[0]) {
             const link = page.locator(`a[href="${route}"]:visible`).first();
-            if (await link.count()) { await link.click(); await page.waitForURL(url + route); await settle(); }
+            // Sent is a rail button, and a mailbox outside the recent list is reached through Find an inbox.
+            const found = await link.count() > 0, mailbox = /^\/inboxes\/([^/]+)$/.exec(route);
+            if (found) await link.click();
+            else if (route.endsWith("/sent")) await page.getByRole("button", {name: "Sent", exact: true}).first().click();
+            else if (mailbox) {
+              await page.keyboard.press("Control+k");
+              await page.locator("dialog[open] input").fill(decodeURIComponent(mailbox[1]));
+              await page.locator(`dialog[open] a[href="${route}"]`).click();
+            }
+            if (found || route.endsWith("/sent") || mailbox) { await page.waitForURL(url + route); await settle(); }
             else { unclicked.add(route); await go(route); }
           }
           seen.push({route, ...(await boxes())});
