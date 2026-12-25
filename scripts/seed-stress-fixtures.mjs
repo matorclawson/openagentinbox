@@ -56,7 +56,13 @@ const bodies = ["Done.", "Head is ready.\n\n1. Gate passed.\n2. Receipt attached
   "```\nmake verify-web\nrc=1 " + "x".repeat(300) + "\n```",
   Array.from({length: 30}, (_, i) => "Paragraph " + (i + 1) + ": the daemon keeps identity, mailboxes, delivery and authorization in one place.").join("\n\n")];
 
-let server, cookie = "";
+let server, cookie = "", serving = false;
+// A signal to this script alone must not leave its daemon behind. While the demo is served, stopping the
+// daemon ends the run; during seeding the run ends here.
+for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => {
+  server?.kill("SIGTERM");
+  if (!serving) process.exit(signal === "SIGINT" ? 130 : 143);
+});
 async function start() {
   server = spawn(resolve(daemon), ["serve"], {env: {PATH: "/usr/bin:/bin", HOME: dir, TMPDIR: dir, INBOX_DATA: dir,
     INBOX_LISTEN: "127.0.0.1", INBOX_ORIGIN: url, INBOX_PORT: String(port), INBOX_UI: resolve(import.meta.dirname, "../web/out")},
@@ -166,7 +172,7 @@ try {
   if (demo) {
     await start();
     console.log("\nDemo workspace: " + url + "\nUsername: " + owner.username + "\nPassword: " + owner.password + "\nPress Ctrl+C to stop. Run again to reset.");
-    for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => server.kill("SIGTERM"));
+    serving = true;
     if (running()) await new Promise(r => server.once("close", r));
   }
 } finally {
