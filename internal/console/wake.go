@@ -50,7 +50,12 @@ func (s *server) notifyWake(ctx context.Context, key, seat, subject, body string
 		return err
 	}
 	msg := deliverystore.Message{ID: uuid.NewString(), Sender: s.operator, Recipients: []string{target}, Priority: 1, Final: true, Subject: subject, Body: []byte(body)}
-	_, err = s.store.AcceptMail(ctx, key, msg, time.Now(), check)
+	_, err = s.store.AcceptMail(ctx, key, msg, time.Now(), func(tx *sql.Tx) error {
+		if e := check(tx); e != nil {
+			return e
+		}
+		return recordNotice(tx, msg.ID)
+	})
 	if errors.Is(err, deliverystore.ErrConflict) {
 		return nil // already reported under this key
 	}
