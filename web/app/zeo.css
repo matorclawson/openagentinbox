@@ -1,22 +1,9 @@
 /* ZEO Design System v1.2.1: Putty Light, Inverted Chalk Dark, Dispatch Teal. Loaded last. */
 @font-face{font-family:"Instrument Sans";src:url("/fonts/instrument-sans-latin.woff2") format("woff2");font-weight:400 700;font-display:swap}
 @font-face{font-family:"Spline Sans Mono";src:url("/fonts/spline-sans-mono-latin.woff2") format("woff2");font-weight:300 700;font-display:swap}
-html[data-zeo-app]{
-  --zeo-bg:#EFECE4;--zeo-surface:#F9F8F4;--zeo-card:#FFFFFF;--zeo-inset:#E5E1D6;
-  --zeo-border-hair:#C9C3B4;--zeo-border-ink:#141413;--zeo-ink:#141413;--zeo-ink-2:#4F4D46;
-  --zeo-rail-bg:#1B1A18;--zeo-rail-edge:#141413;--zeo-rail-border:#2E2C28;--zeo-rail-ink:#F4F1EA;--zeo-rail-muted:#9E998E;--zeo-rail-active:#2B2925;
-  --zeo-shadow-switch:2px 2px 0 #141413;--zeo-shadow-switch-active:1px 1px 0 #141413;--zeo-shadow-card:2px 2px 0 #141413;
-  --zeo-accent:#007A8C;--zeo-accent-ink:#FFFFFF;
-}
-html[data-zeo-app][data-zeo-theme=dark]{
-  --zeo-bg:#181715;--zeo-surface:#1F1E1B;--zeo-card:#1F1E1B;--zeo-inset:#131210;
-  --zeo-border-hair:#3A3731;--zeo-border-ink:#EFECE4;--zeo-ink:#F7F4EC;--zeo-ink-2:#C7C1B4;
-  --zeo-rail-bg:#11100E;--zeo-rail-edge:#EFECE4;--zeo-rail-border:#35322C;--zeo-rail-active:#292723;
-  --zeo-shadow-switch:2.5px 2.5px 0 #EFECE4;--zeo-shadow-switch-active:1px 1px 0 #EFECE4;--zeo-shadow-card:2.5px 2.5px 0 #EFECE4;
-  --zeo-accent:#18AAC0;--zeo-accent-ink:#0B1416;
-}
 /* The existing screens read the brand variables, so point those at the ZEO tokens. */
-html[data-zeo-app],html[data-zeo-app][data-palette]{
+html[data-zeo-app],html[data-zeo-app][data-zeo-theme]{
+  --font-serif:"Source Serif 4",Georgia,serif;--color-destructive:var(--zeo-err-ink);
   --color-background:var(--zeo-bg);--color-foreground:var(--zeo-ink);
   --color-card:var(--zeo-surface);--color-card-foreground:var(--zeo-ink);--color-warm-white:var(--zeo-card);
   --color-popover:var(--zeo-card);--color-popover-foreground:var(--zeo-ink);
@@ -33,7 +20,7 @@ html[data-zeo-app],html[data-zeo-app][data-palette]{
 html[data-zeo-app] body{background:var(--zeo-bg);color:var(--zeo-ink);font-family:var(--font-display)}
 html[data-zeo-app] :is(h1,h2,h3,button,.wordmark){font-family:"Space Grotesk",system-ui,sans-serif;letter-spacing:-.01em}
 html[data-zeo-app] :is(.shell,.gate){background:var(--zeo-bg);color:var(--zeo-ink)}
-html[data-zeo-app] .shell{--teal:var(--zeo-accent);--paper:var(--zeo-card);grid-template-columns:216px minmax(0,1fr)}
+html[data-zeo-app] .shell{--teal:var(--zeo-accent);--paper:var(--zeo-card);grid-template-columns:var(--zeo-rail-w) minmax(0,1fr)}
 
 /* Switches: ink border and a hard offset that shortens when pressed. */
 html[data-zeo-app] :is(.desk,.gate,.inbox-dialog) button{border:1.5px solid var(--zeo-border-ink);border-radius:3px;background:var(--zeo-card);color:var(--zeo-ink);box-shadow:var(--zeo-shadow-switch)}
@@ -53,10 +40,10 @@ html[data-zeo-app] .shell aside .brand{display:flex;align-items:center;gap:9px;m
 html[data-zeo-app] .gate .brand{display:flex;align-items:center;gap:9px;color:var(--zeo-ink)}
 html[data-zeo-app] .emblem{display:grid;place-items:center;width:28px;height:28px;border-radius:3px;background:var(--zeo-accent);color:var(--zeo-accent-ink)}
 html[data-zeo-app] .wordmark{display:grid;line-height:1.3;color:inherit}
-html[data-zeo-app] .wordmark small{font:500 9px var(--font-mono);letter-spacing:.06em;color:var(--zeo-rail-muted)}
+html[data-zeo-app] .wordmark small{font:500 var(--zeo-text-meta) var(--font-mono);letter-spacing:.06em;color:var(--zeo-rail-muted)}
 html[data-zeo-app] .gate .wordmark small{color:var(--zeo-ink-2)}
 html[data-zeo-app] .brand-home{text-decoration:none}
-html[data-zeo-app] .rail-label,html[data-zeo-app] .shell aside .inbox-switcher h2{font:600 10px var(--font-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--zeo-rail-muted);margin:14px 8px 4px}
+html[data-zeo-app] .rail-label,html[data-zeo-app] .shell aside .inbox-switcher h2{font:600 var(--zeo-text-meta) var(--font-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--zeo-rail-muted);margin:14px 8px 4px}
 html[data-zeo-app] .shell aside nav{margin:0 0 14px;gap:2px}
 html[data-zeo-app] .shell aside nav button{color:var(--zeo-rail-ink);border:0;box-shadow:none;border-radius:3px;padding:7px 9px;min-height:32px;background:transparent;font-size:13px}
 html[data-zeo-app] .shell aside nav button:hover,html[data-zeo-app] .shell aside nav button[aria-current]{background:var(--zeo-rail-active)}
@@ -69,12 +56,12 @@ html[data-zeo-app] .shell aside :is(.workspace a,.workspace button,.workspace in
 /* Signed-in identity chip. */
 html[data-zeo-app] .shell aside .account-footer{margin-top:auto;display:block;width:100%;border-top:1px solid var(--zeo-rail-border);padding:10px 0 0}
 html[data-zeo-app] .account-footer details{display:flex;flex-direction:column}
-html[data-zeo-app] .account-footer summary{display:flex;align-items:center;gap:8px;padding:6px;cursor:pointer;list-style:none;border:1px solid var(--zeo-rail-border);border-radius:3px;background:var(--zeo-rail-active);box-shadow:2px 2px 0 #000}
-html[data-zeo-app][data-zeo-theme=dark] .account-footer summary{border:1.5px solid #EFECE4;box-shadow:2.5px 2.5px 0 #EFECE4}
+html[data-zeo-app] .account-footer summary{display:flex;align-items:center;gap:8px;padding:6px;cursor:pointer;list-style:none;border:1px solid var(--zeo-rail-border);border-radius:3px;background:var(--zeo-rail-active);box-shadow:var(--zeo-shadow-card)}
+html[data-zeo-app][data-zeo-theme=dark] .account-footer summary{border:1.5px solid var(--zeo-border-hair);box-shadow:var(--zeo-shadow-card)}
 html[data-zeo-app] .account-footer summary::-webkit-details-marker{display:none}
-html[data-zeo-app] .monogram{display:grid;place-items:center;width:28px;height:28px;flex:none;border-radius:3px;background:var(--zeo-accent);color:var(--zeo-accent-ink);font:700 11px var(--font-mono)}
+html[data-zeo-app] .monogram{display:grid;place-items:center;width:28px;height:28px;flex:none;border-radius:3px;background:var(--zeo-accent);color:var(--zeo-accent-ink);font:700 var(--zeo-text-meta) var(--font-mono)}
 html[data-zeo-app] .identity{display:grid;flex:1;min-width:0;line-height:1.3;font-size:13px;overflow-wrap:anywhere}
-html[data-zeo-app] .identity small{font-size:11px;color:var(--zeo-rail-muted)}
+html[data-zeo-app] .identity small{font-size:var(--zeo-text-meta);color:var(--zeo-rail-muted)}
 html[data-zeo-app] .account-menu{display:grid;gap:2px;padding:8px 0 0}
 html[data-zeo-app] .account-menu :is(a,button){display:flex;align-items:center;justify-content:flex-start;gap:7px;padding:6px 9px;font-size:13px;color:var(--zeo-rail-ink);background:transparent;border:0;border-radius:3px;text-decoration:none}
 html[data-zeo-app] .account-menu :is(a,button):hover{background:var(--zeo-rail-active)}
@@ -136,7 +123,7 @@ html[data-zeo-app] .drawer-shade{display:none}
   html[data-zeo-app] .shell aside :is(.rail-label,nav,.account-footer,.inbox-switcher,.workspace-switcher){width:100%;margin-left:0;margin-right:0}
   html[data-zeo-app] .shell aside nav{display:grid}
   html[data-zeo-app] .shell aside nav button{justify-content:flex-start}
-  html[data-zeo-app] .drawer-shade{display:block;position:fixed;inset:0;z-index:15;background:#0009}
+  html[data-zeo-app] .drawer-shade{display:block;position:fixed;inset:0;z-index:15;background:var(--zeo-rail-bg)}
 }
 @keyframes drawer-in{from{translate:-100% 0}}
 @media(prefers-reduced-motion:reduce){html[data-zeo-app] .shell>aside.expanded{animation:none}}
@@ -147,11 +134,11 @@ html[data-zeo-app] .drawer-shade{display:none}
   html[data-zeo-app] .requests-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
   html[data-zeo-app] .requests-table tr{border-bottom:1.5px solid var(--zeo-border-ink);padding:8px 0}
   html[data-zeo-app] .requests-table td{display:flex;flex-wrap:wrap;gap:8px;padding:3px 0;border:0;white-space:normal}
-  html[data-zeo-app] .requests-table td::before{content:attr(data-label);flex:none;width:64px;font:500 11px var(--font-mono);color:var(--zeo-ink-2)}
+  html[data-zeo-app] .requests-table td::before{content:attr(data-label);flex:none;width:64px;font:500 var(--zeo-text-meta) var(--font-mono);color:var(--zeo-ink-2)}
   html[data-zeo-app] .requests-table td>.error{flex-basis:100%;margin:4px 0}
 }
 /* Only the titles in the activity feed read as text; the request actions stay switches. */
 html[data-zeo-app] .desk .stream li button{border:0;padding:0;background:none}
 /* Found on the 1,000-message fixture: warning text in dark, and the rail's archived count in light. */
-html[data-zeo-app][data-palette=dark] .shell :is(.agent-tabs .badge,.danger-zone h2){color:#E8905F}
+html[data-zeo-app][data-zeo-theme=dark] .shell :is(.agent-tabs .badge,.danger-zone h2){color:var(--zeo-err-ink)}
 html[data-zeo-app] .shell aside .inactive-inboxes summary small{color:var(--zeo-rail-muted)}

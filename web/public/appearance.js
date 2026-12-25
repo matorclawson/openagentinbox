@@ -5,10 +5,8 @@
   let choice = "system";
   function apply(value) {
     choice = value === "light" || value === "dark" ? value : "system";
-    document.documentElement.dataset.appearance = choice;
-    document.documentElement.dataset.palette = choice === "system" ? (media.matches ? "dark" : "light") : choice;
-    // Light putty is the default desk; dark applies only when chosen or the device asks for it.
-    document.documentElement.dataset.zeoTheme = document.documentElement.dataset.palette;
+    document.documentElement.dataset.zeoChoice = choice;
+    document.documentElement.dataset.zeoTheme = choice === "system" ? (media.matches ? "dark" : "light") : choice;
   }
   try { apply(localStorage.getItem(key)); } catch { apply("system"); }
   media.addEventListener("change", () => apply(choice));
