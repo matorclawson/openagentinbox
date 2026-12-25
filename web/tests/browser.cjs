@@ -633,6 +633,24 @@ async function waitForFixture(url, instance, processError) {
     await burst(46).waitFor();
     await sentPane.getByRole("button",{name:"Older"}).click();
     await burst(1).waitFor();
+    // A long conversation previews its collapsed messages and folds the middle.
+    const long=await page.evaluate(async()=>{
+      const r=await fetch("/api/desk/send",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({to:"customer-support",subject:"long talk",body:"opening line",intent:"fyi",key:crypto.randomUUID()})});
+      if(!r.ok)throw Error("long "+r.status);
+      return (await r.json()).id;
+    });
+    for(let i=1;i<=9;i++){
+      const turn=seatCLI("reply",long,"operator","Re: long talk",i===8?"**turn** 8 [the log](https://example.invalid/run)":"turn "+i);
+      if(turn.status!==0)throw Error("Turn "+i+" failed: "+turn.stderr);
+    }
+    await page.goto(url+"/inboxes/operator/threads/"+long);
+    const toggles=page.locator(".thread-message-toggle");
+    await page.getByRole("button",{name:"Show 5 earlier messages"}).waitFor();
+    if(await toggles.count()!==5)throw Error("The long thread was not folded");
+    await toggles.first().locator(".thread-preview").filter({hasText:"opening line"}).waitFor();
+    await page.getByRole("button",{name:"Show 5 earlier messages"}).click();
+    await toggles.nth(9).waitFor();
+    await toggles.nth(8).locator(".thread-preview").getByText("turn 8 the log",{exact:true}).waitFor();
     await page.setViewportSize({width:390,height:844});
     await pane.waitFor({state:"detached"});
     await page.setViewportSize({width:1200,height:800});

@@ -573,7 +573,7 @@ body :is(code,kbd,samp),.envelope-fields pre,.reader .reference code{font-family
 .agent-table{width:100%;border-collapse:collapse;font-size:14px}
 .agent-table th,.agent-table td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
 .agent-table tbody th{font-weight:600;overflow-wrap:anywhere}
-.agent-table td:last-child{text-align:right}
+.agent-table td:last-child{text-align:right;white-space:nowrap}
 .agent-table td:last-child>button+button{margin-left:6px}
 .agent-table .agent-actions td{text-align:left}
 .agent-actions .revoke-row{margin-block:2px}
