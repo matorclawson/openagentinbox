@@ -205,7 +205,19 @@ async function waitForFixture(url, instance, processError) {
     await sent;
     if(removed.join()!=="cli:old")throw Error("The confirmation removed the wrong host: "+removed.join());
     if(await silent.evaluate(()=>document.activeElement.textContent)!=="Delivery health")throw Error("Removing a host dropped focus");
+    // An earlier roster's row goes away once cancelled, so its confirmation hands focus to the heading.
+    const canceled = [];
     await silent.close();
+    const roster = await page.context().newPage();
+    await roster.route("**/api/desk/live?**", route => route.fulfill({json:{...snapshot,roster:canceled.length?[]:[["old-roster",2,Date.now()+3600000,"old/roster"]]}}));
+    await roster.route("**/api/desk/roster/cancel", route => { canceled.push(route.request().postDataJSON().id); return route.fulfill({json:{ok:true}}); });
+    await roster.goto(url+"/agents?tab=settings");
+    await roster.getByRole("button",{name:"Cancel remaining tickets",exact:true}).click();
+    await roster.getByRole("button",{name:"Yes, cancel tickets",exact:true}).click();
+    await roster.getByText("Unclaimed tickets canceled.",{exact:true}).waitFor();
+    if(canceled.join()!=="old/roster")throw Error("The confirmation cancelled the wrong roster: "+canceled.join());
+    if(await roster.evaluate(()=>document.activeElement.textContent)!=="Revoke access")throw Error("Cancelling tickets dropped focus");
+    await roster.close();
     // A name given a token and then sent to the CLI too keeps that token on the page.
     await page.getByLabel("Where it runs",{exact:true}).selectOption("token");
     await page.getByLabel("Agent names",{exact:true}).fill("kept-token");
