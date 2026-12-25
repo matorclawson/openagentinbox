@@ -73,6 +73,7 @@ const {setTimeout: delay} = require("node:timers/promises");
     // Sibling transitions: the rail and the content column must not move.
     const boxes = () => page.evaluate(() => Object.fromEntries([["rail", ".shell>aside"], ["topbar", ".topbar"], ["column", ".post-list, .letter, article, .card, main>section"]]
       .map(([key, selector]) => { const e = document.querySelector(selector); if (!e) return [key, null]; const b = e.getBoundingClientRect(); return [key, [Math.round(b.x * 10) / 10, Math.round(b.width * 10) / 10]]; })));
+    const unclicked = new Set();
     for (const scheme of ["light", "dark"]) for (const [width, height] of [[1440, 900], [1024, 768]]) {
       await page.emulateMedia({colorScheme: scheme});
       await page.setViewportSize({width, height});
@@ -80,11 +81,38 @@ const {setTimeout: delay} = require("node:timers/promises");
         ["seat tabs", ["/agents", "/agents?tab=add", "/agents?tab=settings"]], ["settings tabs", ["/settings", "/settings?tab=about", "/settings?tab=mail"]],
         ["mailboxes", ["/inboxes/operator", "/inboxes/operator/sent", "/inboxes/qa"]]]) {
         const seen = [];
-        for (const route of list) { await go(route); seen.push({route, ...(await boxes())}); }
+        // Arrive the way a person does: load the first screen, then click to each sibling.
+        await go(list[0]);
+        for (const route of list) {
+          if (route !== list[0]) {
+            const link = page.locator(`a[href="${route}"]:visible`).first();
+            if (await link.count()) { await link.click(); await page.waitForURL(url + route); await settle(); }
+            else { unclicked.add(route); await go(route); }
+          }
+          seen.push({route, ...(await boxes())});
+        }
         const moved = key => Math.max(...[0, 1].map(i => Math.max(...seen.map(s => s[key]?.[i] ?? 0)) - Math.min(...seen.map(s => s[key]?.[i] ?? 0))));
         report.shifts.push({group, width, scheme, rail: moved("rail"), topbar: moved("topbar"), column: moved("column"), seen});
       }
     }
+    // Each of the first conversations or messages in the Inbox, opened by its row and left with Back.
+    for (const scheme of ["light", "dark"]) for (const [width, height] of [[1440, 900], [1024, 768]]) {
+      await page.emulateMedia({colorScheme: scheme});
+      await page.setViewportSize({width, height});
+      await go("/inboxes/operator", ".post-row");
+      const seen = [];
+      for (let i = 0; i < 4; i++) {
+        await page.locator("a.post-row:visible").nth(i).click();
+        await page.locator(".thread-message:visible, .letter-body:visible").first().waitFor();
+        await settle();
+        seen.push({route: page.url().replace(url, ""), ...(await boxes())});
+        await page.goBack();
+        await page.locator(".post-row").first().waitFor();
+      }
+      const moved = key => Math.max(...[0, 1].map(i => Math.max(...seen.map(s => s[key]?.[i] ?? 0)) - Math.min(...seen.map(s => s[key]?.[i] ?? 0))));
+      report.shifts.push({group: "opened from Inbox", width, scheme, rail: moved("rail"), topbar: moved("topbar"), column: moved("column"), seen});
+    }
+    report.unclicked = [...unclicked];
     await page.setViewportSize({width: 1440, height: 900});
     await go("/inboxes/operator");
     const search = page.getByLabel("Search messages");
@@ -117,5 +145,5 @@ const {setTimeout: delay} = require("node:timers/promises");
   // Sibling views share one shell: any movement fails the audit, after the report is written.
   const moved = report.shifts.filter(s => s.rail || s.topbar || s.column);
   if (moved.length) process.exitCode = 1;
-  console.log(JSON.stringify({moved: moved.map(({seen, ...s}) => s), timings: report.timings, shifts: report.shifts.map(({seen, ...s}) => s), overflow: report.overflow, wrapped: report.wrapped, contrast: report.contrast, errors: report.errors}));
+  console.log(JSON.stringify({moved: moved.map(({seen, ...s}) => s), timings: report.timings, shifts: report.shifts.map(({seen, ...s}) => s), overflow: report.overflow, wrapped: report.wrapped, contrast: report.contrast, errors: report.errors, unclicked: report.unclicked}));
 })().catch(e => { console.error(e); process.exit(1); });
