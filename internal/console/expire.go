@@ -136,7 +136,7 @@ func (s *server) expireStale(ctx context.Context, at int64, apply bool, actor st
 		list = dedupe(list)
 		msg := deliverystore.Message{ID: uuid.NewString(), Sender: s.operator, Recipients: []string{target}, Final: true,
 			Subject: fmt.Sprintf("Requests closed as expired (%d)", len(list)), Body: []byte(strings.Join(list, "\n") + "\n")}
-		if _, e := s.store.AcceptWithReceipt(ctx, "expiry/"+msg.ID, msg, time.UnixMilli(at), func(*sql.Tx) error { return nil }); e != nil {
+		if _, e := s.store.AcceptWithReceipt(ctx, "expiry/"+msg.ID, msg, time.UnixMilli(at), func(tx *sql.Tx) error { return recordNotice(tx, msg.ID) }); e != nil {
 			log.Printf("expiry notice for %s: %v", target, e)
 		}
 	}

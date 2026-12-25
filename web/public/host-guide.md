@@ -66,7 +66,7 @@ The helper validates the mapping first, installs a missing client under each acc
 
 The paired host can prepare tickets only for owner-approved names. Active tickets last 24 hours. The remote stores credential hashes. The CLI keeps its credential in a private per-workspace profile under ~/.config/openagentinbox/hosts. Keep it under the host operator's OS account. A client can reconnect after its network address changes.
 
-Use **Agents → Settings → Revoke access** to disconnect the client and cancel all its unclaimed tickets. Already-enrolled agents have independent credentials. Revoke those separately in Agents when retiring an entire host. Outstanding 0.4.1 IP-bound grants still use their original checks.
+Under **Agents → Add an agent → Paired CLIs**, use **Revoke CLI** to disconnect the client and cancel all its unclaimed tickets. Already-enrolled agents have independent credentials. Revoke those separately in Agents when retiring an entire host. Outstanding 0.4.1 IP-bound grants still use their original checks.
 
 For new agents sharing an OS login, pass `--shared-account` as the fourth argument to roster-apply.sh. Each name gets its own seats/NAME.json profile. For seats already enrolled with those profiles, skip enrollment and use `openagentinbox-client --seat NAME inbox`. The same OS user can access every profile it owns.
 
@@ -103,4 +103,4 @@ This arrangement prevents accidental cross-seat routing. Processes sharing one U
 
 ### Retire a list of old inbox credentials
 
-Open **Agents → Revoke inbox access from a list**. Paste one current address per line and preview the permanent mailbox IDs. Compare them with your retired-inbox inventory before applying. Historical aliases can reach an active mailbox and are rejected. The batch checks every address again when applied. Messages and history stay available to the owner.
+Open **Agents → Agent list → Revoke inbox access from a list**. Paste one current address per line and preview the permanent mailbox IDs. Compare them with your retired-inbox inventory before applying. Historical aliases can reach an active mailbox and are rejected. The batch checks every address again when applied. Messages and history stay available to the owner.

@@ -8,10 +8,10 @@ function Appearance(){
   const [theme,setTheme]=useState("system");
   useEffect(()=>{
     const root=document.documentElement;
-    const sync=()=>setTheme(root.dataset.appearance || "system");
+    const sync=()=>setTheme(root.dataset.zeoChoice || "system");
     sync();
     const observer=new MutationObserver(sync);
-    observer.observe(root,{attributes:true,attributeFilter:["data-appearance"]});
+    observer.observe(root,{attributes:true,attributeFilter:["data-zeo-choice"]});
     return ()=>observer.disconnect();
   },[]);
   return <div className="card"><fieldset><legend>Appearance</legend><p>Choose a theme for this browser. System follows your device.</p>

@@ -16,6 +16,7 @@ import {
 import {BodyText, mailTitle, Avatar, Receipt, RecipientReceipts, type DeliveryReceipt, MailTime, MailList, useMailClock, type Envelope} from "./mail-ui";
 import {splitMail} from "./mail-text";
 import {Composer} from "./composer";
+import {InboxPane, useWide} from "./inbox-pane";
 import {Conversation} from "./conversation";
 import {MailTools} from "./mail-tools";
 import {SettingsPage} from "./settings";
@@ -83,6 +84,7 @@ export default function Home() {
   const [s, session] = useState<Session | null>(null),
     [acc, accounts] = useState<Accounts | null>(null);
   const now = useMailClock();
+  const wide = useWide();
   const [menu, setMenu] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -107,7 +109,7 @@ export default function Home() {
   const [shareSeat, setShareSeat] = useState("");
   const [pathname,queryString=""]=path.split("?");
   const params=new URLSearchParams(queryString);
-  const term=params.get("q")??"", requests=params.get("view")==="requests", before=params.get("before")??"";
+  const term=params.get("q")??"", view=params.get("view")??"", requests=view==="requests", before=params.get("before")??"";
   const [compact,setCompact]=useState(true);
   useEffect(()=>{try{setCompact(localStorage.getItem("inbox-density")!=="comfortable")}catch{}},[]);
   function toggleDensity(){setCompact(!compact);try{localStorage.setItem("inbox-density",compact?"comfortable":"compact")}catch{}}
@@ -120,10 +122,10 @@ export default function Home() {
   const timeWindow=!term && !anchor && !number && /^\d+$/.test(start)
     && ["hour","band","day","week","month","calendar-month"].includes(zoom);
   const [threadInfo,setThreadInfo]=useState({key:"",newer:"",title:"",received:0,sent:0});
-  function browse(query:string,pending:boolean,page="",direction="before"){
+  function browse(query:string,shown:string,page="",direction="before"){
     const params=new URLSearchParams();
     if(query)params.set("q",query);
-    if(pending)params.set("view","requests");
+    if(shown)params.set("view",shown);
     if(page)params.set(direction,page);
     if (threadId && timeWindow && !query && page) {
       params.set("zoom",zoom);
@@ -190,7 +192,7 @@ export default function Home() {
     const q = new URLSearchParams({
       box,
       folder,
-      q:term,view:requests?"requests":"",before,after,atSeq:anchor,number,
+      q:term,view,before,after,atSeq:anchor,number,
     });
     if (threadId && timeWindow) {
       q.set("zoom",zoom);
@@ -223,7 +225,7 @@ export default function Home() {
   useEffect(()=>{
     if(threadId||before||messageId||!newest||!s?.name||(folder!=="inbox"&&folder!=="sent"))return;
     const stamp=generation.current;
-    const q=new URLSearchParams({box,folder,q:term,view:requests?"requests":""});
+    const q=new URLSearchParams({box,folder,q:term,view});
     let cancelled=false;
     void api("desk/threads"+(threadId?"/"+threadId:"")+"?"+q).then(data=>{
       if(cancelled||stamp!==generation.current)return;
@@ -253,9 +255,16 @@ export default function Home() {
     }).catch(()=>{});
     return ()=>{active=false};
   },[live?.cursor,messageId,s?.name]);
+  // The mailbox and folder whose list opened the mail on screen. The address of a message names
+  // neither, so it travels with the history entry, through further messages, reload and Back.
+  function paneContext(): {box: string; sent: boolean} | undefined {
+    const list = /^\/inboxes\/([^/]+)(\/sent)?\/?$/.exec(location.pathname);
+    if (list) return {box: decodeURIComponent(list[1]), sent: Boolean(list[2])};
+    return /^\/(messages\/|inboxes\/[^/]+\/threads\/)/.test(location.pathname) ? history.state?.pane : undefined;
+  }
   function navigate(to: string, replace = false) {
     if (replace) history.replaceState(null, "", to);
-    else if (location.pathname+location.search !== to) history.pushState({from:location.pathname}, "", to);
+    else if (location.pathname+location.search !== to) history.pushState({from:location.pathname, pane:paneContext()}, "", to);
     setMenu(false);
     setPath(to);
     warn(""); say("");
@@ -406,7 +415,8 @@ export default function Home() {
   if (!inboxEntries.some(([name]) => name === acc.operator)) inboxEntries.unshift([acc.operator, "active", 0, 0]);
   const previousPath = typeof window==="undefined" ? "" : String(history.state?.from??"");
   const fromBox = /^\/inboxes\/([^/?]+)/.exec(previousPath)?.[1];
-  const readerBox = fromBox || (selected?.row.dst.includes("@") || selected?.row.src===acc.operator ? selected?.row.src : selected?.row.dst) || acc.operator;
+  const pane: {box: string; sent: boolean} | undefined = typeof window==="undefined" ? undefined : history.state?.pane;
+  const readerBox = (messageId && pane?.box) || fromBox || (selected?.row.dst.includes("@") || selected?.row.src===acc.operator ? selected?.row.src : selected?.row.dst) || acc.operator;
   const currentThread=threadInfo.key===pathname?threadInfo:null;
   const titleText=currentThread?.title.trim()??"";
   const title=splitMail(titleText).subject||titleText.split(/\r?\n/).find(line=>line.trim()&&!/^(?:Priority|Final|Kind|Record-Ref|Record-Branch|Probe|Auto): /.test(line))||"Untitled conversation";
@@ -414,7 +424,7 @@ export default function Home() {
   const boxCrumb = (seat: string): Crumb => [seat, "/inboxes/" + encodeURIComponent(seat)];
   const crumbs: Crumb[] = messageId ? [boxCrumb(readerBox), ["Message"]]
     : folder === "settings" ? [["Settings", "/settings"], [settingsTab === "about" || settingsTab === "updates" ? "About" : settingsTab === "mail" ? "Mail & Domains" : settingsTab === "activity" ? "Activity" : "General"]]
-    : folder === "agents" ? [["Agents", "/agents"], [params.get("tab") === "add" ? "Add an agent" : params.get("tab") === "settings" ? "Agent settings" : "Agent list"]]
+    : folder === "agents" ? [["Agents", "/agents"], [params.get("tab") === "add" ? "Add an agent"  : "Agent list"]]
     : folder === "compose" ? [["Compose"]]
     : threadId ? [boxCrumb(box), ["Conversation"]]
     : [boxCrumb(box), [folder === "sent" ? "Sent" : "Inbox"]];
@@ -426,15 +436,21 @@ export default function Home() {
     : undefined;
   const activeAgents = live?.agents.filter(([,active])=>active).map(([name])=>name) ?? agentNames;
   const composerProps = {operator: acc.operator, agents: activeAgents, emailEnabled: acc.operator_email_send, emailDomain: acc.email_domain};
+  function answer(action:string,until:number){const at=location.pathname;void task(async()=>{
+    await api("desk/request",{id:selected!.row.id,action,until});
+    const row=await api("desk/message/"+messageId);
+    // Another message may have been opened while this answer was on its way.
+    if(location.pathname===at)select({row,body:row.body});
+  })}
   function mailRows(){return <>
                 {threadId && (cursor||threadInfo.newer) && <nav className="thread-nav" aria-label="Messages in this window">
                   <span>{term?"Search results":"Conversation pages"}</span>
-                  <span className="thread-steps"><button disabled={!cursor||busy} onClick={()=>browse(term,false,cursor!)}>← Older</button>
-                  <button disabled={!threadInfo.newer||busy} onClick={()=>browse(term,false,threadInfo.newer,"after")}>Newer →</button></span>
+                  <span className="thread-steps"><button disabled={!cursor||busy} onClick={()=>browse(term,"",cursor!)}>← Older</button>
+                  <button disabled={!threadInfo.newer||busy} onClick={()=>browse(term,"",threadInfo.newer,"after")}>Newer →</button></span>
                 </nav>}
-                {(term||requests||(!threadId && before)) && <div className="results-line" role="status">{term?"Matches for “"+term+"”":requests?"Open requests":"Older conversations"} · {rows.length} on this page</div>}
+                {(term||view||(!threadId && before)) && <div className="results-line" role="status">{term?"Matches for “"+term+"”":requests?"Open requests":view==="system"?"System notices":"Older conversations"} · {rows.length} on this page</div>}
                 {threadId && !term
-                  ? <Conversation key={path} rows={rows} anchor={anchor} now={now} agents={activeAgents} operator={composerProps.operator} follow={follow}/>
+                  ? <Conversation key={path} rows={rows} anchor={anchor} agents={activeAgents} operator={composerProps.operator} follow={follow}/>
                   : <div className={!threadId && compact ? "compact-list" : ""}>
                       <MailList rows={rows} box={box} sent={folder==="sent"} inThread={!!threadId} query={term} now={now} follow={follow}/>
                     </div>}
@@ -448,8 +464,8 @@ export default function Home() {
                 {!rows.length && (
                   <div className="empty">
                     <Mator pose="searching"/>
-                    <h2>{busy ? "Loading messages…" : term ? "No matching messages" : timeWindow && threadId ? "No messages in this period" : requests ? "No requests awaiting a reply" : "No messages yet"}</h2>
-                    {!busy && !term && !requests && !agentNames.length && (
+                    <h2>{busy ? "Loading messages…" : term ? "No matching messages" : timeWindow && threadId ? "No messages in this period" : requests ? "No requests awaiting a reply" : view==="system" ? "No system notices" : "No messages yet"}</h2>
+                    {!busy && !term && !view && !agentNames.length && (
                       <button onClick={() => navigate("/agents?tab=add")}>
                         Add your first agent
                       </button>
@@ -457,6 +473,9 @@ export default function Home() {
                   </div>
                 )}
   </>}
+  const paneBox = messageId ? readerBox : box;
+  const paneSent = Boolean(pane?.sent && (messageId || pane.box === decodeURIComponent(box)));
+  const withPane = wide && Boolean(messageId || (folder === "inbox" && threadId));
   return (
     <main className="shell">
       <aside className={menu?"expanded":""}>
@@ -483,6 +502,9 @@ export default function Home() {
       <section className="desk" inert={menu}>
         <Topbar crumbs={crumbs} compose={folder === "compose" ? undefined : () => compose()}
           refresh={threadId ? refreshMail : undefined} busy={busy}/>
+        <div className={withPane ? "split-view" : undefined}>
+        {withPane && <InboxPane key={paneBox + paneSent} box={paneBox} sent={paneSent} current={messageId}
+          thread={threadId ? decodeURIComponent(threadId) : encodeURIComponent(selected?.row.id ?? "") === messageId ? selected?.row.thread : undefined} newest={newest} now={now} follow={follow}/>}
         <div className="canvas">
           {feedback}
           {messageId && encodeURIComponent(selected?.row.id ?? "") !== messageId ? (<p>{error ? "Message unavailable." : "Opening message…"}</p>) : selected && messageId ? (
@@ -516,8 +538,15 @@ export default function Home() {
                 {selected.row.email_status && <p>Email transport · {selected.row.email_status}{selected.row.email?.remote_action && <> · Destination reported {selected.row.email.remote_action} ({selected.row.email.remote_status})</>}</p>}
                 <details className="receipt-details"><summary>Delivery details</summary>{selected.row.receipts ? <RecipientReceipts receipts={selected.row.receipts}/> : <p>Opened by {selected.row.dst} · {selected.row.opened?new Date(selected.row.opened).toLocaleString():"No recorded open"}<br/>First linked reply · {selected.row.replied?new Date(selected.row.replied).toLocaleString():"No recorded reply"}</p>}</details>
                 {!selected.row.receipts&&selected.row.state&&selected.row.state!=="fyi"&&<p>Request · {selected.row.state}{selected.row.due?" · Due "+new Date(selected.row.due).toLocaleString():""}</p>}
-                {selected.row.dst===acc.operator && ["pending","accepted","deferred"].includes(selected.row.state??"")&&<form onSubmit={e=>{e.preventDefault();const fields=new FormData(e.currentTarget);void task(async()=>{const until=String(fields.get("until")||"");await api("desk/request",{id:selected.row.id,action:fields.get("action"),until:until?new Date(until).getTime():0});const row=await api("desk/message/"+messageId);select({row,body:row.body})})}}>
-                <label>Request action<select name="action"><option value="accept">Accept</option><option value="defer">Defer until</option><option value="resolve">Resolve</option><option value="decline">Decline</option></select></label><label>Next update (local time)<input type="datetime-local" name="until"/></label><button>Update request</button></form>}
+                {selected.row.dst===acc.operator && ["pending","accepted","deferred"].includes(selected.row.state??"")&&<div className="request-actions" role="group" aria-label="Answer this request">
+                  {([["accept","Accept"],["defer","Defer to tomorrow"],["resolve","Done"],["decline","Decline"]] as const).filter(([action])=>action!=="accept"||selected.row.state!=="accepted").map(([action,label])=>
+                    <button key={action} type="button" disabled={busy} onClick={()=>{
+                      const morning=new Date();morning.setDate(morning.getDate()+1);morning.setHours(9,0,0,0);
+                      answer(action,action==="defer"?morning.getTime():0);
+                    }}>{label}</button>)}
+                  <details><summary>Another time</summary><form onSubmit={e=>{e.preventDefault();answer("defer",new Date(String(new FormData(e.currentTarget).get("until"))).getTime())}}>
+                    <label>Next update (local time)<input type="datetime-local" name="until" required/></label><button disabled={busy}>Defer until then</button></form></details>
+                </div>}
                 <div className="reference"><code>{selected.row.id}</code>
                   <button onClick={()=>void task(()=>copy(selected.row.id,"Message ID copied."))}>Copy message ID</button>
                   <button onClick={()=>void task(()=>copy(location.href,"Message link copied."))}>Copy link</button>
@@ -547,7 +576,7 @@ export default function Home() {
             </>
           ) : folder === "agents" ? (
             <AgentsPage
-              tab={params.get("tab")==="add"?"add":params.get("tab")==="settings"?"settings":"list"}
+              tab={params.get("tab")==="add"?"add":"list"}
               follow={follow}
               data={live}
               accounts={acc.agents}
@@ -576,13 +605,13 @@ export default function Home() {
                 <button aria-label="Refresh messages" disabled={busy} onClick={refreshMail}><RefreshCw size={16}/></button>
               </div>}
               <div className="mail-panel">
-                <MailTools thread={!!threadId} query={term} requests={requests} sent={folder==="sent"} compact={compact} toggle={toggleDensity} apply={browse}/>
+                <MailTools thread={!!threadId} query={term} view={view} sent={folder==="sent"} compact={compact} toggle={toggleDensity} apply={browse}/>
                 {mailRows()}
-                {!threadId && before && <button onClick={()=>browse(term,requests)}>Back to newest</button>}
+                {!threadId && before && <button onClick={()=>browse(term,view)}>Back to newest</button>}
                 {!threadId && cursor && (
                   <button
                     disabled={busy}
-                    onClick={() => browse(term,requests,cursor)}
+                    onClick={() => browse(term,view,cursor)}
                   >
                     Load older messages
                   </button>
@@ -590,6 +619,7 @@ export default function Home() {
               </div>
             </>
           )}
+        </div>
         </div>
       </section>
       <ShortcutSheet/>
