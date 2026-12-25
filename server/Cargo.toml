@@ -1,6 +1,6 @@
 [package]
 name = "openagentinbox-read-service"
-version = "0.14.0"
+version = "0.15.0"
 edition = "2021"
 rust-version = "1.100"
 publish = false
