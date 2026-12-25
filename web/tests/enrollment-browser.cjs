@@ -102,6 +102,10 @@ async function freePort() {
     if ((await join("orphaned")).status !== "pending") throw Error("no pending request");
     await row("orphaned").getByText(/Asked through the paired client /).waitFor();
 
+    // Waiting requests come before the form, in one page scroll.
+    if (!await page.evaluate(() => Boolean(document.querySelector(".queue").compareDocumentPosition(document.querySelector(".add-agents")) & Node.DOCUMENT_POSITION_FOLLOWING))) throw Error("waiting requests sit below the form");
+    if (await page.locator(".agents-page .requests").evaluate(el => getComputedStyle(el).overflowY) !== "visible") throw Error("the queue scrolls on its own");
+
     // Approve and Dismiss.
     await page.getByRole("button", { name: "Approve known", exact: true }).click();
     await page.getByText("Access granted to known.", { exact: true }).waitFor();

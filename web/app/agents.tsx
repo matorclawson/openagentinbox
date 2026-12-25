@@ -192,15 +192,13 @@ function AgentList({ data, known, openBox }: { data: Live | null; known: string[
     .sort((a, b) => rank[a.state] - rank[b.state] || b.activity - a.activity || a.name.localeCompare(b.name));
   return <section aria-label="Agent list">
     <h2 className="visually-hidden">Agent list</h2>
-    <p className="agent-counts" aria-label="Agent status counts">{Object.entries(states).map(([key, label]) => <span key={key}><strong>{rows.filter(r => r.state === key).length}</strong> {label}</span>)}</p>
     <p className="hint">Idle means mail was sent or received in the last 24 hours, but no listener is currently recorded.</p>
     <div className="list-controls">
       <label>Find an agent<input type="search" value={query} onChange={e => search(e.target.value)} /></label>
-      <label>Status<select aria-label="Status" value={wanted} onChange={e => want(e.target.value)}>
-        <option value="active">Active access ({rows.filter(r => r.state !== "revoked").length})</option>
-        <option value="all">All ({rows.length})</option>
-        {Object.entries(states).map(([key, text]) => <option key={key} value={key}>{text} ({rows.filter(r => r.state === key).length})</option>)}
-      </select></label>
+    </div>
+    <div className="agent-counts" role="group" aria-label="Show agents by status">
+      {[["active", "Active access"], ...Object.entries(states), ["all", "All"]].map(([key, text]) => <button key={key} type="button" aria-pressed={wanted === key} onClick={() => want(key)}>
+        <strong>{rows.filter(r => key === "all" || (key === "active" ? r.state !== "revoked" : r.state === key)).length}</strong> {text}</button>)}
     </div>
     {fresh && <div className="issued-credential" role="group" aria-label={"New token for " + fresh.name}>
       <p>Copy this token to the harness of {fresh.name} now. It is shown once.</p><CopyValue value={fresh.token} label={"Token for " + fresh.name} /></div>}
@@ -314,6 +312,9 @@ export function AgentsPage({ tab, follow, data, accounts, operator, emailDomain,
 }) {
   const known = data?.agents.map(([name]) => name) ?? accounts;
   const waiting = data?.pending.length ?? 0;
+  // Keyed, so that changing places keeps what each one holds, an issued token above all.
+  const form = <AddAgents key="add" data={data} known={known} operator={operator} changed={changed} />;
+  const queue = data && <EnrollmentQueue key="queue" data={data} linked={linked} closeLinked={closeLinked} changed={changed} />;
   return <div className="agents-page">
     <div className="section-title"><h1>Agents</h1></div>
     <nav className="agent-tabs" aria-label="Agent pages">{tabs.map(([id, text, href]) =>
@@ -324,8 +325,7 @@ export function AgentsPage({ tab, follow, data, accounts, operator, emailDomain,
       <RevokeList />
     </>}
     {tab === "add" && <>
-      <AddAgents data={data} known={known} operator={operator} changed={changed} />
-      {data && <EnrollmentQueue data={data} linked={linked} closeLinked={closeLinked} changed={changed} />}
+      {waiting || linked ? [queue, form] : [form, queue]}
       {data && data.onboarding?.length > 0 && <OnboardingStatus rows={data.onboarding} />}
       {data && <PairCLI data={data} />}
       {data && <ClientList data={data} />}

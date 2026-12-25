@@ -566,7 +566,9 @@ body :is(code,kbd,samp),.envelope-fields pre,.reader .reference code{font-family
 .list-controls{display:flex;flex-wrap:wrap;gap:12px;margin-block:14px}
 .list-controls label{flex:1 1 12rem}
 .list-controls label:last-child{flex:0 1 14rem}
-.agent-counts{display:flex;flex-wrap:wrap;gap:8px 24px;margin:16px 0 4px}
+.agent-counts{display:flex;flex-wrap:wrap;gap:8px;margin-block:14px}
+.shell .desk .agent-counts button[aria-pressed=true]{background:var(--zeo-inset);box-shadow:var(--zeo-shadow-switch-active);translate:1px 1px}
+.agents-page .requests{max-height:none;overflow:visible}
 .agent-reason{display:block;color:var(--muted);font-weight:400}
 .agent-table{width:100%;border-collapse:collapse;font-size:14px}
 .agent-table th,.agent-table td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);vertical-align:middle}

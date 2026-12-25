@@ -559,7 +559,7 @@ async function waitForFixture(url, instance, processError) {
     await page.getByText("Already taken: paste-a",{exact:true}).waitFor();
     // Replacing and revoking one agent's token are on its row, and both ask first.
     await agentsTab("Agent list");
-    await page.getByLabel("Status",{exact:true}).selectOption("all");
+    await page.getByRole("button",{name:/^\d+ All$/}).click();
     await page.getByLabel("Find an agent",{exact:true}).fill("paste-b");
     if(await page.getByRole("button",{name:/Revoke agent|Replace token/}).count())throw Error("Token changes showed before Manage");
     await page.getByRole("button",{name:"Manage paste-b",exact:true}).click();
@@ -586,7 +586,7 @@ async function waitForFixture(url, instance, processError) {
     if(!await onRow())throw Error("Confirming dropped focus instead of leaving it on the row");
     await page.getByRole("row").filter({hasText:"paste-b"}).getByRole("cell",{name:/Access revoked/}).waitFor();
     await page.getByLabel("Find an agent",{exact:true}).fill("");
-    await page.getByLabel("Status",{exact:true}).selectOption("revoked");
+    await page.getByRole("button",{name:/^\d+ Access revoked$/}).click();
     await page.getByRole("button",{name:"Open inbox of paste-b",exact:true}).waitFor();
     if(await page.getByRole("button",{name:"Open inbox of paste-a",exact:true}).count())throw Error("The status filter did not filter");
     // A separate, synthetic roster for review captures: seven archived names are
