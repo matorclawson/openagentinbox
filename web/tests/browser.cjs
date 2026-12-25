@@ -558,6 +558,22 @@ async function waitForFixture(url, instance, processError) {
     await stays("on reload");
     await page.goBack();
     await stays("on Back");
+    // The pane reaches past the newest page without leaving the opened message.
+    await page.evaluate(async()=>{
+      for(let i=1;i<=45;i++){
+        const r=await fetch("/api/desk/send",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({to:"pane-peer",subject:"pane filler "+i,body:"pane",intent:"fyi",key:crypto.randomUUID()})});
+        if(!r.ok)throw Error("filler "+r.status);
+      }
+    });
+    await page.goto(url+"/inboxes/operator/sent");
+    await page.locator(".post-row").filter({hasText:"pane filler 45"}).click();
+    const oldest=sentPane.locator(".pane-row").filter({hasText:"pane alone one"});
+    await sentPane.locator(".pane-row[aria-current]").waitFor();
+    if(await oldest.count())throw Error("The first pane page already holds the oldest message");
+    const opened=page.url();
+    await sentPane.getByRole("button",{name:"Older"}).click();
+    await oldest.waitFor();
+    if(page.url()!==opened)throw Error("Loading older mail left the opened message");
     await page.setViewportSize({width:390,height:844});
     await pane.waitFor({state:"detached"});
     await page.setViewportSize({width:1200,height:800});

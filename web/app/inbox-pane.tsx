@@ -20,14 +20,31 @@ export function InboxPane({ box, sent, current, thread, newest, now, follow }: {
   box: string; sent: boolean; current: string; thread?: string; newest?: string; now: number; follow: MouseEventHandler<HTMLAnchorElement>;
 }) {
   const [rows, set] = useState<Envelope[] | null>(null), [failed, fail] = useState(false);
+  // The cursor after the oldest row shown; undefined until the first page arrives.
+  const [next, more] = useState<string | null>(), [busy, wait] = useState(false);
+  const page = (before = ""): Promise<{ rows?: Envelope[]; next?: string | null }> =>
+    fetch("/api/desk/threads?" + new URLSearchParams({ box, folder: sent ? "sent" : "inbox", before }), { cache: "no-store" })
+      .then(response => { if (!response.ok) throw Error(); return response.json() });
   useEffect(() => {
     let active = true;
-    fetch("/api/desk/threads?" + new URLSearchParams({ box, folder: sent ? "sent" : "inbox" }), { cache: "no-store" })
-      .then(response => { if (!response.ok) throw Error(); return response.json() })
-      .then(data => { if (active) { set(data.rows ?? []); fail(false) } })
-      .catch(() => { if (active) fail(true) });
+    page().then(data => {
+      if (!active) return;
+      const fresh = data.rows ?? [], key = (row: Envelope) => row.thread || row.id, seen = new Set(fresh.map(key));
+      // New mail refreshes the top and leaves the older rows already loaded.
+      set(old => [...fresh, ...(old ?? []).filter(row => !seen.has(key(row)))]);
+      more(cursor => cursor === undefined ? data.next ?? null : cursor);
+      fail(false);
+    }).catch(() => { if (active) fail(true) });
     return () => { active = false };
   }, [box, sent, newest]);
+  function older() {
+    wait(true);
+    page(next!).then(data => {
+      set(old => [...(old ?? []), ...(data.rows ?? [])]);
+      more(data.next ?? null);
+      fail(false);
+    }).catch(() => fail(true)).finally(() => wait(false));
+  }
   const home = "/inboxes/" + encodeURIComponent(box) + (sent ? "/sent" : "");
   return <section className="inbox-pane" aria-label={(sent ? "Sent by " : "Inbox of ") + box}>
     <h2><a href={home} onClick={follow}>{sent ? "Sent" : "Inbox"}</a> <small>{box}</small></h2>
@@ -44,5 +61,6 @@ export function InboxPane({ box, sent, current, thread, newest, now, follow }: {
         <MailTime value={(!sent && row.received) || row.at} now={now} label={sent ? "Sent" : "Received"} />
       </a></li>;
     })}</ul>
+    {next && <button type="button" disabled={busy} onClick={older}>{busy ? "Loading…" : "Older"}</button>}
   </section>;
 }
