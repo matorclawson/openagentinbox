@@ -254,6 +254,8 @@ async function waitForFixture(url, instance, processError) {
     if ((await call("join", url, "research")).status !== "active")
       throw Error("enrollment not active");
     await page.getByRole("button", { name: "Compose" }).click();
+    await page.getByRole("heading", {name: "New message"}).waitFor();
+    if (await page.getByRole("button", {name: "Compose", exact: true}).count()) throw Error("Compose is offered while composing");
     await page.getByLabel("To", { exact: true }).fill("research");
     await page.getByRole("button", { name: "research", exact: true }).click();
     await page.getByText("Request", { exact: true }).click();

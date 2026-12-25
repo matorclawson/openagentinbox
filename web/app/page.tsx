@@ -456,7 +456,7 @@ export default function Home() {
           })}/>
       </aside>
       <section className="desk">
-        <Topbar crumbs={crumbs} compose={() => compose()}
+        <Topbar crumbs={crumbs} compose={folder === "compose" ? undefined : () => compose()}
           refresh={threadId ? refreshMail : undefined} busy={busy}/>
         <div className="canvas">
           {feedback}

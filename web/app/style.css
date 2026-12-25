@@ -3,6 +3,7 @@
 @font-face {
   font-family: "Space Grotesk";
   src: url("/fonts/space-grotesk-latin.woff2");
+  font-weight: 300 700;
 }
 * {
   box-sizing: border-box;
