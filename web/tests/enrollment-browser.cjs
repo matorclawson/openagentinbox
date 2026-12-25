@@ -73,6 +73,7 @@ async function freePort() {
     // Pair a CLI.
     const agentsTab = name => page.getByRole("navigation", { name: "Agent pages" }).getByRole("link", { name }).click();
     await agentsTab(/^Add an agent/);
+    await page.getByText("Pair a CLI on a new machine").click();
     await page.getByRole("button", { name: "Generate pairing token" }).click();
     const code = await page.getByLabel("Pairing token", { exact: true }).inputValue();
     const login = child.spawnSync(native, ["login", url], { env, input: code + "\n", encoding: "utf8" });

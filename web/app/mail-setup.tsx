@@ -52,11 +52,11 @@ export function MailSetup({boxes,onChange}:{boxes:string[],onChange:()=>Promise<
  {plan.active&&setup?.primary!==domain&&<button disabled={busy} onClick={()=>void act("dns",async()=>{setSetup(await request("domains/"+domain+"/primary",{}));await onChange();say("Default sender domain updated.")})}>Use as default address domain</button>}
  {failure("dns")}
  <p>After activation, publish the MX record. Allow inbound TCP port 25 in your VPS firewall. Send one email from another provider and reply to it to confirm delivery in both directions.</p></section></>}
- <section className="card detail"><h2>Agent addresses and sending permissions</h2>
+ {Boolean(setup&&(setup.domains.length||setup.host_domain))&&<section className="card detail"><h2>Agent addresses and sending permissions</h2>
  <label>Inbox<select value={box} onChange={e=>setBox(e.target.value)}>{boxes.map(n=><option key={n}>{n}</option>)}</select></label>
  {addr&&<><ul>{addr.names.map((n,i)=><li key={n}><code>{n}@{addr.domain||domain||"your-domain"}</code> · {i===0?"Primary":"Alias"}</li>)}</ul>
  {addr.domain&&addr.names.length>0&&<p><a href={"mailto:"+addr.names[0]+"@"+addr.domain+"?subject=Inbox%20test"}>Send a test email from my email app</a></p>}
  <form onSubmit={e=>{e.preventDefault();void act("alias",async()=>{await request("aliases",{box,alias});setAddr(await request("addresses?box="+encodeURIComponent(box)));setAlias("");say("Alias added to this inbox.")})}}><label>Additional name<input required value={alias} onChange={e=>setAlias(e.target.value)} placeholder="customer-support"/></label><button disabled={busy}>Add alias</button>{failure("alias")}</form>
  <label className="mail-sender-toggle"><input type="checkbox" checked={addr.may_send} disabled={busy||!setup?.relay||!setup?.primary} onChange={e=>{const enabled=e.target.checked;void act("sender",async()=>{await request("sender",{box,enabled});await onChange();setAddr(await request("addresses?box="+encodeURIComponent(box)))})}}/> Allow this inbox to send Internet email</label>{failure("sender")}</>}
- </section></div>
+ </section>}</div>
 }

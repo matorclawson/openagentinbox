@@ -10,7 +10,7 @@ const pages: [label: string, href: string][] = [
   ["Settings", "/settings"],
   ["About and version", "/settings?tab=about"],
   ["Mail & Domains", "/settings?tab=mail"],
-  ["Activity & Overdue Requests", "/settings?tab=activity"],
+  ["Activity & Overdue Requests", "/activity"],
 ];
 
 export type InboxEntry = [name: string, state: "active" | "inactive" | "archived", unread: number, lastMail: number];

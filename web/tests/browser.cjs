@@ -123,6 +123,12 @@ async function waitForFixture(url, instance, processError) {
     await page.getByText("Installed server version", {exact: true}).waitFor();
     await settingsNav.getByRole("link", {name: "Mail & Domains"}).click();
     await page.getByRole("heading", {name: /Choose where your agents receive email/}).waitFor();
+    // Addresses are offered once there is a domain to put them on.
+    if (await page.getByRole("heading", {name: "Agent addresses and sending permissions"}).count()) throw Error("Addresses are offered before a domain");
+    await page.getByLabel("Email domain").fill("agents.example.test");
+    await page.getByLabel("Public IP of your mail server").fill("203.0.113.7");
+    await page.getByRole("button", {name: "Save domain"}).click();
+    await page.getByText("Domain settings saved.").waitFor();
     await page.route("**/api/desk/email/aliases", route => route.fulfill({status: 503, contentType: "application/json", body: JSON.stringify({error: "refused for the test"})}));
     const aliasForm = page.locator("form").filter({hasText: "Additional name"});
     await aliasForm.getByLabel("Additional name").fill("customer-support");
@@ -137,6 +143,7 @@ async function waitForFixture(url, instance, processError) {
     // Agents is three pages: the list, adding, and settings.
     const agentsTab=name=>page.getByRole("navigation",{name:"Agent pages"}).getByRole("link",{name}).click();
     await agentsTab(/^Add an agent/);
+    await page.getByText("Pair a CLI on a new machine").click();
     await page.getByRole("button",{name:"Generate pairing token"}).click();
     const pairCode=await page.getByLabel("Pairing token",{exact:true}).inputValue();
     if(!(await page.getByLabel("Login command",{exact:true}).textContent()).startsWith("openagentinbox-client login http"))throw Error("The login command is not a complete copyable block");
@@ -267,14 +274,12 @@ async function waitForFixture(url, instance, processError) {
     const req = await call("join", url, "research");
     if (req.status !== "pending") throw Error("missing pending state");
     if(await page.getByRole("heading",{name:"Workspace activity"}).count()) throw Error("Activity leaked onto Agents");
-    await page.getByRole("button",{name:"Settings",exact:true}).click();
-    await page.getByRole("link",{name:"Activity & Overdue Requests",exact:true}).click();
-    await page.waitForURL(/\/settings\?tab=activity$/);
+    await page.getByRole("button",{name:"Activity",exact:true}).click();
+    await page.waitForURL(/\/activity$/);
     await page.reload();
     await page.getByRole("heading",{name:"Workspace activity"}).waitFor();
     await page.getByRole("button", {name:/Awaiting approval.*1/}).click();
-    await page.getByRole("button", {name:"Review all 1 requests"}).click();
-    await page.getByRole("button", {name:"Approve 1",exact:true}).click();
+    await page.getByRole("button", {name:"Approve",exact:true}).click();
     await page.getByText("Access granted.",{exact:true}).waitFor();
     if ((await call("join", url, "research")).status !== "active")
       throw Error("enrollment not active");
@@ -455,8 +460,8 @@ async function waitForFixture(url, instance, processError) {
 
     await page.goto(permalink);
     await page.getByText("The reading list is ready.").waitFor();
-    await page.getByRole("button", {name: "Reply", exact: true}).click();
-    const draft = page.getByRole("textbox", {name: "Message", exact: true});
+    // The message page holds the same reply box as the conversation.
+    const draft = page.getByRole("textbox", {name: "Reply", exact: true});
     await draft.fill("A reply that must survive");
     await page.reload();
     await draft.waitFor();

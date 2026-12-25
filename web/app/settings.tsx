@@ -1,6 +1,5 @@
 import {useEffect,useState,type MouseEvent} from "react";
 import {MailSetup} from "./mail-setup";
-import {Workspace,type Live} from "./live";
 import {Monitor,Sun,Moon,Server} from "lucide-react";
 
 const choices=[["system","System",Monitor],["light","Light",Sun],["dark","Dark",Moon]] as const;
@@ -45,11 +44,10 @@ function Updates(){
 }
 
 
-const tabs = [["general", "General"], ["about", "About"], ["mail", "Mail & Domains"], ["activity", "Activity & Overdue Requests"]] as const;
-export function SettingsPage({tab, follow, boxes, onChange, data, connection, review, openBox}: {
+const tabs = [["general", "General"], ["about", "About"], ["mail", "Mail & Domains"]] as const;
+export function SettingsPage({tab, follow, boxes, onChange}: {
   tab: string; follow: (event: MouseEvent<HTMLAnchorElement>) => void;
-  boxes: string[]; onChange: () => Promise<void>; data: Live | null;
-  connection: string; review: () => void; openBox: (name: string) => void;
+  boxes: string[]; onChange: () => Promise<void>;
 }) {
   const active = tabs.find(([id]) => id === (tab === "updates" ? "about" : tab))?.[0] ?? "general";
   return <section className="preferences settings-page">
@@ -61,6 +59,5 @@ export function SettingsPage({tab, follow, boxes, onChange, data, connection, re
     {active === "general" && <Appearance/>}
     {active === "about" && <Updates/>}
     {active === "mail" && <MailSetup boxes={boxes} onChange={onChange}/>}
-    {active === "activity" && <Workspace data={data} connection={connection} review={review} openBox={openBox}/>}
   </section>;
 }
