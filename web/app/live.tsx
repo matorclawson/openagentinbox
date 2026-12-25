@@ -81,7 +81,7 @@ export function Workspace({data,connection,review,openBox}:{data:Live|null;conne
  const [probeMessage,setProbeMessage]=useState("");
  const feed=[
    ...(data?.activity??[]).map(([kind,name,at])=>({title:kind,detail:name,at,mail:false,box:""})),
-   ...(data?.mail??[]).filter(([subject,src])=>!(src==="operator"&&subject.startsWith("Requests needing attention for "))).map(([subject,src,dst,at])=>({title:subject,detail:src+" → "+dst,at:Date.parse(at),mail:true,box:dst}))
+   ...(data?.mail??[]).map(([subject,src,dst,at])=>({title:subject,detail:src+" → "+dst,at:Date.parse(at),mail:true,box:dst}))
  ].sort((a,b)=>b.at-a.at).slice(0,10);
  return <section className="overview" aria-label="Workspace overview">
    <div className="overview-head"><h1>Workspace activity</h1><span className={'connection-state '+(connection==="Live"?"ready":"")} role="status"><Radio size={15}/>{connection}</span></div>
