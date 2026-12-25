@@ -165,9 +165,16 @@ func (s *server) threads(_ http.ResponseWriter, r *http.Request) (any, error) {
 	const receipt = ` LEFT JOIN deliveries d ON d.seq=m.seq AND d.seat=CASE WHEN m.sender=? THEN
  (SELECT min(seat) FROM deliveries WHERE seq=m.seq HAVING count(*)=1) ELSE ? END
  LEFT JOIN mail_receipts r ON r.id=m.id AND r.seat=d.seat `
+	// The console keeps the daemon's own notices out of Inbox and Sent; view=system lists them.
+	// The agent API still delivers them in the inbox, where seats look for them.
+	// Only the daemon marks mail from the operator final: deadline, listener and expiry notices.
+	hidden, hiddenArgs := "", []any{}
+	if strings.HasPrefix(r.URL.Path, "/api/desk/") {
+		hidden, hiddenArgs = " AND NOT (m.final=1 AND m.sender=?)", []any{s.operator}
+	}
 	query := "SELECT " + fields + `h.root,h.n,EXISTS(SELECT 1 FROM thread_heads other WHERE other.box=h.box AND other.root=h.root AND other.folder=CASE h.folder WHEN 'sent' THEN 'inbox' ELSE 'sent' END AND (other.latest<>h.latest OR other.n>1))
- FROM thread_heads h JOIN messages m ON m.seq=h.latest` + receipt + "WHERE h.box=? AND h.folder=? AND h.latest<? ORDER BY h.latest DESC LIMIT 41"
-	args := []any{box, box, box, box, box, folder, before}
+ FROM thread_heads h JOIN messages m ON m.seq=h.latest` + receipt + "WHERE h.box=? AND h.folder=? AND h.latest<?" + hidden + " ORDER BY h.latest DESC LIMIT 41"
+	args := append([]any{box, box, box, box, box, folder, before}, hiddenArgs...)
 	root := r.PathValue("root")
 	after, anchor := q.Get("after"), q.Get("atSeq")
 	ascending := after != ""
@@ -211,7 +218,7 @@ func (s *server) threads(_ http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	term := strings.TrimSpace(q.Get("q"))
 	queue := q.Get("view")
-	if len(term) > 512 || (queue != "" && (queue != "requests" || folder != "inbox")) {
+	if len(term) > 512 || (queue != "" && (queue != "requests" && queue != "system" || folder != "inbox")) {
 		return nil, failure{400, "Invalid mailbox filter"}
 	}
 	searching := term != "" || queue != ""
@@ -260,6 +267,10 @@ func (s *server) threads(_ http.ResponseWriter, r *http.Request) (any, error) {
 		if queue == "requests" {
 			where = append(where, "m.id IN (SELECT id FROM mail_receipts WHERE seat=? AND state IN ('pending','accepted','deferred'))")
 			args = append(args, box)
+		}
+		if queue == "system" {
+			where = append(where, "m.final=1 AND m.sender=?")
+			args = append(args, s.operator)
 		}
 		if term != "" {
 			if !textSearch {
