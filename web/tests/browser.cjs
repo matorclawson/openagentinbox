@@ -488,7 +488,12 @@ async function waitForFixture(url, instance, processError) {
     await sheet.waitFor();
     await page.keyboard.press("Escape");
     await sheet.waitFor({state: "hidden"});
-    await page.getByRole("button", {name: "Search pages and inboxes"}).click();
+    const topbarSearch = page.getByRole("button", {name: "Search pages and inboxes"});
+    if (await topbarSearch.isVisible()) throw Error("The desktop offers a second search button");
+    await page.setViewportSize({width: 600, height: 800});
+    await topbarSearch.waitFor();
+    await page.setViewportSize({width: 1200, height: 800});
+    await page.getByRole("button", {name: "Find an inbox"}).click();
     await switcher.getByRole("searchbox", {name: "Find a page or inbox"}).fill("abt ver");
     await page.keyboard.press("Enter");
     await switcher.waitFor({state: "hidden"});
