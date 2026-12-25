@@ -164,7 +164,7 @@ const {setTimeout: delay} = require("node:timers/promises");
       await page.screenshot({path: path.join(out, `mail-connected-${width}-${scheme}.png`), fullPage: true});
     }
     const sender = page.getByLabel("Allow this inbox to send Internet email");
-    await sender.check();
+    await sender.click();
     await page.locator(".mail-sender-toggle input:checked:enabled").waitFor();
     await settle();
     await page.screenshot({path: path.join(out, "mail-connected-sending.png"), fullPage: true});
