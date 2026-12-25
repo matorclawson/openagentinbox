@@ -568,6 +568,18 @@ async function waitForFixture(url, instance, processError) {
     await page.getByRole("button",{name:"Yes, replace token",exact:true}).click();
     await page.getByRole("group",{name:"New token for paste-b"}).waitFor();
     if(!await onRow())throw Error("Confirming dropped focus instead of leaving it on the row");
+    // A token is shown once, so another replacement says so first, and a refused one leaves it on the page.
+    await page.route("**/api/desk/rotate",route=>route.fulfill({status:500,json:{error:"refused for the test"}}));
+    await page.getByLabel("Find an agent",{exact:true}).fill("paste-a");
+    await page.getByRole("button",{name:"Manage paste-a",exact:true}).click();
+    await page.getByRole("button",{name:"Replace token…",exact:true}).click();
+    await page.getByText(/The new token shown for paste-b leaves this page, so copy it first\./).waitFor();
+    await page.getByRole("button",{name:"Yes, replace token",exact:true}).click();
+    await page.getByRole("alert").filter({hasText:"refused for the test"}).waitFor();
+    if(!await page.getByRole("group",{name:"New token for paste-b"}).count())throw Error("A refused replacement dropped the token on the page");
+    await page.unroute("**/api/desk/rotate");
+    await page.getByLabel("Find an agent",{exact:true}).fill("paste-b");
+    await page.getByRole("button",{name:"Manage paste-b",exact:true}).click();
     await page.getByRole("button",{name:"Revoke agent…",exact:true}).click();
     await page.getByRole("button",{name:"Yes, revoke paste-b",exact:true}).click();
     await page.getByText("Token revoked for paste-b",{exact:true}).waitFor();

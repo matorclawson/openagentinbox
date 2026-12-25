@@ -220,8 +220,8 @@ function AgentList({ data, known, openBox }: { data: Live | null; known: string[
           <div className="revoke-row" role="group" aria-label={"Access of " + r.name}>
             <strong data-home tabIndex={-1}>{r.name}</strong>
             <Confirm label="Replace token…" disabled={busy} yes="Yes, replace token"
-              question={<>Issue a new token for <strong>{r.name}</strong>? Any token it has now stops working at once.</>}
-              run={() => void act(async () => { setFresh(null); const made = await post("rotate", { name: r.name }); setFresh({ name: r.name, token: made.credential }) })} />
+              question={<>Issue a new token for <strong>{r.name}</strong>? Any token it has now stops working at once.{fresh && fresh.name !== r.name && <> The new token shown for {fresh.name} leaves this page, so copy it first.</>}</>}
+              run={() => void act(async () => { const made = await post("rotate", { name: r.name }); setFresh({ name: r.name, token: made.credential }) })} />
             {r.state !== "revoked" && <button disabled={busy} onClick={() => void act(async () => {
               const counts = data?.counters?.some(([name]) => name === r.name);
               await post("mail-counts-access", { name: r.name, allow: !counts });
