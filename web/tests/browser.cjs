@@ -526,6 +526,18 @@ async function waitForFixture(url, instance, processError) {
     const morning = await page.evaluate(() => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0); return d.getTime(); });
     const deferred = JSON.parse(seatCLI("receipt", askedID).stdout);
     if (deferred.state !== "deferred" || deferred.due !== morning) throw Error("Defer did not set tomorrow morning");
+    // A time the person chooses is kept to the minute.
+    const chosen = await page.evaluate(() => {
+      const date = new Date(Date.now() + 3 * 60 * 60 * 1000);
+      date.setSeconds(0, 0);
+      return {input: new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16), time: date.getTime()};
+    });
+    await answers.getByText("Another time", {exact: true}).click();
+    await answers.getByLabel("Next update (local time)").fill(chosen.input);
+    const saved = page.waitForResponse(response => response.url().endsWith("/api/desk/request") && response.ok());
+    await answers.getByRole("button", {name: "Defer until then"}).click();
+    await saved;
+    if (JSON.parse(seatCLI("receipt", askedID).stdout).due !== chosen.time) throw Error("The chosen defer time was not kept");
     await answers.getByRole("button", {name: "Accept"}).click();
     await answers.getByRole("button", {name: "Accept"}).waitFor({state: "detached"});
     await answers.getByRole("button", {name: "Done"}).click();

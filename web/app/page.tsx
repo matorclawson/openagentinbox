@@ -436,6 +436,10 @@ export default function Home() {
     : undefined;
   const activeAgents = live?.agents.filter(([,active])=>active).map(([name])=>name) ?? agentNames;
   const composerProps = {operator: acc.operator, agents: activeAgents, emailEnabled: acc.operator_email_send, emailDomain: acc.email_domain};
+  function answer(action:string,until:number){void task(async()=>{
+    await api("desk/request",{id:selected!.row.id,action,until});
+    const row=await api("desk/message/"+messageId);select({row,body:row.body});
+  })}
   function mailRows(){return <>
                 {threadId && (cursor||threadInfo.newer) && <nav className="thread-nav" aria-label="Messages in this window">
                   <span>{term?"Search results":"Conversation pages"}</span>
@@ -534,11 +538,12 @@ export default function Home() {
                 {!selected.row.receipts&&selected.row.state&&selected.row.state!=="fyi"&&<p>Request · {selected.row.state}{selected.row.due?" · Due "+new Date(selected.row.due).toLocaleString():""}</p>}
                 {selected.row.dst===acc.operator && ["pending","accepted","deferred"].includes(selected.row.state??"")&&<div className="request-actions" role="group" aria-label="Answer this request">
                   {([["accept","Accept"],["defer","Defer to tomorrow"],["resolve","Done"],["decline","Decline"]] as const).filter(([action])=>action!=="accept"||selected.row.state!=="accepted").map(([action,label])=>
-                    <button key={action} type="button" disabled={busy} onClick={()=>void task(async()=>{
+                    <button key={action} type="button" disabled={busy} onClick={()=>{
                       const morning=new Date();morning.setDate(morning.getDate()+1);morning.setHours(9,0,0,0);
-                      await api("desk/request",{id:selected.row.id,action,until:action==="defer"?morning.getTime():0});
-                      const row=await api("desk/message/"+messageId);select({row,body:row.body});
-                    })}>{label}</button>)}
+                      answer(action,action==="defer"?morning.getTime():0);
+                    }}>{label}</button>)}
+                  <details><summary>Another time</summary><form onSubmit={e=>{e.preventDefault();answer("defer",new Date(String(new FormData(e.currentTarget).get("until"))).getTime())}}>
+                    <label>Next update (local time)<input type="datetime-local" name="until" required/></label><button disabled={busy}>Defer until then</button></form></details>
                 </div>}
                 <div className="reference"><code>{selected.row.id}</code>
                   <button onClick={()=>void task(()=>copy(selected.row.id,"Message ID copied."))}>Copy message ID</button>
