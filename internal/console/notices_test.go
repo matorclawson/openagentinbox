@@ -76,4 +76,49 @@ func TestDaemonNoticesAreListedApart(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("backfilled")
+
+	// A fenced store has moved: startup leaves it alone, and the marker table refuses writes.
+	if _, err = db.Exec("DELETE FROM system_notices"); err != nil {
+		t.Fatal(err)
+	}
+	if err = installFence(db); err != nil {
+		t.Fatal(err)
+	}
+	if err = st.SetFence("moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err = backfillNotices(db); err != nil {
+		t.Fatalf("startup on a fenced store: %v", err)
+	}
+	var n int
+	if err = db.QueryRow("SELECT count(*) FROM system_notices").Scan(&n); err != nil || n != 0 {
+		t.Fatalf("a fenced store was written: %d, %v", n, err)
+	}
+	if _, err = db.Exec("INSERT INTO system_notices(id) VALUES('late')"); err == nil || !strings.Contains(err.Error(), "store fenced") {
+		t.Fatalf("insert into a fenced store: %v", err)
+	}
+}
+
+// An import carries no operation key, so an imported notice cannot be told from mail with the same words.
+func TestImportedNoticeStaysOrdinaryMail(t *testing.T) {
+	st, err := deliverystore.Open(filepath.Join(t.TempDir(), "console.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	db := st.Writer()
+	if _, err = db.Exec(noticeSchema); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = st.ImportBatch([]deliverystore.ImportRow{{ID: "imported", Sender: "operator", Recipients: []string{"operator"}, Final: true,
+		Subject: "Seat worker has a silent listener", Body: []byte("quiet"), CreatedMilli: 1, Deliveries: []deliverystore.ImportDelivery{{Seat: "operator"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err = backfillNotices(db); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err = db.QueryRow("SELECT count(*) FROM system_notices").Scan(&n); err != nil || n != 0 {
+		t.Fatalf("an imported message was taken for a notice: %d, %v", n, err)
+	}
 }

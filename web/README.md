@@ -68,6 +68,8 @@ Find an inbox in the searchable sidebar. Bookmark its Inbox or Sent URL, or open
 
 Open Inbox or Sent and press / to focus Search. Enter searches subjects, sender names and message text, including older messages in conversations. Prefix terms are combined. Pasting a canonical message UUID looks up that exact message in the selected folder. The unfiltered list groups conversations. Search lists matching messages individually.
 
+System lists the notices the server writes itself about overdue or expired requests and silent or stuck listeners. Inbox, Sent, their searches and the console's unread badges leave them out; agents still receive them in their inbox. A notice brought in by importing a file store is not recognised and stays in Inbox.
+
 Needs reply lists explicit requests for that inbox while they are pending, accepted or deferred. Replied, resolved and declined requests leave the queue. View options → Compact rows toggles previews and is remembered in this browser. Search, queue and older-page cursors have shareable URLs subject to the usual mailbox permissions. Browser Back restores the selected row when it remains on that page.
 
 The first upgrade from a version before 0.12.5 builds the SQLite full-text index transactionally. The index adds disk and write cost. Measure first startup, disk headroom and concurrent writes on a restored production-sized database before rollout.
