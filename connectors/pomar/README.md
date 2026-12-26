@@ -14,8 +14,8 @@ Claims are kept in `~/.local/state/openagentinbox/pomar-bridge/` (`XDG_STATE_HOM
 This bridge does not read the ledger of `pomar mail-bridge`, so finish the old one first:
 
 1. Stop the built-in bridge.
-2. With the old `pomar` binary, run `mail-bridge --reconcile ID` for each held claim.
-3. Run it once more with its usual flags, the same `--state`, and `--once --since 18446744073709551615`, until it exits 0. That takes no new message and sends the status replies still owed. A cleanly parked turn can leave one owed without holding the seat.
+2. With the old `pomar` binary and the old bridge's usual flags, including the same `--state`, add `--reconcile ID` and run it once for each held claim.
+3. Run it again with the same flags, without `--reconcile`, with `--once` and with `--since` set to `18446744073709551615`, until it exits 0. That takes no new message and sends the status replies still owed. A cleanly parked turn can leave one owed without holding the seat.
 
 Then give `--since` the last mailbox sequence the old bridge handled, so no message runs twice. This bridge refuses to start while the built-in one already holds the seat, and writes nothing inside the venue. That check is one-way and made once: a built-in bridge started afterwards is not stopped, and neither is a bridge run by another user. The bridge needs the seat to itself, against any client and not only another bridge: nothing is held between turns, so another client's turn could land in this task's diff.
 
