@@ -179,3 +179,10 @@ verify-product-contracts-read:
 	go build -o "$(CURDIR)/build/product-read/" ./cmd/...
 	cp build/read-service/debug/openagentinbox-read build/product-read/
 	$(MAKE) verify-product-contracts OAI_BIN_DIR="$(CURDIR)/build/product-read"
+
+# The Pomar mail bridge builds offline from its own lockfile and runs against stand-in programs.
+.PHONY: verify-pomar-bridge
+verify-pomar-bridge:
+	CARGO_TARGET_DIR="$(CURDIR)/build/pomar-bridge" cargo test --manifest-path connectors/pomar/Cargo.toml --locked --offline
+	CARGO_TARGET_DIR="$(CURDIR)/build/pomar-bridge" cargo build --manifest-path connectors/pomar/Cargo.toml --locked --offline
+	$(PYTHON) tests/pomar-mail-bridge.py "$(CURDIR)/build/pomar-bridge/debug/openagentinbox-pomar-bridge"
