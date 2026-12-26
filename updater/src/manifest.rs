@@ -3,7 +3,7 @@
 use ring::{digest, signature};
 use serde::de::{Deserialize, Deserializer, Error, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value};
-use std::{fmt, fs, io::Read, path::Path};
+use std::{fmt, fs, io::Read, os::unix::fs::OpenOptionsExt, path::Path};
 
 const SCHEMA: &str = "zeo.release-manifest/v1";
 const PRODUCT: &str = "openagentinbox";
@@ -118,14 +118,23 @@ fn instant(value: &str) -> bool {
         })
 }
 
-/// A regular file, not a link to one, opened for reading; anything else could block or lie.
+/// A regular file, not a link to one, opened for reading. The open follows no link and does not wait
+/// on a pipe, and the type is that of what was opened, so nothing can be swapped in between.
 fn open(path: &Path) -> Result<fs::File> {
     let fail = |e: std::io::Error| format!("{}: {e}", path.display());
-    let regular = fs::symlink_metadata(path).map_err(fail)?.is_file();
-    if !regular {
-        return Err(format!("{}: not a regular file", path.display()));
+    let irregular = || format!("{}: not a regular file", path.display());
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|e| match e.raw_os_error() {
+            Some(libc::ELOOP) => irregular(),
+            _ => fail(e),
+        })?;
+    if !file.metadata().map_err(fail)?.is_file() {
+        return Err(irregular());
     }
-    fs::File::open(path).map_err(fail)
+    Ok(file)
 }
 
 /// Hand every chunk of the file to `take`, refusing it once it passes `limit` bytes.

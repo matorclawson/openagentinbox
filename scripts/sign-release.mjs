@@ -2,7 +2,7 @@
 //   node scripts/sign-release.mjs RELEASE-DIR PRIVATE-KEY.pem
 // Writes MANIFEST.json.sig and the installer's .sig. The build itself stays unsigned and reproducible.
 import { createHash, createPrivateKey, sign } from 'node:crypto'
-import { lstatSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, constants, fstatSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const [dir, keyPath] = process.argv.slice(2)
@@ -11,9 +11,21 @@ const key = createPrivateKey(readFileSync(keyPath))
 if (key.asymmetricKeyType !== 'ed25519') throw Error('The release key is not an Ed25519 key')
 
 // Regular files in the release directory only, so no link leads a read or a signature elsewhere.
+// The open follows no link and does not wait on a pipe; the type and the bytes are those of what was opened.
 const input = (name) => {
-  if (!lstatSync(join(dir, name)).isFile()) throw Error('Not signing: ' + name + ' is not a regular file')
-  return readFileSync(join(dir, name))
+  const irregular = () => Error('Not signing: ' + name + ' is not a regular file')
+  let fd
+  try {
+    fd = openSync(join(dir, name), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  } catch (e) {
+    throw e.code === 'ELOOP' ? irregular() : e
+  }
+  try {
+    if (!fstatSync(fd).isFile()) throw irregular()
+    return readFileSync(fd)
+  } finally {
+    closeSync(fd)
+  }
 }
 const output = (name, text) => {
   rmSync(join(dir, name), { force: true })

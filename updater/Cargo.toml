@@ -7,6 +7,7 @@ publish = false
 description = "Verifies a signed OpenAgentInbox release, failing closed"
 
 [dependencies]
+libc = "=0.2.191"
 ring = "=0.17.14"
 serde = "=1.0.218"
 serde_json = "=1.0.140"

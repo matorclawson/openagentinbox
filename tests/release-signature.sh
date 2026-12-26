@@ -57,6 +57,9 @@ if node "$repo/scripts/sign-release.mjs" "$tmp/case" "$tmp/release.pem" >/dev/nu
 fresh; mv "$tmp/case/openagentinbox-install-1.2.3.sh" "$tmp/real"; ln -s "$tmp/real" "$tmp/case/openagentinbox-install-1.2.3.sh"
 if node "$repo/scripts/sign-release.mjs" "$tmp/case" "$tmp/release.pem" >/dev/null 2>&1; then echo 'signed a linked installer' >&2; exit 1; fi
 refused 'not a regular file'
+fresh; rm "$tmp/case/openagentinbox-install-1.2.3.sh"; mkfifo "$tmp/case/openagentinbox-install-1.2.3.sh"
+if node "$repo/scripts/sign-release.mjs" "$tmp/case" "$tmp/release.pem" >/dev/null 2>&1; then echo 'signed a pipe' >&2; exit 1; fi
+refused 'not a regular file'
 fresh; echo untouched > "$tmp/outside"; ln -sf "$tmp/outside" "$tmp/case/MANIFEST.json.sig"
 node "$repo/scripts/sign-release.mjs" "$tmp/case" "$tmp/release.pem" >/dev/null
 [[ $(cat "$tmp/outside") == untouched && ! -L $tmp/case/MANIFEST.json.sig ]] || { echo 'wrote through a link' >&2; exit 1; }
