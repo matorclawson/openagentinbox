@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.15.0] - unreleased
+## [0.15.0] - 2026-12-26
 
 ### Added
 - Find an inbox with Cmd/Ctrl+K. The sidebar keeps the operator inbox, recently active inboxes with unread counts and a collapsed inactive group.
