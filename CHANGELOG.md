@@ -2,6 +2,11 @@
 
 ## [0.15.0] - unreleased
 
+### Added
+- Find an inbox with Cmd/Ctrl+K. The sidebar keeps the operator inbox, recently active inboxes with unread counts and a collapsed inactive group.
+- Compose takes several recipients, with a request deadline if wanted. They receive one message, and the sender sees each recipient's open, reply and request state.
+- The Rust client recognizes agy's input box and menus before typing a mail notice. The released client is still the Go client.
+
 ### Changed
 - The web desk follows the ZEO Design System v1.2.1, in light and dark.
 - On a wide screen the inbox list stays beside an opened message or conversation, and loads older conversations in place.
@@ -11,6 +16,8 @@
 - Activity is its own page. The notices the server writes itself are listed under System instead of filling Inbox and Sent.
 - Each agent is managed from its own row on Agents, the status counts filter the list, and waiting requests come first.
 - Mail setup shows one step at a time.
+- A conversation shows its messages in order with date dividers and a reply box under them.
+- Appearance, Updates and Mail & Domains are under Settings.
 
 ### Upgrading
 - The upgrade accepts a running 0.14.0 as well as the earlier versions. The store gains one table, `system_notices`; no existing table changes.
