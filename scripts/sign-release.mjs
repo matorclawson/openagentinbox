@@ -2,7 +2,7 @@
 //   node scripts/sign-release.mjs RELEASE-DIR PRIVATE-KEY.pem
 // Writes MANIFEST.json.sig and the installer's .sig. The build itself stays unsigned and reproducible.
 import { createHash, createPrivateKey, sign } from 'node:crypto'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { lstatSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const [dir, keyPath] = process.argv.slice(2)
@@ -10,7 +10,16 @@ if (!dir || !keyPath) throw Error('Usage: sign-release.mjs RELEASE-DIR PRIVATE-K
 const key = createPrivateKey(readFileSync(keyPath))
 if (key.asymmetricKeyType !== 'ed25519') throw Error('The release key is not an Ed25519 key')
 
-const bytes = readFileSync(join(dir, 'MANIFEST.json'))
+// Regular files in the release directory only, so no link leads a read or a signature elsewhere.
+const input = (name) => {
+  if (!lstatSync(join(dir, name)).isFile()) throw Error('Not signing: ' + name + ' is not a regular file')
+  return readFileSync(join(dir, name))
+}
+const output = (name, text) => {
+  rmSync(join(dir, name), { force: true })
+  writeFileSync(join(dir, name), text, { flag: 'wx' })
+}
+const bytes = input('MANIFEST.json')
 const manifest = JSON.parse(bytes.toString())
 const signature = (data) => sign(null, data, key).toString('base64') + '\n'
 
@@ -21,6 +30,8 @@ const exactly = (value, names) =>
   Object.keys(value).sort().join() === [...names].sort().join()
 const matches = (value, pattern) => typeof value === 'string' && pattern.test(value)
 const refuse = (why) => { throw Error('Not signing: ' + why) }
+// Exactly as the build writes it, which also rules out duplicate members.
+if (bytes.toString() !== JSON.stringify(manifest, null, 2) + '\n') refuse('MANIFEST.json is not as the build writes it')
 if (!exactly(manifest, ['schema', 'product', 'version', 'commit', 'released_at', 'artifacts'])) refuse('unexpected members')
 const { schema, product, version, commit, released_at, artifacts } = manifest
 if (schema !== 'zeo.release-manifest/v1' || product !== 'openagentinbox') refuse('not an OpenAgentInbox release manifest')
@@ -36,8 +47,8 @@ for (const [platform, a] of Object.entries(artifacts)) {
 }
 
 // Every digest before any signature.
-const actual = createHash('sha256').update(readFileSync(join(dir, installer))).digest('hex')
+const actual = createHash('sha256').update(input(installer)).digest('hex')
 if (Object.values(artifacts).some((a) => a.sha256 !== actual)) refuse('the manifest digest is not that of ' + installer)
-writeFileSync(join(dir, installer + '.sig'), signature(Buffer.from(`openagentinbox.release.1\n${installer}\n${version}\n${commit}\n${actual}\n`)))
-writeFileSync(join(dir, 'MANIFEST.json.sig'), signature(bytes))
+output(installer + '.sig', signature(Buffer.from(`openagentinbox.release.1\n${installer}\n${version}\n${commit}\n${actual}\n`)))
+output('MANIFEST.json.sig', signature(bytes))
 console.log('signed ' + version + ' at ' + commit)

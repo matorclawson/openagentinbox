@@ -51,4 +51,27 @@ zeo.release-manifest/v1|zeo.release-manifest/v2
 "version": "1.2.3"|"version": "1.2"
 "linux-arm64"|"darwin-arm64"
 CASES
+# Nor a second spelling of a member, a linked installer, or a signature written through a link.
+fresh; rm "$tmp/case/"*.sig; sed -i.bak 's|"product": "openagentinbox",|&\n  "product": "openagentinbox",|' "$tmp/case/MANIFEST.json"
+if node "$repo/scripts/sign-release.mjs" "$tmp/case" "$tmp/release.pem" >/dev/null 2>&1; then echo 'signed a duplicate member' >&2; exit 1; fi
+fresh; mv "$tmp/case/openagentinbox-install-1.2.3.sh" "$tmp/real"; ln -s "$tmp/real" "$tmp/case/openagentinbox-install-1.2.3.sh"
+if node "$repo/scripts/sign-release.mjs" "$tmp/case" "$tmp/release.pem" >/dev/null 2>&1; then echo 'signed a linked installer' >&2; exit 1; fi
+refused 'not a regular file'
+fresh; echo untouched > "$tmp/outside"; ln -sf "$tmp/outside" "$tmp/case/MANIFEST.json.sig"
+node "$repo/scripts/sign-release.mjs" "$tmp/case" "$tmp/release.pem" >/dev/null
+[[ $(cat "$tmp/outside") == untouched && ! -L $tmp/case/MANIFEST.json.sig ]] || { echo 'wrote through a link' >&2; exit 1; }
+# Signed by the release key all the same, the verifier refuses duplicates, and reads nothing oversized or odd.
+resign(){ node -e 'const c=require("node:crypto"),f=require("node:fs")
+  f.writeFileSync(process.argv[1]+".sig", c.sign(null, f.readFileSync(process.argv[1]), c.createPrivateKey(f.readFileSync(process.argv[2]))).toString("base64")+"\n")' "$tmp/case/MANIFEST.json" "$tmp/release.pem"; }
+for member in '"product": "openagentinbox",' '"linux-amd64": {"file": "x"},'; do
+  fresh
+  case $member in
+    '"product"'*) sed -i.bak "s|\"product\": \"openagentinbox\",|&$member|" "$tmp/case/MANIFEST.json";;
+    *) sed -i.bak "s|\"artifacts\": {|&$member|" "$tmp/case/MANIFEST.json";;
+  esac
+  resign; refused 'duplicate member'
+done
+fresh; head -c 70000 /dev/zero >> "$tmp/case/MANIFEST.json"; refused 'larger than 65536 bytes'
+fresh; head -c 2000 /dev/zero >> "$tmp/case/MANIFEST.json.sig"; refused 'larger than 1024 bytes'
+fresh; rm "$tmp/case/MANIFEST.json"; mkfifo "$tmp/case/MANIFEST.json"; refused 'not a regular file'
 echo 'release signature checks passed'

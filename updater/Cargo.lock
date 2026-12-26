@@ -58,6 +58,7 @@ name = "openagentinbox-update"
 version = "0.15.0"
 dependencies = [
  "ring",
+ "serde",
  "serde_json",
 ]
 

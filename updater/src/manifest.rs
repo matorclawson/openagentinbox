@@ -1,8 +1,9 @@
 //! The signed release manifest, `zeo.release-manifest/v1`. Nothing in a release is used before its
 //! signature and digest are checked here.
 use ring::{digest, signature};
+use serde::de::{Deserialize, Deserializer, Error, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value};
-use std::{fs, path::Path};
+use std::{fmt, fs, io::Read, path::Path};
 
 const SCHEMA: &str = "zeo.release-manifest/v1";
 const PRODUCT: &str = "openagentinbox";
@@ -11,6 +12,11 @@ const PLATFORMS: [&str; 2] = ["linux-amd64", "linux-arm64"];
 const SPKI: [u8; 12] = [
     0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
 ];
+
+/// Far above what a release holds; a larger file is not one.
+const MANIFEST_LIMIT: u64 = 64 * 1024;
+const SIGNATURE_LIMIT: u64 = 1024;
+const INSTALLER_LIMIT: u64 = 512 * 1024 * 1024;
 
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -112,21 +118,118 @@ fn instant(value: &str) -> bool {
         })
 }
 
-fn read(path: &Path) -> Result<Vec<u8>> {
-    fs::read(path).map_err(|e| format!("{}: {e}", path.display()))
+/// A regular file, not a link to one, opened for reading; anything else could block or lie.
+fn open(path: &Path) -> Result<fs::File> {
+    let fail = |e: std::io::Error| format!("{}: {e}", path.display());
+    let regular = fs::symlink_metadata(path).map_err(fail)?.is_file();
+    if !regular {
+        return Err(format!("{}: not a regular file", path.display()));
+    }
+    fs::File::open(path).map_err(fail)
 }
 
-fn read_text(path: &Path) -> Result<String> {
-    String::from_utf8(read(path)?).map_err(|_| format!("{}: not text", path.display()))
+/// Hand every chunk of the file to `take`, refusing it once it passes `limit` bytes.
+fn each_chunk(path: &Path, limit: u64, mut take: impl FnMut(&[u8])) -> Result<()> {
+    let mut file = open(path)?.take(limit + 1);
+    let (mut chunk, mut total) = ([0u8; 8192], 0u64);
+    loop {
+        let n = file
+            .read(&mut chunk)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        if n == 0 {
+            return Ok(());
+        }
+        total += n as u64;
+        if total > limit {
+            return Err(format!("{}: larger than {limit} bytes", path.display()));
+        }
+        take(&chunk[..n]);
+    }
+}
+
+fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    each_chunk(path, limit, |chunk| out.extend_from_slice(chunk))?;
+    Ok(out)
+}
+
+pub fn read_text(path: &Path) -> Result<String> {
+    String::from_utf8(read(path, SIGNATURE_LIMIT)?)
+        .map_err(|_| format!("{}: not text", path.display()))
+}
+
+fn sha256(path: &Path) -> Result<String> {
+    let mut hash = digest::Context::new(&digest::SHA256);
+    each_chunk(path, INSTALLER_LIMIT, |chunk| hash.update(chunk))?;
+    Ok(hash
+        .finish()
+        .as_ref()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
+}
+
+/// JSON with every object's member names distinct: a plain `Value` keeps the last of two.
+struct Unique(Value);
+
+impl<'de> Deserialize<'de> for Unique {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        d.deserialize_any(UniqueVisitor)
+    }
+}
+
+struct UniqueVisitor;
+
+impl<'de> Visitor<'de> for UniqueVisitor {
+    type Value = Unique;
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("JSON without duplicate members")
+    }
+    fn visit_unit<E>(self) -> std::result::Result<Unique, E> {
+        Ok(Unique(Value::Null))
+    }
+    fn visit_bool<E>(self, v: bool) -> std::result::Result<Unique, E> {
+        Ok(Unique(v.into()))
+    }
+    fn visit_i64<E>(self, v: i64) -> std::result::Result<Unique, E> {
+        Ok(Unique(v.into()))
+    }
+    fn visit_u64<E>(self, v: u64) -> std::result::Result<Unique, E> {
+        Ok(Unique(v.into()))
+    }
+    fn visit_f64<E>(self, v: f64) -> std::result::Result<Unique, E> {
+        Ok(Unique(v.into()))
+    }
+    fn visit_str<E>(self, v: &str) -> std::result::Result<Unique, E> {
+        Ok(Unique(v.into()))
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> std::result::Result<Unique, A::Error> {
+        let mut out = Vec::new();
+        while let Some(Unique(v)) = seq.next_element()? {
+            out.push(v);
+        }
+        Ok(Unique(Value::Array(out)))
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> std::result::Result<Unique, A::Error> {
+        let mut out = Map::new();
+        while let Some((name, Unique(v))) = map.next_entry::<String, Unique>()? {
+            if out.insert(name, v).is_some() {
+                return Err(A::Error::custom("duplicate member"));
+            }
+        }
+        Ok(Unique(Value::Object(out)))
+    }
 }
 
 /// Check the manifest in `dir`, then every artifact it lists. The manifest is parsed only after
 /// its signature over the exact bytes verifies.
 pub fn verify(dir: &Path, key: &[u8]) -> Result<Release> {
-    let bytes = read(&dir.join("MANIFEST.json"))?;
+    let bytes = read(&dir.join("MANIFEST.json"), MANIFEST_LIMIT)?;
     let sig = read_text(&dir.join("MANIFEST.json.sig"))?;
     signed(key, &bytes, &sig, "MANIFEST.json")?;
-    let value: Value = serde_json::from_slice(&bytes).map_err(|_| "the manifest is not JSON")?;
+    let Unique(value) = serde_json::from_slice(&bytes)
+        .map_err(|e| format!("the manifest is not acceptable JSON: {e}"))?;
     let names = [
         "schema",
         "product",
@@ -165,11 +268,7 @@ pub fn verify(dir: &Path, key: &[u8]) -> Result<Release> {
             ));
         }
         let expected = text(a, "sha256")?;
-        let actual: String = digest::digest(&digest::SHA256, &read(&dir.join(&installer))?)
-            .as_ref()
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
+        let actual = sha256(&dir.join(&installer))?;
         if !hex(expected, 64) || actual != expected {
             return Err(format!("{installer}: the SHA-256 does not match"));
         }

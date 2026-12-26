@@ -10,7 +10,7 @@ fn run(args: &[String]) -> manifest::Result<String> {
     if command != "verify" || flag != "--key" {
         return Err("usage: openagentinbox-update verify DIR --key PUBLIC.pem".into());
     }
-    let pem = std::fs::read_to_string(key).map_err(|e| format!("{key}: {e}"))?;
+    let pem = manifest::read_text(Path::new(key))?;
     let release = manifest::verify(Path::new(dir), &manifest::public_key(&pem)?)?;
     Ok(format!(
         "verified {} at {}, released {}, for {}",
