@@ -170,6 +170,9 @@ func Run() error {
 	if e = initThreads(s.db); e != nil {
 		return e
 	}
+	if e = backfillNotices(s.db); e != nil {
+		return e
+	}
 	if _, e = s.db.Exec("CREATE INDEX IF NOT EXISTS message_sent_time ON messages(created_at,seq)"); e != nil {
 		return e
 	}

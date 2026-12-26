@@ -160,6 +160,10 @@ func (s *server) liveRoutes(add func(string, handler)) {
 	add("POST /api/agent/handshake", s.handshake)
 	add("GET /api/agent/watch", s.watch)
 }
+
+// Recent activity leaves the daemon's own notices out before the limit, so they cannot crowd out mail.
+const recentMailQuery = "SELECT m.subject,m.sender,d.seat,m.created_text,m.id FROM messages m JOIN deliveries d USING(seq) WHERE NOT " + isNotice + " ORDER BY m.seq DESC LIMIT 8"
+
 func (s *server) workspace(_ http.ResponseWriter, r *http.Request) (any, error) {
 	cursor, e := s.live.wait(r, r.URL.Query().Get("after"))
 	if e != nil {
@@ -190,7 +194,7 @@ func (s *server) workspace(_ http.ResponseWriter, r *http.Request) (any, error) 
 		"clients": "SELECT id,label,deadline,coalesce(paired_at,0),(SELECT count(*) FROM roster WHERE host=paired_cli.id AND expires>?1) FROM paired_cli WHERE paired_at IS NOT NULL OR deadline>?1 ORDER BY rowid DESC",
 		"pending": "SELECT e.name,e.code,e.expires,e.peer,coalesce(r.machine,''),coalesce(c.label,'') FROM enrollments e LEFT JOIN enrollment_requesters r ON r.code=e.code LEFT JOIN paired_cli c ON c.id=r.paired AND c.paired_at IS NOT NULL WHERE e.expires>?1 ORDER BY e.expires,e.code",
 		"agents":  agentListQuery,
-		"inboxes": `WITH unread AS (` + unreadMailQuery + `)
+		"inboxes": `WITH unread AS (` + consoleUnreadQuery + `)
 			SELECT a.address,CASE WHEN z.box IS NOT NULL THEN 'archived' WHEN g.key IS NULL THEN 'inactive' ELSE 'active' END,
 				coalesce(u.n,0),
 				max(coalesce((SELECT m.created_at FROM messages m WHERE m.sender=g.name ORDER BY m.seq DESC LIMIT 1),0),
@@ -205,7 +209,7 @@ func (s *server) workspace(_ http.ResponseWriter, r *http.Request) (any, error) 
 			FROM agents a WHERE NOT EXISTS(SELECT 1 FROM archived_boxes z WHERE z.box=a.name) ORDER BY a.name`,
 		"activity": "SELECT kind,name,at FROM lifecycle ORDER BY id DESC LIMIT 12",
 		"counters": "SELECT a.address FROM count_readers c JOIN addresses a ON a.box=c.box AND a.current=1 ORDER BY a.address",
-		"mail":     "SELECT m.subject,m.sender,d.seat,m.created_text,m.id FROM messages m JOIN deliveries d USING(seq) ORDER BY m.seq DESC LIMIT 8",
+		"mail":     recentMailQuery,
 		"roster":   "SELECT substr(host,instr(host,'/')+1),count(*),min(expires),host,coalesce((SELECT ip FROM roster_binding b WHERE b.host=roster.host),'Reauthorize roster') FROM roster WHERE host NOT LIKE 'cli:%' AND expires>?1 GROUP BY host ORDER BY host",
 	} {
 		if key == "overdue" && r.URL.Query().Get("overdue") == "0" {

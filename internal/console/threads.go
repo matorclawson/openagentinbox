@@ -165,8 +165,15 @@ func (s *server) threads(_ http.ResponseWriter, r *http.Request) (any, error) {
 	const receipt = ` LEFT JOIN deliveries d ON d.seq=m.seq AND d.seat=CASE WHEN m.sender=? THEN
  (SELECT min(seat) FROM deliveries WHERE seq=m.seq HAVING count(*)=1) ELSE ? END
  LEFT JOIN mail_receipts r ON r.id=m.id AND r.seat=d.seat `
+	// The console keeps the daemon's own notices out of Inbox and Sent; view=system lists them.
+	// The agent API still delivers them in the inbox, where seats look for them.
+	// The console keeps daemon notices out of Inbox and Sent; view=system lists them.
+	desk, hidden := strings.HasPrefix(r.URL.Path, "/api/desk/"), ""
+	if desk {
+		hidden = " AND NOT " + isNotice
+	}
 	query := "SELECT " + fields + `h.root,h.n,EXISTS(SELECT 1 FROM thread_heads other WHERE other.box=h.box AND other.root=h.root AND other.folder=CASE h.folder WHEN 'sent' THEN 'inbox' ELSE 'sent' END AND (other.latest<>h.latest OR other.n>1))
- FROM thread_heads h JOIN messages m ON m.seq=h.latest` + receipt + "WHERE h.box=? AND h.folder=? AND h.latest<? ORDER BY h.latest DESC LIMIT 41"
+ FROM thread_heads h JOIN messages m ON m.seq=h.latest` + receipt + "WHERE h.box=? AND h.folder=? AND h.latest<?" + hidden + " ORDER BY h.latest DESC LIMIT 41"
 	args := []any{box, box, box, box, box, folder, before}
 	root := r.PathValue("root")
 	after, anchor := q.Get("after"), q.Get("atSeq")
@@ -211,7 +218,7 @@ func (s *server) threads(_ http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	term := strings.TrimSpace(q.Get("q"))
 	queue := q.Get("view")
-	if len(term) > 512 || (queue != "" && (queue != "requests" || folder != "inbox")) {
+	if len(term) > 512 || (queue != "" && (queue != "requests" && queue != "system" || folder != "inbox")) {
 		return nil, failure{400, "Invalid mailbox filter"}
 	}
 	searching := term != "" || queue != ""
@@ -260,6 +267,13 @@ func (s *server) threads(_ http.ResponseWriter, r *http.Request) (any, error) {
 		if queue == "requests" {
 			where = append(where, "m.id IN (SELECT id FROM mail_receipts WHERE seat=? AND state IN ('pending','accepted','deferred'))")
 			args = append(args, box)
+		}
+		if queue == "system" {
+			where = append(where, isNotice)
+		}
+		// A search of Inbox or Sent leaves notices out too; asking for one message by ID still finds it.
+		if desk && queue == "" && root == "" && textSearch {
+			where = append(where, "NOT "+isNotice)
 		}
 		if term != "" {
 			if !textSearch {

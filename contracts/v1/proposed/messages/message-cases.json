@@ -1,0 +1,332 @@
+[
+  {
+    "name": "sow",
+    "valid": true,
+    "value": {
+      "kind": "sow",
+      "schema_version": 1,
+      "record_ref": "sow/1",
+      "repo": "org/repo",
+      "path": "docs/x.md",
+      "body": "b",
+      "revision": 1,
+      "status": "OPEN",
+      "sow_id": "x-sow-01"
+    }
+  },
+  {
+    "name": "sow with an unknown field",
+    "valid": false,
+    "value": {
+      "kind": "sow",
+      "schema_version": 1,
+      "record_ref": "sow/1",
+      "repo": "org/repo",
+      "path": "docs/x.md",
+      "body": "b",
+      "revision": 1,
+      "status": "OPEN",
+      "sow_id": "x-sow-01",
+      "extra": 1
+    }
+  },
+  {
+    "name": "sow without its last field",
+    "valid": false,
+    "value": {
+      "kind": "sow",
+      "schema_version": 1,
+      "record_ref": "sow/1",
+      "repo": "org/repo",
+      "path": "docs/x.md",
+      "body": "b",
+      "revision": 1,
+      "status": "OPEN"
+    }
+  },
+  {
+    "name": "ruling",
+    "valid": true,
+    "value": {
+      "kind": "ruling",
+      "schema_version": 1,
+      "record_ref": "ruling/1",
+      "repo": "org/repo",
+      "path": "docs/x.md",
+      "body": "b",
+      "decided_by": "architect"
+    }
+  },
+  {
+    "name": "ruling with an unknown field",
+    "valid": false,
+    "value": {
+      "kind": "ruling",
+      "schema_version": 1,
+      "record_ref": "ruling/1",
+      "repo": "org/repo",
+      "path": "docs/x.md",
+      "body": "b",
+      "decided_by": "architect",
+      "extra": 1
+    }
+  },
+  {
+    "name": "ruling without its last field",
+    "valid": false,
+    "value": {
+      "kind": "ruling",
+      "schema_version": 1,
+      "record_ref": "ruling/1",
+      "repo": "org/repo",
+      "path": "docs/x.md",
+      "body": "b"
+    }
+  },
+  {
+    "name": "design",
+    "valid": true,
+    "value": {
+      "kind": "design",
+      "schema_version": 1,
+      "record_ref": "design/1",
+      "repo": "org/repo",
+      "path": "docs/x.md",
+      "body": "b",
+      "design_status": "DRAFT"
+    }
+  },
+  {
+    "name": "design with an unknown field",
+    "valid": false,
+    "value": {
+      "kind": "design",
+      "schema_version": 1,
+      "record_ref": "design/1",
+      "repo": "org/repo",
+      "path": "docs/x.md",
+      "body": "b",
+      "design_status": "DRAFT",
+      "extra": 1
+    }
+  },
+  {
+    "name": "design without its last field",
+    "valid": false,
+    "value": {
+      "kind": "design",
+      "schema_version": 1,
+      "record_ref": "design/1",
+      "repo": "org/repo",
+      "path": "docs/x.md",
+      "body": "b"
+    }
+  },
+  {
+    "name": "review-final",
+    "valid": true,
+    "value": {
+      "kind": "review-final",
+      "schema_version": 1,
+      "record_ref": "review-final/1",
+      "repo": "org/repo",
+      "path": "docs/x.md",
+      "body": "b",
+      "pr": 1,
+      "head": "0000000000000000000000000000000000000000",
+      "tree": "0000000000000000000000000000000000000000",
+      "verdict": "APPROVE",
+      "high": 0,
+      "medium": 0,
+      "low": 0,
+      "reviewer_seat": "reviewer",
+      "vendor": "v",
+      "receipt_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  {
+    "name": "review-final with an unknown field",
+    "valid": false,
+    "value": {
+      "kind": "review-final",
+      "schema_version": 1,
+      "record_ref": "review-final/1",
+      "repo": "org/repo",
+      "path": "docs/x.md",
+      "body": "b",
+      "pr": 1,
+      "head": "0000000000000000000000000000000000000000",
+      "tree": "0000000000000000000000000000000000000000",
+      "verdict": "APPROVE",
+      "high": 0,
+      "medium": 0,
+      "low": 0,
+      "reviewer_seat": "reviewer",
+      "vendor": "v",
+      "receipt_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "extra": 1
+    }
+  },
+  {
+    "name": "review-final without its last field",
+    "valid": false,
+    "value": {
+      "kind": "review-final",
+      "schema_version": 1,
+      "record_ref": "review-final/1",
+      "repo": "org/repo",
+      "path": "docs/x.md",
+      "body": "b",
+      "pr": 1,
+      "head": "0000000000000000000000000000000000000000",
+      "tree": "0000000000000000000000000000000000000000",
+      "verdict": "APPROVE",
+      "high": 0,
+      "medium": 0,
+      "low": 0,
+      "reviewer_seat": "reviewer",
+      "vendor": "v"
+    }
+  },
+  {
+    "name": "status",
+    "valid": true,
+    "value": {
+      "kind": "status",
+      "schema_version": 1,
+      "record_ref": "status/1",
+      "repo": "org/repo",
+      "path": "docs/x.md",
+      "body": "b",
+      "state": "ACTIVE"
+    }
+  },
+  {
+    "name": "status with an unknown field",
+    "valid": false,
+    "value": {
+      "kind": "status",
+      "schema_version": 1,
+      "record_ref": "status/1",
+      "repo": "org/repo",
+      "path": "docs/x.md",
+      "body": "b",
+      "state": "ACTIVE",
+      "extra": 1
+    }
+  },
+  {
+    "name": "status without its last field",
+    "valid": false,
+    "value": {
+      "kind": "status",
+      "schema_version": 1,
+      "record_ref": "status/1",
+      "repo": "org/repo",
+      "path": "docs/x.md",
+      "body": "b"
+    }
+  },
+  {
+    "name": "receipt",
+    "valid": true,
+    "value": {
+      "kind": "receipt",
+      "schema_version": 1,
+      "record_ref": "receipt/1",
+      "repo": "org/repo",
+      "path": "docs/x.md",
+      "body": "b",
+      "schema": "zeocouncil.gate-receipt/v1",
+      "repo_id": 1,
+      "pr": 1,
+      "head": "0000000000000000000000000000000000000000",
+      "tree": "0000000000000000000000000000000000000000",
+      "base_sha": "0000000000000000000000000000000000000000",
+      "result": "PASS",
+      "host": "h",
+      "finished_at": "2026-12-25T00:00:00Z",
+      "logs": [
+        {
+          "name": "log",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ]
+    }
+  },
+  {
+    "name": "receipt with an unknown field",
+    "valid": false,
+    "value": {
+      "kind": "receipt",
+      "schema_version": 1,
+      "record_ref": "receipt/1",
+      "repo": "org/repo",
+      "path": "docs/x.md",
+      "body": "b",
+      "schema": "zeocouncil.gate-receipt/v1",
+      "repo_id": 1,
+      "pr": 1,
+      "head": "0000000000000000000000000000000000000000",
+      "tree": "0000000000000000000000000000000000000000",
+      "base_sha": "0000000000000000000000000000000000000000",
+      "result": "PASS",
+      "host": "h",
+      "finished_at": "2026-12-25T00:00:00Z",
+      "logs": [
+        {
+          "name": "log",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "extra": 1
+    }
+  },
+  {
+    "name": "receipt without its last field",
+    "valid": false,
+    "value": {
+      "kind": "receipt",
+      "schema_version": 1,
+      "record_ref": "receipt/1",
+      "repo": "org/repo",
+      "path": "docs/x.md",
+      "body": "b",
+      "schema": "zeocouncil.gate-receipt/v1",
+      "repo_id": 1,
+      "pr": 1,
+      "head": "0000000000000000000000000000000000000000",
+      "tree": "0000000000000000000000000000000000000000",
+      "base_sha": "0000000000000000000000000000000000000000",
+      "result": "PASS",
+      "host": "h",
+      "finished_at": "2026-12-25T00:00:00Z"
+    }
+  },
+  {
+    "name": "path climbing out",
+    "valid": false,
+    "value": {
+      "kind": "ruling",
+      "schema_version": 1,
+      "record_ref": "ruling/1",
+      "repo": "org/repo",
+      "path": "docs/../x",
+      "body": "b",
+      "decided_by": "architect"
+    }
+  },
+  {
+    "name": "unknown kind",
+    "valid": false,
+    "value": {
+      "kind": "note",
+      "schema_version": 1,
+      "record_ref": "ruling/1",
+      "repo": "org/repo",
+      "path": "docs/x.md",
+      "body": "b",
+      "decided_by": "architect"
+    }
+  }
+]

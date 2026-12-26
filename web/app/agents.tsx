@@ -1,8 +1,7 @@
 "use client";
-// Three pages under Agents: the list you work from; adding an agent, with the requests waiting
-// to join and, apart from both, pairing a CLI; and settings, where revoking has its own section
-// and always asks first.
-import { useEffect, useState, type MouseEvent } from "react";
+// Two pages under Agents: the list you work from, where each row manages its own agent; and adding
+// an agent, with the requests waiting to join and the paired CLIs. Anything that cuts access asks first.
+import { Fragment, useEffect, useState, type MouseEvent } from "react";
 import { Plus } from "lucide-react";
 import { Confirm } from "./confirm";
 import { CopyValue } from "./copy-value";
@@ -49,7 +48,7 @@ function NextSteps({ added, data, known }: { added: Added[]; data: Live | null; 
     {clients.length > 0 && <><p><strong>1.</strong> {clients.join(", ")} creates each mailbox, usually within a minute. If nothing changes, start its onboarding worker, once, on that machine:</p>
       <CopyValue value={workerCommand()} label="Worker command" />
       <p><strong>2.</strong> Each agent then reads its mail with the command under its name.</p></>}
-    {tokens && <p role="note">Copy each token now. It is shown once and disappears when you leave this page; to get another, use Replace token in Settings. Save it on the agent’s machine as <code>~/.config/openagentinbox/seats/NAME.json</code>, readable only by that account, containing <code>{'{"name":"NAME","origin":"' + window.location.origin + '","token":"TOKEN"}'}</code>. Then run the command under its name.</p>}
+    {tokens && <p role="note">Copy each token now. It is shown once and disappears when you leave this page; to get another, use Replace token under Manage in the agent list. Save it on the agent’s machine as <code>~/.config/openagentinbox/seats/NAME.json</code>, readable only by that account, containing <code>{'{"name":"NAME","origin":"' + window.location.origin + '","token":"TOKEN"}'}</code>. Then run the command under its name.</p>}
     <ul className="added" aria-label="Added agents">{added.map(a => <li key={a.name}>
       <div className="added-head"><strong>{a.name}</strong><span>{progress(a)}</span></div>
       {a.token && <div className="issued-credential" role="group" aria-label={"New token for " + a.name}>
@@ -88,13 +87,20 @@ function AddAgents({ data, known, operator, changed }: { data: Live | null; know
       } catch (e) {
         // Keep what was not created in the box, so it can be sent again.
         setText(names.slice(done.length).join("\n"));
-        throw Error(names[done.length] + ": " + (e as Error).message + (done.length ? " (" + count(done.length, "agent") + " before it created)" : ""));
-      } finally {
-        if (done.length) await changed();
+        // A create can commit and lose its answer, the first one too, so always reload the list.
+        const fresh = await changed().then(() => true, () => false);
+        throw Error(names[done.length] + ": " + (e as Error).message + (done.length ? ". Created before it: " + done.join(", ") : "") + ". The rest are still in the box; " +
+          (fresh ? "check the agent list" : "the agent list could not be refreshed, so reload the page") + " before adding " + names[done.length] + " again.");
       }
+      await changed();
       setMessage("Created " + done.join(", ") + ".");
     } else {
-      await post("onboarding", { id: target, names });
+      try {
+        await post("onboarding", { id: target, names });
+      } catch (e) {
+        const fresh = await changed().then(() => true, () => false);
+        throw fresh ? e : Error((e as Error).message + ". The agent list could not be refreshed; reload the page before trying again.");
+      }
       const client = paired.find(p => p[0] === target)![1];
       keep(names.map(name => ({ name, target, client })));
       setMessage("Added " + names.join(", ") + " to " + client + ".");
@@ -134,9 +140,8 @@ function AddAgents({ data, known, operator, changed }: { data: Live | null; know
 function PairCLI({ data }: { data: Live }) {
   const [pair, setPair] = useState<{ id: string; code: string; expires: number } | null>(null);
   const { busy, act, setMessage, status } = useAction();
-  const none = !data.clients.some(v => v[3] > 0);
-  // Open for a workspace that has no CLI yet; otherwise folded away, since it is done once per machine.
-  const [open, setOpen] = useState(none);
+  // Folded away: adding an agent comes first, and pairing is done once per machine.
+  const [open, setOpen] = useState(false);
   useEffect(() => {
     if (!pair) return;
     if (data.clients.some(v => v[0] === pair.id && v[3])) { setPair(null); setMessage("CLI paired."); return }
@@ -164,9 +169,12 @@ function ago(ms: number) {
 }
 const states = { listening: "Listening", idle: "Idle", offline: "Not listening", revoked: "Access revoked" } as const;
 
-/** The list worked from every day: who is there, whether they are listening, and their inbox. Nothing here changes anything. */
+/** The list worked from every day: who is there, whether they are listening, their inbox, and behind Manage their access. */
 function AgentList({ data, known, openBox }: { data: Live | null; known: string[]; openBox: (name: string) => void }) {
-  const [query, search] = useState(""), [wanted, want] = useState("active");
+  const [query, search] = useState(""), [wanted, want] = useState("active"), [managed, manage] = useState("");
+  // Held above the table: a token is shown once, so a filter that drops its row must not take it along.
+  const [fresh, setFresh] = useState<{ name: string; token: string } | null>(null);
+  const { busy, act, setMessage, status } = useAction();
   const rows = known.map(name => {
     const agent = data?.agents.find(a => a[0] === name);
     const check = data?.listeners?.find(l => l[0] === (agent?.[2] ?? name));
@@ -182,63 +190,66 @@ function AgentList({ data, known, openBox }: { data: Live | null; known: string[
   const found = rows.filter(r => (wanted === "all" || (wanted === "active" ? r.state !== "revoked" : r.state === wanted)) && r.name.includes(query.trim().toLowerCase()))
     .sort((a, b) => rank[a.state] - rank[b.state] || b.activity - a.activity || a.name.localeCompare(b.name));
   return <section aria-label="Agent list">
-    <p className="agent-counts" aria-label="Agent status counts">{Object.entries(states).map(([key, label]) => <span key={key}><strong>{rows.filter(r => r.state === key).length}</strong> {label}</span>)}</p>
+    <h2 className="visually-hidden">Agent list</h2>
     <p className="hint">Idle means mail was sent or received in the last 24 hours, but no listener is currently recorded.</p>
     <div className="list-controls">
       <label>Find an agent<input type="search" value={query} onChange={e => search(e.target.value)} /></label>
-      <label>Status<select aria-label="Status" value={wanted} onChange={e => want(e.target.value)}>
-        <option value="active">Active access ({rows.filter(r => r.state !== "revoked").length})</option>
-        <option value="all">All ({rows.length})</option>
-        {Object.entries(states).map(([key, text]) => <option key={key} value={key}>{text} ({rows.filter(r => r.state === key).length})</option>)}
-      </select></label>
     </div>
+    <div className="agent-counts" role="group" aria-label="Show agents by status">
+      {[["active", "Active access"], ...Object.entries(states), ["all", "All"]].map(([key, text]) => <button key={key} type="button" aria-pressed={wanted === key} onClick={() => want(key)}>
+        <strong>{rows.filter(r => key === "all" || (key === "active" ? r.state !== "revoked" : r.state === key)).length}</strong> {text}</button>)}
+    </div>
+    {fresh && <div className="issued-credential" role="group" aria-label={"New token for " + fresh.name}>
+      <p>Copy this token to the harness of {fresh.name} now. It is shown once.</p><CopyValue value={fresh.token} label={"Token for " + fresh.name} /></div>}
+    {status}
     {!known.length ? <p>No agents yet.</p> : !found.length ? <p>No matching agents.</p> :
-      <table className="agent-table"><thead><tr><th scope="col">Agent</th><th scope="col">Status</th><th scope="col">Last check-in</th><th scope="col">Last sent</th><th scope="col">Last received</th><th scope="col"><span className="visually-hidden">Inbox</span></th></tr></thead>
-        <tbody>{found.map(r => <tr key={r.name}>
+      <table className="agent-table"><thead><tr><th scope="col">Agent</th><th scope="col">Status</th><th scope="col">Last check-in</th><th scope="col">Last sent</th><th scope="col">Last received</th><th scope="col"><span className="visually-hidden">Actions</span></th></tr></thead>
+        <tbody>{found.map(r => <Fragment key={r.name}><tr>
           <th scope="row">{r.name}</th>
           <td className={"state-" + r.state}>{states[r.state]}{r.state === "offline" && <small className="agent-reason">{r.seen ? "Listener check expired" : "No listener check recorded"}</small>}{r.state === "revoked" && <small className="agent-reason">Credential revoked</small>}</td>
           <td>{r.seen && data ? <time dateTime={new Date(r.seen).toISOString()} title={new Date(r.seen).toLocaleString()}>{ago(data.now - r.seen)}</time> : "—"}</td>
           <td>{r.sent && data ? <time dateTime={new Date(r.sent).toISOString()} title={new Date(r.sent).toLocaleString()}>{ago(data.now - r.sent)}</time> : "—"}</td>
           <td>{r.received && data ? <time dateTime={new Date(r.received).toISOString()} title={new Date(r.received).toLocaleString()}>{ago(data.now - r.received)}</time> : "—"}</td>
-          <td><button aria-label={"Open inbox of " + r.name} onClick={() => openBox(r.name)}>Open inbox</button></td>
-        </tr>)}</tbody></table>}
+          <td><button aria-label={"Open inbox of " + r.name} onClick={() => openBox(r.name)}>Open inbox</button>
+            <button aria-label={"Manage " + r.name} aria-expanded={managed === r.name} onClick={() => manage(managed === r.name ? "" : r.name)}>Manage</button></td>
+        </tr>
+        {managed === r.name && <tr className="agent-actions"><td colSpan={6}>
+          <div className="revoke-row" role="group" aria-label={"Access of " + r.name}>
+            <strong data-home tabIndex={-1}>{r.name}</strong>
+            <Confirm label="Replace token…" disabled={busy} yes="Yes, replace token"
+              question={<>Issue a new token for <strong>{r.name}</strong>? Any token it has now stops working at once.{fresh && fresh.name !== r.name && <> The new token shown for {fresh.name} leaves this page, so copy it first.</>}</>}
+              run={() => void act(async () => { const made = await post("rotate", { name: r.name }); setFresh({ name: r.name, token: made.credential }) })} />
+            {r.state !== "revoked" && <button disabled={busy} onClick={() => void act(async () => {
+              const counts = data?.counters?.some(([name]) => name === r.name);
+              await post("mail-counts-access", { name: r.name, allow: !counts });
+              setMessage(counts ? r.name + " may no longer read mail counts" : r.name + " may now read mail counts");
+            })}>{data?.counters?.some(([name]) => name === r.name) ? "Stop mail counts" : "Allow mail counts"}</button>}
+            {r.state !== "revoked" && <Confirm label="Revoke agent…" removesRow={wanted !== "all"} disabled={busy} yes={"Yes, revoke " + r.name}
+              question={<><strong>{r.name}</strong> loses access now. Its inbox and mail stay; Replace token lets it back in.</>}
+              run={() => void act(async () => { await post("revoke", { name: r.name }); setMessage("Token revoked for " + r.name) })} />}
+          </div>
+        </td></tr>}</Fragment>)}</tbody></table>}
   </section>;
 }
 
 function ClientList({ data }: { data: Live }) {
   const paired = data.clients.filter(v => v[3] > 0);
+  const { busy, act, setMessage, status } = useAction();
   return <section className="card detail" aria-labelledby="your-clis">
     <h2 id="your-clis">Paired CLIs <small>{paired.length}</small></h2>
     {!paired.length && <p>No CLI paired.</p>}
-    <ul className="plain">{paired.map(c => <li key={c[0]}><strong>{c[1]}</strong> <small>{c[0].slice(-6)} · {c[4]} unclaimed</small></li>)}</ul>
-    {paired.length > 0 && <details><summary>Start a CLI’s onboarding worker</summary><p>Run this once on the machine, under the account that owns its agents:</p><CopyValue value={workerCommand()} label="Worker command" /></details>}
-  </section>;
-}
-
-function Tokens({ data, known }: { data: Live | null; known: string[] }) {
-  const [agent, pick] = useState("");
-  const [fresh, setFresh] = useState<{ name: string; token: string } | null>(null);
-  const { busy, act, setMessage, status } = useAction();
-  const chosen = known.includes(agent) ? agent : "";
-  const revoked = data?.agents.find(a => a[0] === chosen)?.[1] === 0;
-  const counts = data?.counters?.some(([name]) => name === chosen);
-  return <section className="card detail" aria-labelledby="tokens">
-    <h2 id="tokens">Tokens and permissions</h2>
-    <div className="revoke-row">
-      <label>Agent<select aria-label="Agent" value={chosen} onChange={e => { pick(e.target.value); setFresh(null) }}>
-        <option value="">Choose an agent</option>{known.map(n => <option key={n}>{n}</option>)}
-      </select></label>
-      <Confirm key={chosen} label="Replace token…" disabled={busy || !chosen} yes="Yes, replace token"
-        question={<>Issue a new token for <strong>{chosen}</strong>? Any token it has now stops working at once.</>}
-        run={() => void act(async () => { setFresh(null); const made = await post("rotate", { name: chosen }); setFresh({ name: chosen, token: made.credential }) })} />
-      <button disabled={busy || !chosen || revoked} onClick={() => void act(async () => {
-        await post("mail-counts-access", { name: chosen, allow: !counts });
-        setMessage(counts ? chosen + " may no longer read mail counts" : chosen + " may now read mail counts");
-      })}>{counts ? "Stop mail counts" : "Allow mail counts"}</button>
-    </div>
-    {fresh && <div className="issued-credential" role="group" aria-label={"New token for " + fresh.name}>
-      <p>Copy this token to the harness of {fresh.name} now. It is shown once.</p><CopyValue value={fresh.token} label={"Token for " + fresh.name} /></div>}
+    <ul className="plain">{paired.map(c => <li className="revoke-row" key={c[0]}><span><strong>{c[1]}</strong> <small>{c[0].slice(-6)} · {c[4]} unclaimed</small></span>
+      <Confirm label="Revoke CLI…" name={"Revoke CLI " + clientName(c)} removesRow disabled={busy} yes="Yes, revoke CLI"
+        question={<><strong>{clientName(c)}</strong> is disconnected and its unclaimed names are dropped. Agents already set up keep their own access.</>}
+        run={() => void act(async () => { await post("pair/revoke", { id: c[0] }); setMessage("CLI revoked.") })} />
+    </li>)}</ul>
+    {data.roster.map(([label, remaining, expires, id]) => <div className="revoke-row" key={id}>
+      <p>Earlier roster · {label} · {remaining} remaining · expires {new Date(expires).toLocaleString()}</p>
+      <Confirm label="Cancel remaining tickets" removesRow disabled={busy} yes="Yes, cancel tickets" question="The unclaimed tickets in this roster stop working."
+        run={() => void act(async () => { await post("roster/cancel", { id }); setMessage("Unclaimed tickets canceled.") })} />
+    </div>)}
     {status}
+    {paired.length > 0 && <details><summary>Start a CLI’s onboarding worker</summary><p>Run this once on the machine, under the account that owns its agents:</p><CopyValue value={workerCommand()} label="Worker command" /></details>}
   </section>;
 }
 
@@ -279,7 +290,7 @@ function RevokeList() {
     try { show(await post("revoke-batch", { names: names.split(/[\s,]+/).filter(Boolean), preview })) }
     catch (e) { fail((e as Error).message); show(null) } finally { wait(false) }
   }
-  return <details><summary>Revoke inbox access from a list</summary>
+  return <details className="card detail"><summary>Revoke inbox access from a list</summary>
     <label>Current addresses to revoke<textarea aria-label="Current addresses to revoke" value={names} disabled={busy} onChange={e => { edit(e.target.value); show(null); fail("") }} rows={4} /></label>
     <p>Current addresses, separated by commas, spaces or new lines. Nothing changes until you confirm the preview. Messages and mailbox IDs are retained.</p>
     <button disabled={busy || !names.trim()} onClick={() => void submit()}>Preview revocation</button>
@@ -290,44 +301,8 @@ function RevokeList() {
   </details>;
 }
 
-function RevokeZone({ data, known }: { data: Live | null; known: string[] }) {
-  const [agent, pickAgent] = useState(""), [client, pickClient] = useState("");
-  const { busy, act, setMessage, status } = useAction();
-  const active = known.filter(n => data?.agents.find(([name]) => name === n)?.[1] !== 0);
-  const paired = data?.clients.filter(v => v[3] > 0) ?? [];
-  const chosenAgent = active.includes(agent) ? agent : "";
-  const chosenClient = paired.find(c => c[0] === client);
-  return <section className="danger-zone" aria-labelledby="revoke-access">
-    <h2 id="revoke-access">Revoke access</h2>
-    <p>These cut access at once. Mail is kept. Each one asks you to confirm.</p>
-    <div className="revoke-row">
-      <label>Agent to revoke<select aria-label="Agent to revoke" value={chosenAgent} onChange={e => pickAgent(e.target.value)}>
-        <option value="">Choose an agent</option>{active.map(n => <option key={n}>{n}</option>)}
-      </select></label>
-      <Confirm key={chosenAgent} label="Revoke agent…" disabled={busy || !chosenAgent} yes={"Yes, revoke " + chosenAgent}
-        question={<><strong>{chosenAgent}</strong> loses access now. Its inbox and mail stay; Replace token lets it back in.</>}
-        run={() => void act(async () => { await post("revoke", { name: chosenAgent }); pickAgent(""); setMessage("Token revoked for " + chosenAgent) })} />
-    </div>
-    {paired.length > 0 && <div className="revoke-row">
-      <label>CLI to revoke<select aria-label="CLI to revoke" value={chosenClient?.[0] ?? ""} onChange={e => pickClient(e.target.value)}>
-        <option value="">Choose a CLI</option>{paired.map(c => <option key={c[0]} value={c[0]}>{clientName(c)}</option>)}
-      </select></label>
-      <Confirm key={chosenClient?.[0] ?? ""} label="Revoke CLI…" disabled={busy || !chosenClient} yes="Yes, revoke CLI"
-        question={chosenClient && <><strong>{clientName(chosenClient)}</strong> is disconnected and its unclaimed names are dropped. Agents already set up keep their own access.</>}
-        run={() => void act(async () => { await post("pair/revoke", { id: chosenClient![0] }); pickClient(""); setMessage("CLI revoked.") })} />
-    </div>}
-    {data?.roster.map(([label, remaining, expires, id]) => <div className="revoke-row" key={id}>
-      <p>Earlier roster · {label} · {remaining} remaining · expires {new Date(expires).toLocaleString()}</p>
-      <Confirm label="Cancel remaining tickets" disabled={busy} yes="Yes, cancel tickets" question="The unclaimed tickets in this roster stop working."
-        run={() => void act(async () => { await post("roster/cancel", { id }); setMessage("Unclaimed tickets canceled.") })} />
-    </div>)}
-    {status}
-    <RevokeList />
-  </section>;
-}
-
-export type AgentsTab = "list" | "add" | "settings";
-const tabs: [AgentsTab, string, string][] = [["list", "Agent list", "/agents"], ["add", "Add an agent", "/agents?tab=add"], ["settings", "Settings", "/agents?tab=settings"]];
+export type AgentsTab = "list" | "add";
+const tabs: [AgentsTab, string, string][] = [["list", "Agent list", "/agents"], ["add", "Add an agent", "/agents?tab=add"]];
 
 export function AgentsPage({ tab, follow, data, accounts, operator, emailDomain, linked, closeLinked, changed, openBox }: {
   tab: AgentsTab; follow: (e: MouseEvent<HTMLAnchorElement>) => void;
@@ -336,24 +311,25 @@ export function AgentsPage({ tab, follow, data, accounts, operator, emailDomain,
 }) {
   const known = data?.agents.map(([name]) => name) ?? accounts;
   const waiting = data?.pending.length ?? 0;
+  // Keyed, so that changing places keeps what each one holds, an issued token above all.
+  const form = <AddAgents key="add" data={data} known={known} operator={operator} changed={changed} />;
+  const queue = data && <EnrollmentQueue key="queue" data={data} linked={linked} closeLinked={closeLinked} changed={changed} />;
   return <div className="agents-page">
     <div className="section-title"><h1>Agents</h1></div>
     <nav className="agent-tabs" aria-label="Agent pages">{tabs.map(([id, text, href]) =>
       <a key={id} href={href} onClick={follow} aria-current={id === tab ? "page" : undefined}>{text}{id === "add" && waiting > 0 && <span className="badge"> · {waiting} waiting</span>}</a>)}</nav>
-    {tab === "list" && <AgentList data={data} known={known} openBox={openBox} />}
+    {tab === "list" && <>
+      <AgentList data={data} known={known} openBox={openBox} />
+      <AddressEditor />
+      <RevokeList />
+    </>}
     {tab === "add" && <>
-      <AddAgents data={data} known={known} operator={operator} changed={changed} />
-      {data && <EnrollmentQueue data={data} linked={linked} closeLinked={closeLinked} changed={changed} />}
+      {waiting || linked ? [queue, form] : [form, queue]}
       {data && data.onboarding?.length > 0 && <OnboardingStatus rows={data.onboarding} />}
       {data && <PairCLI data={data} />}
-      <p className="hint">An agent can also ask to join by itself with the <a className="underline" href="/agent-guide.md">self-enrollment guide</a>. You approve it in the enrollment queue on this page.</p>
-    </>}
-    {tab === "settings" && <>
       {data && <ClientList data={data} />}
-      <Tokens data={data} known={known} />
       {emailDomain && <p>Internet email addresses use <code>inbox-name@{emailDomain}</code>.</p>}
-      <AddressEditor />
-      <RevokeZone data={data} known={known} />
+      <p className="hint">An agent can also ask to join by itself with the <a className="underline" href="/agent-guide.md">self-enrollment guide</a>. You approve it in the enrollment queue on this page.</p>
     </>}
   </div>;
 }

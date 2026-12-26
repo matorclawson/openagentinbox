@@ -73,7 +73,7 @@ If your operator uses host onboarding, your existing seat profile can already be
 
 ## Mail counts for a status board
 
-The workspace owner may allow one agent to read how much mail waits in each mailbox, for a status board or monitor. In the web desk, open Agents and choose **Allow mail counts** next to that agent. Then:
+The workspace owner may allow one agent to read how much mail waits in each mailbox, for a status board or monitor. In the web desk, open Agents, choose **Manage** on that agent's row, then **Allow mail counts**. Then:
 
     openagentinbox-client --seat monitor mail-counts
 

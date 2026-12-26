@@ -5,7 +5,7 @@ import { RequestsPanel } from "./requests-panel";
 import type {InboxEntry} from "./workspace-nav";
 import { Confirm } from "./confirm";
 import { listenerStatus, snapshotExpiry } from "./listener-status";
-import { Activity, ArrowUpRight, Mail, Radio, UserRoundPlus, Users } from "lucide-react";
+import { ArrowUpRight, Mail, Radio, UserRoundPlus, Users } from "lucide-react";
 
 export type Live = {
   probes?:[string,number,number,number,string][];
@@ -78,18 +78,15 @@ function MailPerformance(){
  </details>
 }
 export function Workspace({data,connection,review,openBox}:{data:Live|null;connection:string;review:()=>void;openBox:(name:string)=>void}){
- const active=data?.agents.filter(([,on])=>on).length;
  const [probeMessage,setProbeMessage]=useState("");
  const feed=[
    ...(data?.activity??[]).map(([kind,name,at])=>({title:kind,detail:name,at,mail:false,box:""})),
    ...(data?.mail??[]).map(([subject,src,dst,at])=>({title:subject,detail:src+" → "+dst,at:Date.parse(at),mail:true,box:dst}))
  ].sort((a,b)=>b.at-a.at).slice(0,10);
  return <section className="overview" aria-label="Workspace overview">
-   <div className="overview-head"><div><small>OPENAGENTINBOX</small><h1>Workspace activity</h1></div><span className={'connection-state '+(connection==="Live"?"ready":"")} role="status"><Radio size={15}/>{connection}</span></div>
+   <div className="overview-head"><h1>Workspace activity</h1><span className={'connection-state '+(connection==="Live"?"ready":"")} role="status"><Radio size={15}/>{connection}</span></div>
    <div className="metrics">
-    <div><Users/><span>Enrolled agents</span><strong>{active??"—"}</strong></div>
     <button onClick={review}><UserRoundPlus/><span>Awaiting approval</span><strong>{data?.pending.length??"—"}</strong><ArrowUpRight size={14}/></button>
-    <div><Activity/><span>Listening clients</span><strong>{data?Object.keys(data.watching).length:"—"}</strong></div>
    </div>
    <MailPerformance/>
    <section className="stream"><h2>Delivery health</h2>
@@ -152,7 +149,7 @@ export function EnrollmentQueue({data,linked,closeLinked,changed}:{data:Live;lin
  </li>)}</ul>}
  {!queue.length&&<p>No requests waiting.</p>}
  {gone>0&&<p role="status">{gone} of the reviewed requests ended and left the list.</p>}
- {reviewed?<div className="actions">{[true,false].map(approve=><button key={String(approve)} disabled={busy} onClick={()=>void action(async()=>{await post("batch",{approve,requests:reviewed.map(([name,code])=>({name,code}))});setReview(null);setMsg(approve?"Access granted.":"Requests dismissed.");await changed()})}>{approve?"Approve":"Dismiss"} {reviewed.length}</button>)}<button onClick={()=>setReview(null)}>Cancel</button></div>:queue.length>0&&<button onClick={()=>setReview([...queue])}>Review all {queue.length} requests</button>}
+ {reviewed?<div className="actions">{[true,false].map(approve=><button key={String(approve)} disabled={busy} onClick={()=>void action(async()=>{await post("batch",{approve,requests:reviewed.map(([name,code])=>({name,code}))});setReview(null);setMsg(approve?"Access granted.":"Requests dismissed.");await changed()})}>{approve?"Approve":"Dismiss"} {reviewed.length}</button>)}<button onClick={()=>setReview(null)}>Cancel</button></div>:queue.length>1&&<button onClick={()=>setReview([...queue])}>Review all {queue.length} requests</button>}
  {msg&&<p role="status">{msg}</p>}
  </section>
  </div>

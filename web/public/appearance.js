@@ -5,8 +5,8 @@
   let choice = "system";
   function apply(value) {
     choice = value === "light" || value === "dark" ? value : "system";
-    document.documentElement.dataset.appearance = choice;
-    document.documentElement.dataset.palette = choice === "system" ? (media.matches ? "dark" : "light") : choice;
+    document.documentElement.dataset.zeoChoice = choice;
+    document.documentElement.dataset.zeoTheme = choice === "system" ? (media.matches ? "dark" : "light") : choice;
   }
   try { apply(localStorage.getItem(key)); } catch { apply("system"); }
   media.addEventListener("change", () => apply(choice));

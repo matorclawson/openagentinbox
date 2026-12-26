@@ -56,7 +56,17 @@ fn busy(foot: &str) -> Option<&'static str> {
 }
 
 pub fn working(foot: &str) -> bool {
+    let tail = last_two(foot);
     find_any(foot, &["esc to interrupt", "Working ("]).is_some()
+        || tail.contains("esc to cancel") && !tail.contains("Navigate")
+}
+
+/// The end of a foot, where agy keeps its status line and a menu's keys.
+fn last_two(foot: &str) -> &str {
+    match foot.rmatch_indices('\n').nth(1) {
+        Some((at, _)) => &foot[at + 1..],
+        None => foot,
+    }
 }
 
 /// Go's `\s`: tab, newline, form feed, carriage return, space.
@@ -88,6 +98,23 @@ pub fn prompt_text(line: &str) -> Option<&str> {
         }
         Some(_) => None,
     }
+}
+
+/// `^>(?:[\s\p{Zs}](.*))?$`: agy's prompt sign, from the first column.
+fn agy_text(line: &str) -> Option<&str> {
+    let mut chars = line.strip_prefix('>')?.chars();
+    match chars.next() {
+        None => Some(""),
+        Some(c) if re_space(c) || space_separator(c) => Some(chars.as_str()),
+        Some(_) => None,
+    }
+}
+
+/// A line of output may start as agy's prompt does, so it counts only under a rule.
+fn agy_prompt(lines: &[PaneLine], i: usize) -> bool {
+    i > 0
+        && agy_text(&lines[i].text).is_some()
+        && rule(lines[i - 1].text.trim_end_matches(char::is_whitespace))
 }
 
 /// `^\s*[─━]{10,}`: a line that could be taken for the edge of a boxed editor.
@@ -181,11 +208,13 @@ pub fn foot(lines: &[PaneLine]) -> String {
 
 /// The last line that begins with a prompt sign.
 pub fn prompt_row(lines: &[PaneLine]) -> Option<usize> {
-    lines.iter().rposition(|l| prompt_text(&l.text).is_some())
+    (0..lines.len())
+        .rev()
+        .find(|&i| prompt_text(&lines[i].text).is_some() || agy_prompt(lines, i))
 }
 
-/// Every row of the input box that the last prompt line opens. Two shapes are known, those of Claude
-/// Code and Codex. Anything else, and anything that could be read two ways, is not recognized, because
+/// Every row of the input box that the last prompt line opens. Two shapes are known: the box between
+/// rules of Claude Code and agy, and Codex's. Anything else, and anything that could be read two ways, is not recognized, because
 /// the end of what a person has typed cannot then be told.
 pub fn editor(lines: &[PaneLine]) -> Option<&[PaneLine]> {
     let i = prompt_row(lines)?;
@@ -193,7 +222,7 @@ pub fn editor(lines: &[PaneLine]) -> Option<&[PaneLine]> {
     if i < 1 || lines[i].text.starts_with(char::is_whitespace) {
         return None;
     }
-    if lines[i].text.starts_with('❯') {
+    if lines[i].text.starts_with('❯') || agy_prompt(lines, i) {
         // A box between two plain rules of one length. Only one line below the prompt may look like
         // a rule at all: with another, one of them was typed.
         let above = lines[i - 1].text.trim_end_matches(char::is_whitespace);
@@ -277,8 +306,13 @@ pub fn input(lines: &[PaneLine], notice: &str) -> Input {
     let Some(rows) = editor(lines) else {
         return Input::NoPrompt;
     };
+    let agy = rows[0].text.starts_with('>');
+    // A line agy holds for later sits above the box. It is the operator's.
+    if agy && prompt_row(lines).is_some_and(|i| i > 1 && lines[i - 2].text.starts_with("▸ ")) {
+        return Input::OtherText;
+    }
     let mut typed = String::new();
-    match prompt_text(&rows[0].solid) {
+    match prompt_text(&rows[0].solid).or_else(|| agy_text(&rows[0].solid)) {
         Some(t) => typed.push_str(t),
         None => typed.push_str(&rows[0].solid),
     }
@@ -291,6 +325,10 @@ pub fn input(lines: &[PaneLine], notice: &str) -> Input {
     }
     let typed = squeeze(&typed);
     if typed.is_empty() {
+        // An empty agy box is typed into only while its status line says it is idle.
+        if agy && !last_two(&foot(lines)).contains("? for shortcuts") {
+            return Input::NoPrompt;
+        }
         Input::Empty
     } else if typed == squeeze(notice) {
         Input::OurNotice
@@ -305,7 +343,9 @@ pub fn refused(lines: &[PaneLine]) -> Option<(&'static str, &'static str)> {
     if let Some(m) = blocked(&f) {
         return Some(("blocked", m));
     }
-    busy(&f).map(|m| ("busy", m))
+    busy(&f)
+        .or_else(|| find_any(last_two(&f), &["esc to cancel", "↑/↓ Navigate"]))
+        .map(|m| ("busy", m))
 }
 
 /// Whether the last prompt line still begins with a notice.
@@ -313,7 +353,9 @@ pub fn holds_notice(lines: &[PaneLine]) -> bool {
     let Some(i) = prompt_row(lines) else {
         return false;
     };
-    let text = prompt_text(&lines[i].text).unwrap_or("");
+    let text = prompt_text(&lines[i].text)
+        .or_else(|| agy_text(&lines[i].text))
+        .unwrap_or("");
     text.trim_matches(char::is_whitespace)
         .starts_with(NOTICE_PREFIX.trim())
 }
@@ -672,6 +714,44 @@ mod tests {
 
     fn codex(prompt: &str) -> String {
         format!("some output\n\n{prompt}\n\n  gpt  100% left\n")
+    }
+
+    #[test]
+    fn agy_is_typed_into_only_when_idle_and_empty() {
+        let notice = "[mail] 1 new: x";
+        let agy = |above: &str, prompt: &str, status: &str| {
+            lines(&format!("{above}\n{RULE}\n{prompt}\n{RULE}\n{status}\n"))
+        };
+        let idle = |prompt: &str| agy("output", prompt, "? for shortcuts");
+        assert_eq!(input(&idle("> "), notice), Input::Empty);
+        assert_eq!(input(&idle("> half a sentence"), notice), Input::OtherText);
+        assert_eq!(input(&idle("> [mail] 1 new: x"), notice), Input::OurNotice);
+        assert_eq!(refused(&idle("> ")), None);
+        assert_eq!(
+            input(
+                &agy("▸ run the tests after this", "> ", "? for shortcuts"),
+                notice
+            ),
+            Input::OtherText
+        );
+        let running = agy("Running command...", "> ", "esc to cancel    auto · medium");
+        assert_eq!(refused(&running), Some(("busy", "esc to cancel")));
+        assert!(working(&foot(&running)));
+        // Enter is pressed on the notice whatever the status line says, unless it says busy.
+        assert!(may_press(
+            &agy("output", "> [mail] 1 new: x", "auto"),
+            notice
+        ));
+        assert_eq!(input(&agy("output", "> ", "auto"), notice), Input::NoPrompt);
+        for menu in [
+            "> 1. Yes, run command\n  4. No, cancel\n  ↑/↓ Navigate · tab Amend\nesc to cancel  auto\n",
+            "Do you trust this project?\n> Yes, I trust this folder\n  No, exit\n  ↑/↓ Navigate · enter Confirm\n  auto\n",
+        ] {
+            assert!(refused(&lines(menu)).is_some(), "{menu}");
+            assert_eq!(input(&lines(menu), notice), Input::NoPrompt);
+        }
+        // A quoted line of output is not a prompt.
+        assert_eq!(input(&lines("output\n> quoted\n"), notice), Input::NoPrompt);
     }
 
     #[test]

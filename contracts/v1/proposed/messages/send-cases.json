@@ -1,0 +1,87 @@
+[
+  {
+    "name": "ordinary send with to",
+    "valid": true,
+    "value": {
+      "subject": "s",
+      "key": "00000000-0000-4000-8000-000000000001",
+      "to": "research",
+      "body": "b"
+    }
+  },
+  {
+    "name": "ordinary send with recipients only",
+    "valid": true,
+    "value": {
+      "subject": "s",
+      "key": "00000000-0000-4000-8000-000000000001",
+      "recipients": [
+        "research",
+        "review"
+      ],
+      "body": "b"
+    }
+  },
+  {
+    "name": "structured send",
+    "valid": true,
+    "value": {
+      "subject": "s",
+      "key": "00000000-0000-4000-8000-000000000001",
+      "to": "ledger-export",
+      "structured": {}
+    }
+  },
+  {
+    "name": "structured send with recipients only",
+    "valid": true,
+    "value": {
+      "subject": "s",
+      "key": "00000000-0000-4000-8000-000000000001",
+      "recipients": [
+        "ledger-export"
+      ],
+      "structured": {}
+    }
+  },
+  {
+    "name": "body and structured",
+    "valid": false,
+    "value": {
+      "subject": "s",
+      "key": "00000000-0000-4000-8000-000000000001",
+      "to": "research",
+      "body": "b",
+      "structured": {}
+    }
+  },
+  {
+    "name": "neither body nor structured",
+    "valid": false,
+    "value": {
+      "subject": "s",
+      "key": "00000000-0000-4000-8000-000000000001",
+      "to": "research"
+    }
+  },
+  {
+    "name": "no key",
+    "valid": false,
+    "value": {
+      "subject": "s",
+      "to": "research",
+      "body": "b"
+    }
+  },
+  {
+    "name": "unknown field",
+    "valid": false,
+    "value": {
+      "subject": "s",
+      "key": "00000000-0000-4000-8000-000000000001",
+      "to": "research",
+      "body": "b",
+      "extra": 1
+    }
+  }
+]
