@@ -11,17 +11,33 @@ const key = createPrivateKey(readFileSync(keyPath))
 if (key.asymmetricKeyType !== 'ed25519') throw Error('The release key is not an Ed25519 key')
 
 const bytes = readFileSync(join(dir, 'MANIFEST.json'))
-const { version, commit, artifacts } = JSON.parse(bytes.toString())
+const manifest = JSON.parse(bytes.toString())
 const signature = (data) => sign(null, data, key).toString('base64') + '\n'
 
-// Check every digest before writing any signature.
-const files = new Map()
-for (const { file, sha256 } of Object.values(artifacts)) {
-  if (createHash('sha256').update(readFileSync(join(dir, file))).digest('hex') !== sha256)
-    throw Error('The manifest digest is not that of ' + file)
-  files.set(file, sha256)
+// The same rules as updater/src/manifest.rs, all checked before anything is read by a name from the manifest
+// or signed: the key holder signs only what the verifier would accept.
+const exactly = (value, names) =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) &&
+  Object.keys(value).sort().join() === [...names].sort().join()
+const matches = (value, pattern) => typeof value === 'string' && pattern.test(value)
+const refuse = (why) => { throw Error('Not signing: ' + why) }
+if (!exactly(manifest, ['schema', 'product', 'version', 'commit', 'released_at', 'artifacts'])) refuse('unexpected members')
+const { schema, product, version, commit, released_at, artifacts } = manifest
+if (schema !== 'zeo.release-manifest/v1' || product !== 'openagentinbox') refuse('not an OpenAgentInbox release manifest')
+if (!matches(version, /^\d+\.\d+\.\d+$/) || !matches(commit, /^[0-9a-f]{40}$/) ||
+    !matches(released_at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/)) refuse('version, commit or released_at is not valid')
+if (typeof artifacts !== 'object' || artifacts === null || Array.isArray(artifacts) || !Object.keys(artifacts).length)
+  refuse('no artifact')
+const installer = `openagentinbox-install-${version}.sh`
+for (const [platform, a] of Object.entries(artifacts)) {
+  if (!['linux-amd64', 'linux-arm64'].includes(platform)) refuse('unknown platform')
+  if (!exactly(a, ['file', 'sha256', 'sig_file']) || a.file !== installer || a.sig_file !== installer + '.sig')
+    refuse(platform + ' does not name ' + installer + ' and its signature')
 }
-for (const [file, sha256] of files)
-  writeFileSync(join(dir, file + '.sig'), signature(Buffer.from(`openagentinbox.release.1\n${file}\n${version}\n${commit}\n${sha256}\n`)))
+
+// Every digest before any signature.
+const actual = createHash('sha256').update(readFileSync(join(dir, installer))).digest('hex')
+if (Object.values(artifacts).some((a) => a.sha256 !== actual)) refuse('the manifest digest is not that of ' + installer)
+writeFileSync(join(dir, installer + '.sig'), signature(Buffer.from(`openagentinbox.release.1\n${installer}\n${version}\n${commit}\n${actual}\n`)))
 writeFileSync(join(dir, 'MANIFEST.json.sig'), signature(bytes))
 console.log('signed ' + version + ' at ' + commit)

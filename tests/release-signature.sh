@@ -37,4 +37,18 @@ fresh; cp "$tmp/case/MANIFEST.json.sig" "$tmp/case/openagentinbox-install-1.2.3.
 for missing in MANIFEST.json.sig openagentinbox-install-1.2.3.sh.sig openagentinbox-install-1.2.3.sh; do
   fresh; rm "$tmp/case/$missing"; refused "$missing"
 done
+# The signer refuses a manifest the verifier would refuse, and writes no signature.
+while IFS='|' read -r from to; do
+  fresh; rm "$tmp/case/"*.sig; echo untouched > "$tmp/outside"
+  sed -i.bak "s|$from|$to|g" "$tmp/case/MANIFEST.json"
+  if node "$repo/scripts/sign-release.mjs" "$tmp/case" "$tmp/release.pem" >/dev/null 2>&1; then echo "signed with $to" >&2; exit 1; fi
+  if compgen -G "$tmp/case/*.sig" >/dev/null || [[ -e $tmp/outside.sig ]]; then echo "wrote a signature with $to" >&2; exit 1; fi
+done <<'CASES'
+"file": "openagentinbox-install-1.2.3.sh"|"file": "../outside"
+"sig_file": "openagentinbox-install-1.2.3.sh.sig"|"sig_file": "../outside.sig"
+"product": "openagentinbox"|"product": "other"
+zeo.release-manifest/v1|zeo.release-manifest/v2
+"version": "1.2.3"|"version": "1.2"
+"linux-arm64"|"darwin-arm64"
+CASES
 echo 'release signature checks passed'

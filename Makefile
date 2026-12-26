@@ -193,5 +193,6 @@ verify-pomar-bridge:
 verify-updater:
 	cargo fmt --manifest-path updater/Cargo.toml --check
 	CARGO_TARGET_DIR="$(CURDIR)/build/updater" cargo clippy --manifest-path updater/Cargo.toml --locked --offline -- -D warnings
+	CARGO_TARGET_DIR="$(CURDIR)/build/updater" cargo test --manifest-path updater/Cargo.toml --locked --offline
 	CARGO_TARGET_DIR="$(CURDIR)/build/updater" cargo build --manifest-path updater/Cargo.toml --locked --offline
 	bash tests/release-signature.sh "$(CURDIR)/build/updater/debug/openagentinbox-update"

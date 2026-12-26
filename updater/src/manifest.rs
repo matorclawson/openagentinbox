@@ -45,6 +45,10 @@ fn base64(text: &str) -> Result<Vec<u8>> {
             out.push((bits >> count) as u8);
         }
     }
+    // Only the canonical spelling: the unused bits of the last character are zero.
+    if bits & ((1 << count) - 1) != 0 {
+        return Err(bad());
+    }
     Ok(out)
 }
 
@@ -184,4 +188,18 @@ pub fn verify(dir: &Path, key: &[u8]) -> Result<Release> {
         released_at: released_at.into(),
         platforms: artifacts.keys().cloned().collect(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::base64;
+
+    #[test]
+    fn base64_takes_only_the_canonical_spelling() {
+        assert_eq!(base64("AA==").unwrap(), [0]);
+        assert_eq!(base64("AAA=").unwrap(), [0, 0]);
+        for other in ["AB==", "AAB=", "A===", "AA=A", "AA"] {
+            assert!(base64(other).is_err(), "{other}");
+        }
+    }
 }
