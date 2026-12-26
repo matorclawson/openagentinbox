@@ -1,0 +1,17 @@
+[package]
+name = "openagentinbox-update"
+version = "0.15.0"
+edition = "2021"
+rust-version = "1.100"
+publish = false
+description = "Verifies a signed OpenAgentInbox release, failing closed"
+
+[dependencies]
+ring = "=0.17.14"
+serde_json = "=1.0.140"
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
