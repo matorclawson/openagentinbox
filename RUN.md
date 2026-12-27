@@ -87,6 +87,7 @@ verifies and installs.
 A release carries the updater for linux-arm64 only. Build it on tests-03/04 with `make
 updater-release`, then run `make release` with `INBOX_UPDATER_ARM64` naming that file and
 `INBOX_UPDATER_ARM64_SHA256` its digest; without them the release has none. The installers then
+run it once and, if it starts on that host (it needs glibc 2.39 or newer as built on tests-04),
 set up the units `openagentinbox-updates.service`, `openagentinbox-apply.path` and
 `openagentinbox-apply.service`. A new installation with the managed Caddy gets the two routes;
 an existing host or a custom proxy needs `/api/updates` and `/health` routed to

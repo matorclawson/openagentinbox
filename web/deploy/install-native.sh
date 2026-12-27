@@ -99,7 +99,7 @@ rollback(){
 }
 trap rollback EXIT
 if (( managed )); then
-  if [[ -x $release/openagentinbox-update ]]; then
+  if bash "$src/deploy/updater-units.sh" runs "$release/openagentinbox-update"; then
     printf '%s {\n    @updates path /api/updates /health\n    handle @updates {\n        reverse_proxy 127.0.0.1:4311\n    }\n    handle {\n        reverse_proxy 127.0.0.1:4310 {\n            header_up X-Inbox-Peer-IP {http.request.remote.host}\n        }\n    }\n}\n' "$domain" > "$tmp/site"
   else
     printf '%s {\n    reverse_proxy 127.0.0.1:4310 {\n        header_up X-Inbox-Peer-IP {http.request.remote.host}\n    }\n}\n' "$domain" > "$tmp/site"
@@ -135,7 +135,7 @@ else
 fi
 if ! bash "$src/deploy/updater-units.sh"; then
   echo 'The update service could not be set up; upgrading from Settings stays unavailable.' >&2
-elif [[ -x $release/openagentinbox-update ]]; then
+elif bash "$src/deploy/updater-units.sh" runs "$release/openagentinbox-update"; then
   if (( managed )); then : > "$cfg/updates.routed"
   else echo "Also forward https://$domain/api/updates and /health to http://127.0.0.1:4311."; fi
 fi

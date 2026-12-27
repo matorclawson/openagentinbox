@@ -300,7 +300,7 @@ if systemctl start "$service" && wait_public; then
   # The inbox is upgraded whatever happens here.
   if ! bash "$root/web/deploy/updater-units.sh"; then
     echo 'The update service could not be set up; upgrading from Settings stays unavailable.' >&2
-  elif [[ -x $base/active/openagentinbox-update && ! -e /etc/openagentinbox/updates.routed ]]; then
+  elif bash "$root/web/deploy/updater-units.sh" runs "$base/active/openagentinbox-update" && ! -e /etc/openagentinbox/updates.routed ]]; then
     echo 'To upgrade from Settings, route /api/updates and /health to 127.0.0.1:4311 in your proxy.'
   fi
   # Keep the newest three copies. Failed stores are never removed here.

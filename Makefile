@@ -204,5 +204,5 @@ verify-updater:
 # The Linux ARM64 updater that a release carries (scripts/use-updater.sh), built on tests-03/04.
 .PHONY: updater-release
 updater-release: check-go-venue
-	CARGO_TARGET_DIR="$(CURDIR)/build/updater-release" cargo build --release --manifest-path updater/Cargo.toml --locked --offline
+	RUSTFLAGS="--remap-path-prefix=$(CURDIR)=/openagentinbox" CARGO_TARGET_DIR="$(CURDIR)/build/updater-release" cargo build --release --manifest-path updater/Cargo.toml --locked --offline
 	sha256sum "$(CURDIR)/build/updater-release/release/openagentinbox-update"

@@ -2,12 +2,17 @@
 # updater-units.sh: after an installer has activated a release, install or remove the units of
 # openagentinbox-update for it. The paths can be overridden for tests only.
 set -euo pipefail
+# Whether the binary starts here at all: it may need a newer C library than this host has.
+runs(){ local said; [[ -x $1 ]] || return 1; said=$("$1" 2>&1) || true; [[ $said == *'openagentinbox-update'* && $said == *usage* ]]; }
+# `updater-units.sh runs BINARY` answers that question alone.
+if [[ ${1:-} == runs ]]; then runs "$2"; exit; fi
 base=${UPDATER_BASE:-/opt/openagentinbox}
 units=${UPDATER_UNITS:-/etc/systemd/system}
 spool=${UPDATER_SPOOL:-/var/lib/openagentinbox-update}
 owner=${UPDATER_OWNER:-openagentinbox}
 binary=$base/active/openagentinbox-update
-if [[ ! -x $binary ]]; then
+if ! runs "$binary"; then
+  [[ ! -e $binary ]] || echo "$binary does not run on this host (it needs a newer C library); upgrading from Settings stays unavailable." >&2
   # This release has no updater for this machine: leave nothing that would fail to start.
   if [[ -e $units/openagentinbox-updates.service ]]; then
     systemctl disable --now openagentinbox-updates.service openagentinbox-apply.path || true

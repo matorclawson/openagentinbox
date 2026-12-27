@@ -25,7 +25,10 @@ units(){ PATH=$tmp/bin:$PATH UPDATER_BASE=$tmp/base UPDATER_UNITS=$tmp/units UPD
 if [[ $(id -un) == "$(id -gn)" ]] || getent group "$(id -un)" >/dev/null 2>&1; then :; else
   printf '#!/usr/bin/env bash\nmkdir -p "${@: -1}"\n' > "$tmp/bin/install"; chmod +x "$tmp/bin/install"; fi
 units; [[ ! -e $tmp/units/openagentinbox-updates.service && ! -e $tmp/systemctl.log ]]
-cp "$packaged" "$tmp/base/active/openagentinbox-update"; units
+# One that cannot run here gets no units, and is reported.
+cp "$packaged" "$tmp/base/active/openagentinbox-update"
+units 2> "$tmp/err"; grep -q 'does not run on this host' "$tmp/err"; [[ -z $(ls "$tmp/units") && ! -e $tmp/systemctl.log ]]
+printf '#!/usr/bin/env bash\necho "openagentinbox-update: usage: stand-in" >&2; exit 1\n' > "$tmp/base/active/openagentinbox-update"; units
 grep -qF "ExecStart=$tmp/base/active/openagentinbox-update serve --origin \${INBOX_ORIGIN} --spool $tmp/spool" "$tmp/units/openagentinbox-updates.service"
 grep -qF "PathExists=$tmp/spool/request" "$tmp/units/openagentinbox-apply.path"
 grep -qF "ExecStart=$tmp/base/active/openagentinbox-update apply --spool $tmp/spool" "$tmp/units/openagentinbox-apply.service"
