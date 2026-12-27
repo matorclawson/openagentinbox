@@ -113,6 +113,9 @@ fn publish(spool: &std::path::Path, version: &str) -> std::io::Result<()> {
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
+    if fs::symlink_metadata(spool.join("claim")).is_ok() {
+        return Err(std::io::ErrorKind::AlreadyExists.into());
+    }
     let linked = fs::File::create(&draft)
         .and_then(|mut file| {
             file.write_all(version.as_bytes())?;
@@ -126,7 +129,9 @@ fn publish(spool: &std::path::Path, version: &str) -> std::io::Result<()> {
 fn status(service: &Service) -> Reply {
     let last = upgrade::last(&service.options);
     let attempt = upgrade::attempt(&service.options);
-    let pending = service.spool.join("request").exists();
+    let pending = ["request", "claim"]
+        .iter()
+        .any(|name| service.spool.join(name).exists());
     match upgrade::check(&service.options) {
         Ok(found) => {
             let mut body: Value = serde_json::from_str(&found).unwrap_or_default();
@@ -229,27 +234,52 @@ pub fn serve(service: Service) -> Result<()> {
 /// ask for any newer release signed with the release key, and for nothing else: not an older one, an
 /// unsigned one, another address or another path. The owner's sign-in is checked by the service.
 ///
-/// The request is claimed only once no other update or installer is running, so a busy moment does
-/// not lose it, and how it ended is recorded where the service can read it.
+/// The request is claimed by renaming it, once no other update or installer is running, and the
+/// claim stays until how it ended is recorded: another installer or an interruption does not lose
+/// it, and the next `apply` takes it up again.
 pub fn apply(mut options: Options, spool: &std::path::Path) -> Result<String> {
-    let path = spool.join("request");
+    let claim = spool.join("claim");
     let _lock = upgrade::wait_until_free(&options)?;
-    // The spool belongs to the service's user, so the file is untrusted: no link, a few bytes.
-    let read = manifest::open(&path).and_then(|file| {
-        let mut text = String::new();
-        file.take(33)
-            .read_to_string(&mut text)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-        Ok(text)
-    });
-    let removed = fs::remove_file(&path);
-    let version = read?;
-    removed.map_err(|e| format!("{}: {e}", path.display()))?;
-    if version.len() > 32 || !manifest::version(&version) {
-        return Err("the request is not a version".into());
+    if fs::symlink_metadata(&claim).is_err() {
+        let request = spool.join("request");
+        fs::rename(&request, &claim).map_err(|e| format!("{}: {e}", request.display()))?;
     }
+    // The spool belongs to the service's user, so the file is untrusted: no link, a few bytes.
+    let version = manifest::open(&claim)
+        .and_then(|file| {
+            let mut text = String::new();
+            file.take(33)
+                .read_to_string(&mut text)
+                .map_err(|e| format!("{}: {e}", claim.display()))?;
+            Ok(text)
+        })
+        .and_then(|text| {
+            if text.len() <= 32 && manifest::version(&text) {
+                Ok(text)
+            } else {
+                Err("the request is not a version".into())
+            }
+        });
+    let release = || fs::remove_file(&claim).map_err(|e| format!("{}: {e}", claim.display()));
+    let version = match version {
+        Ok(version) => version,
+        Err(why) => {
+            release()?;
+            return Err(why);
+        }
+    };
+    upgrade::attempted(&options, &version, "running", None)?;
     options.to = Some(version.clone());
-    let done = upgrade::update_locked(&options);
-    upgrade::attempted(&options, &version, done.as_ref().err())?;
+    let done = loop {
+        let done = upgrade::update_locked(&options);
+        match &done {
+            // Another installer got in first: wait it out and try again, the claim kept.
+            Err(why) if why == upgrade::INSTALLER_BUSY => upgrade::wait_for_installer(&options)?,
+            _ => break done,
+        }
+    };
+    let outcome = if done.is_ok() { "done" } else { "failed" };
+    upgrade::attempted(&options, &version, outcome, done.as_ref().err())?;
+    release()?;
     done
 }

@@ -21,6 +21,13 @@ publish(){ # version, and whether it is the latest
 set -e
 [[ \$1 == --upgrade ]]
 [[ \${FAKE:-ok} != restored ]] || exit 1
+# Another installer takes the lock after the request was claimed, once.
+if [[ \${FAKE:-ok} == contended && ! -e \$tmp/contended ]]; then
+  touch "\$tmp/contended"
+  python3 -I -c 'import fcntl,sys,time; f=open(sys.argv[1],"a"); fcntl.flock(f, fcntl.LOCK_EX); open(sys.argv[2],"w"); time.sleep(1)' "\$tmp/base/install.lock" "\$tmp/taken" </dev/null >/dev/null 2>&1 &
+  until [[ -e \$tmp/taken ]]; do sleep 0.05; done
+  exit 1
+fi
 [[ \${FAKE:-ok} != unswitched ]] || { rm -f "\$tmp/health.json"; exit 1; }
 mkdir -p "\$tmp/base/releases/r$1"; echo $1 > "\$tmp/base/releases/r$1/openagentinboxd"
 # The switch is recorded with the installer's own function, so what it writes is what is read.
@@ -213,5 +220,13 @@ for held in update.lock install.lock; do
   wait "$applying"; grep -q 'updated 1.0.0 to 1.1.0' "$tmp/applied"; wait "$holder"; rm "$tmp/held"
 done
 [[ -z $(ls "$tmp/spool") ]]
+fresh; rm -f "$tmp/contended" "$tmp/taken"; printf '1.1.0' > "$tmp/spool/request"
+out=$(FAKE=contended run apply --spool "$tmp/spool"); want 'updated 1.0.0 to 1.1.0'; [[ -e $tmp/contended && -z $(ls "$tmp/spool") ]]
+grep -q '"state":"done"' "$tmp/base/apply.json"
+# Interrupted after the claim: it is still pending, no second request is taken, and apply resumes it.
+fresh; printf '1.1.0' > "$tmp/spool/claim"
+out=$(web -b oai_session=good "$at"); want '"pending":true'
+out=$(ask good https://inbox.example '{"version":"1.1.0"}'); want ' 409'
+out=$(run apply --spool "$tmp/spool"); want 'updated 1.0.0 to 1.1.0'; [[ -z $(ls "$tmp/spool") ]]
 out=$("$update" serve --origin https://inbox.example --listen 0.0.0.0:1 2>&1) && exit 1; want 'loopback only'
 echo 'update flow checks passed'

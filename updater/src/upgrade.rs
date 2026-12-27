@@ -382,9 +382,11 @@ fn lock(options: &Options) -> Result<fs::File> {
     )
 }
 
+pub const INSTALLER_BUSY: &str = "an installer is still running";
+
 /// The installer's own lock. An installer outlives a stopped updater, and holds this while it runs.
 fn no_installer(options: &Options) -> Result<fs::File> {
-    flock(options, "install.lock", "an installer is still running")
+    flock(options, "install.lock", INSTALLER_BUSY)
 }
 
 /// The release directory that `active` names.
@@ -527,26 +529,38 @@ fn switch_back(options: &Options, state: &Value) -> Result<()> {
     Ok(())
 }
 
-/// Hold the update lock once no other update and no installer is running, waiting for both.
-pub fn wait_until_free(options: &Options) -> Result<fs::File> {
-    // Well inside the apply unit's start timeout.
+/// Try `held` until it succeeds or well inside the apply unit's start timeout.
+fn eventually<T>(held: impl Fn() -> Result<T>) -> Result<T> {
     let end = Instant::now() + Duration::from_secs(20 * 60);
     loop {
-        let free = lock(options).and_then(|held| no_installer(options).map(|_| held));
-        match free {
-            Ok(held) => return Ok(held),
+        match held() {
+            Ok(value) => return Ok(value),
             Err(why) if Instant::now() >= end => return Err(why),
             Err(_) => thread::sleep(Duration::from_millis(250)),
         }
     }
 }
 
-/// How the last request ended, for the service to show.
-pub fn attempted(options: &Options, version: &str, error: Option<&String>) -> Result<()> {
+/// Hold the update lock once no other update and no installer is running, waiting for both.
+pub fn wait_until_free(options: &Options) -> Result<fs::File> {
+    eventually(|| lock(options).and_then(|held| no_installer(options).map(|_| held)))
+}
+
+pub fn wait_for_installer(options: &Options) -> Result<()> {
+    eventually(|| no_installer(options).map(drop))
+}
+
+/// Where the last request stands, for the service to show.
+pub fn attempted(
+    options: &Options,
+    version: &str,
+    state: &str,
+    error: Option<&String>,
+) -> Result<()> {
     record(
         options,
         "apply.json",
-        &json!({"version": version, "error": error}),
+        &json!({"version": version, "state": state, "error": error}),
     )
 }
 
