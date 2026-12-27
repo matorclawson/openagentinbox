@@ -98,11 +98,22 @@ rollback(){
   exit "$rc"
 }
 trap rollback EXIT
+# BEGIN write_site
+# write_site FILE routed|plain: the managed Caddy site, with or without the updater's two routes.
+write_site(){
+  local daemon='    reverse_proxy 127.0.0.1:4310 {\n        header_up X-Inbox-Peer-IP {http.request.remote.host}\n    }\n'
+  if [[ $2 == routed ]]; then
+    printf "%s {\n    @updates path /api/updates /health\n    handle @updates {\n        reverse_proxy 127.0.0.1:4311\n    }\n    handle {\n$daemon    }\n}\n" "$domain" > "$1"
+  else
+    printf "%s {\n$daemon}\n" "$domain" > "$1"
+  fi
+}
+# END write_site
 if (( managed )); then
   if bash "$src/deploy/updater-units.sh" runs "$release/openagentinbox-update"; then
-    printf '%s {\n    @updates path /api/updates /health\n    handle @updates {\n        reverse_proxy 127.0.0.1:4311\n    }\n    handle {\n        reverse_proxy 127.0.0.1:4310 {\n            header_up X-Inbox-Peer-IP {http.request.remote.host}\n        }\n    }\n}\n' "$domain" > "$tmp/site"
+    write_site "$tmp/site" routed
   else
-    printf '%s {\n    reverse_proxy 127.0.0.1:4310 {\n        header_up X-Inbox-Peer-IP {http.request.remote.host}\n    }\n}\n' "$domain" > "$tmp/site"
+    write_site "$tmp/site" plain
   fi
   publish "$tmp/site" "$site"
   if ! grep -Fxq "import $site" "$caddyfile"; then
@@ -133,12 +144,20 @@ if (( managed )); then
 else
   echo "Forward https://$domain to http://127.0.0.1:4310 through your existing proxy."
 fi
+# BEGIN updater_setup
 if ! bash "$src/deploy/updater-units.sh"; then
   echo 'The update service could not be set up; upgrading from Settings stays unavailable.' >&2
+  # Do not leave routes to a service that is not there.
+  if (( managed )); then
+    write_site "$tmp/site" plain
+    publish "$tmp/site" "$site"
+    systemctl reload-or-restart caddy.service
+  fi
 elif bash "$src/deploy/updater-units.sh" runs "$release/openagentinbox-update"; then
   if (( managed )); then : > "$cfg/updates.routed"
   else echo "Also forward https://$domain/api/updates and /health to http://127.0.0.1:4311."; fi
 fi
+# END updater_setup
 if [[ -n $deployment_id ]]; then printf '%s\n' "$deployment_id" > "$release/deployment.id"; fi
 echo "Service ready on loopback. Open https://$domain after DNS and TLS are ready."
 echo "For first-time setup: sudo cat $state/setup-code"

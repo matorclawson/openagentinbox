@@ -67,6 +67,8 @@ Description=Apply a requested OpenAgentInbox upgrade
 Type=oneshot
 ExecStart=$binary apply --spool $spool
 TimeoutStartSec=30min
+# A claim left behind starts this again: not sooner than a minute after a failure.
+ExecStopPost=/bin/sh -c '[ "\$\$SERVICE_RESULT" = success ] || sleep 60'
 UNIT
 systemctl daemon-reload
 systemctl enable openagentinbox-updates.service openagentinbox-apply.path
