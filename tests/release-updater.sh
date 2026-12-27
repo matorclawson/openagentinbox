@@ -19,7 +19,7 @@ ln -s "$tmp/arm" "$tmp/link"; refused "$tmp/link" "$(sum "$tmp/arm")" 'not a reg
 take "$tmp/arm" "$(sum "$tmp/arm")" >/dev/null; cmp "$tmp/arm" "$packaged"; [[ -x $packaged ]]
 
 mkdir -p "$tmp/bin" "$tmp/units" "$tmp/base/active"
-printf '#!/usr/bin/env bash\necho "$*" >> "%s"\n' "$tmp/systemctl.log" > "$tmp/bin/systemctl"; chmod +x "$tmp/bin/systemctl"
+printf '#!/usr/bin/env bash\necho "$*" >> "%s"\n[[ ! -e %s ]]\n' "$tmp/systemctl.log" "$tmp/broken" > "$tmp/bin/systemctl"; chmod +x "$tmp/bin/systemctl"
 units(){ PATH=$tmp/bin:$PATH UPDATER_BASE=$tmp/base UPDATER_UNITS=$tmp/units UPDATER_SPOOL=$tmp/spool UPDATER_OWNER=$(id -un) bash "$repo/web/deploy/updater-units.sh"; }
 # `install -g` wants a group named like the service's account.
 if [[ $(id -un) == "$(id -gn)" ]] || getent group "$(id -un)" >/dev/null 2>&1; then :; else
@@ -48,13 +48,21 @@ setup(){ # installer, account for the units, extra assignments
    set -euo pipefail; base=$tmp/base release=$tmp/base/active root=$repo src=$repo/web domain=inbox.example cfg=$tmp managed=$3 site=$tmp/published deployment_id=the-deployment
    publish(){ cp "$1" "$2"; }
    eval "$(block install-native.sh write_site)"
-   eval "$(block "$1" updater_setup)") 2>&1
+   eval "$(block "$1" updater_setup)"
+   if [[ $1 == upgrade-native.sh ]]; then ${4:-updater_setup}; fi) 2>&1
 }
 export UPDATER_ROUTED=$tmp/updates.routed
 out=$(setup upgrade-native.sh "$(id -un)" 0); grep -q 'route /api/updates and /health' <<<"$out"
 if grep -q 'command not found' <<<"$out"; then echo "$out" >&2; exit 1; fi
 : > "$UPDATER_ROUTED"; out=$(setup upgrade-native.sh "$(id -un)" 0)
 if grep -qE 'route /api/updates|command not found' <<<"$out"; then echo "hinted on a routed host: $out" >&2; exit 1; fi
+# Setup that failed is retried by the same installer once its release is already serving.
+serving(){ version=9.9.9 old='{"version":"9.9.9"}'; eval "$(block upgrade-native.sh already_serving)"; echo 'went on to upgrade'; }
+rm -f "$tmp/units"/*; : > "$tmp/broken"; out=$(setup upgrade-native.sh "$(id -un)" 0 serving)
+grep -q 'could not be set up' <<<"$out"
+rm "$tmp/broken"; : > "$tmp/systemctl.log"; out=$(setup upgrade-native.sh "$(id -un)" 0 serving)
+grep -q '9.9.9 is already serving' <<<"$out"; grep -q '^start openagentinbox-apply.path' "$tmp/systemctl.log"
+if grep -qE 'could not be set up|went on to upgrade|command not found' <<<"$out"; then echo "$out" >&2; exit 1; fi
 # A new installation: routes, the marker and the deployment record only once the updater answers.
 printf '#!/usr/bin/env bash\n[[ ! -e %s/deaf ]]\n' "$tmp" > "$tmp/bin/curl"; printf '#!/usr/bin/env bash\nexit 0\n' > "$tmp/bin/sleep"
 chmod +x "$tmp/bin/curl" "$tmp/bin/sleep"
