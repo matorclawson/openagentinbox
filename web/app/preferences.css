@@ -19,7 +19,7 @@
 .installation h2,.installation>div{display:flex;align-items:center;gap:8px}
 .installation>div{justify-content:space-between;border-top:1px solid var(--color-border);margin-top:16px;padding-top:16px}
 .installation output{font:500 .9rem var(--code)}.installation button{margin-top:12px}
-.installation-actions{display:flex;flex-wrap:wrap;gap:8px}.installation [role=status] p{margin:16px 0 0}
+.installation-actions{display:flex;flex-wrap:wrap;gap:8px}.installation [role=status] p{margin:16px 0 0}.installation>div[role=status]{display:block}
 @media(max-width:450px){.byline .message-meta{margin-left:0;width:100%}.byline .message-meta time{margin-left:0}.sender-stamp{width:29px;height:29px}.theme-choices{gap:5px}.theme-choices label{padding:8px}}
 
 .mail-tools{padding:16px clamp(12px,2vw,24px) 12px;border-bottom:1px solid var(--line);display:grid;gap:12px}
