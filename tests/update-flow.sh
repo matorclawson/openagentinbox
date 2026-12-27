@@ -111,6 +111,13 @@ fresh
 out=$("$shipped" check --key "$tmp/release.pub" --releases "file://$tmp/www" 2>&1) && exit 1; want 'over https only'
 out=$("$shipped" update --key "$tmp/release.pub" --base "$tmp/base" --db "$tmp/console.sqlite" --health "file://$tmp/health.json" --releases https://example.invalid 2>&1) && exit 1
 out=$("$shipped" check --key "$tmp/release.pub" --releases "http://127.0.0.1:1" 2>&1) && exit 1; want 'over https only'
+# A file larger than its limit is refused however it is served.
+fresh; cp -R "$tmp/www" "$tmp/www.keep"; head -c 70000 /dev/zero >> "$tmp/www/latest/download/MANIFEST.json"
+out=$(run check 2>&1) && exit 1; grep -qE 'larger than|Maximum file size|Exceeded' <<<"$out" || { echo "no size refusal: $out" >&2; exit 1; }
+rm -rf "$tmp/www"; mv "$tmp/www.keep" "$tmp/www"
+# The limit holds when curl is not told the length and so does not apply its own.
+mkdir "$tmp/flood"; printf '#!/usr/bin/env bash\nhead -c 200000 /dev/zero\n' > "$tmp/flood/curl"; chmod +x "$tmp/flood/curl"
+out=$(PATH=$tmp/flood:$PATH run check 2>&1) && exit 1; want 'larger than 65536 bytes'
 # It failed after the public port: the program is switched back and what was written stays.
 fresh; out=$(FAKE=public run update 2>&1) && exit 1; want 'switched back to 1.0.0 and kept the store'; serving 1.0.0; [[ $(mail) == 1 ]]
 # With a changed schema nothing is switched, by itself or by hand.

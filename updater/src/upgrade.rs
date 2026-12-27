@@ -8,12 +8,13 @@ use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Value};
 use std::{
     fs,
+    io::{Read, Write},
     os::{
         fd::AsRawFd,
-        unix::fs::{DirBuilderExt, PermissionsExt},
+        unix::fs::{DirBuilderExt, MetadataExt},
     },
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -74,14 +75,18 @@ impl Drop for Staging {
 
 fn key(options: &Options) -> Result<Vec<u8>> {
     let path = Path::new(&options.key);
-    let mode = fs::metadata(path)
-        .map_err(fail(path.display()))?
-        .permissions()
-        .mode();
-    if mode & 0o022 != 0 {
+    let file = manifest::open(path)?;
+    let meta = file.metadata().map_err(fail(path.display()))?;
+    // SAFETY: geteuid has no arguments and cannot fail.
+    let user = unsafe { libc::geteuid() };
+    if meta.mode() & 0o022 != 0 || (meta.uid() != 0 && meta.uid() != user) {
         return Err(format!("{}: others can write the release key", options.key));
     }
-    manifest::public_key(&manifest::read_text(path)?)
+    let mut pem = String::new();
+    file.take(4096)
+        .read_to_string(&mut pem)
+        .map_err(fail(path.display()))?;
+    manifest::public_key(&pem)
 }
 
 /// The programs this command runs, by fixed path, with an environment of its own: it runs as root,
@@ -146,17 +151,36 @@ fn curl(
     if matches!(endpoint, Endpoint::Release) {
         command.args(["--location", "--proto-redir", protocol]);
     }
-    command.args(["--proto", protocol, "--max-time", &seconds.to_string()]);
+    command.args(["--max-redirs", "5", "--proto", protocol]);
+    command.args(["--max-time", &seconds.to_string()]);
     command.args(["--max-filesize", &limit.to_string()]);
-    if let Some(path) = output {
-        command.arg("--output").arg(path);
+    command.arg("--").arg(address);
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = command.spawn().map_err(fail("curl"))?;
+    // curl's own limit goes by the declared length, which a server need not send.
+    let mut body = child
+        .stdout
+        .take()
+        .ok_or("curl: no output")?
+        .take(limit + 1);
+    let mut kept = Vec::new();
+    let written = match output {
+        Some(path) => {
+            fs::File::create(path).and_then(|mut file| std::io::copy(&mut body, &mut file))
+        }
+        None => std::io::copy(&mut body, &mut kept),
+    };
+    drop(body);
+    let out = child.wait_with_output().map_err(fail("curl"))?;
+    if written.as_ref().is_ok_and(|n| *n > limit) {
+        return Err(format!("{address}: larger than {limit} bytes"));
     }
-    let out = command.arg(address).output().map_err(fail("curl"))?;
+    written.map_err(fail("curl"))?;
     if !out.status.success() {
         let why = String::from_utf8_lossy(&out.stderr);
         return Err(format!("could not fetch {address}: {}", why.trim()));
     }
-    Ok(out.stdout)
+    Ok(kept)
 }
 
 fn running(options: &Options) -> Result<String> {
@@ -234,6 +258,23 @@ pub fn check(options: &Options) -> Result<String> {
     .to_string())
 }
 
+/// As root, reading a stopped store can leave side files the service's own user cannot open.
+fn give_back(db: &Path) -> Result<()> {
+    let owner = fs::metadata(db).map_err(fail(db.display()))?;
+    for suffix in ["-wal", "-shm"] {
+        let mut name = db.as_os_str().to_owned();
+        name.push(suffix);
+        let side = PathBuf::from(name);
+        match std::os::unix::fs::lchown(&side, Some(owner.uid()), Some(owner.gid())) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(format!("{}: {e}", side.display()))
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// Every table, index and trigger, and `user_version`: what an older program would find.
 fn schema(db: &Path) -> Result<String> {
     let read = || -> rusqlite::Result<String> {
@@ -303,7 +344,12 @@ fn active(options: &Options) -> Result<PathBuf> {
 fn record(options: &Options, state: &Value) -> Result<()> {
     let path = options.base.join("update-state.json");
     let next = options.base.join("update-state.json.next");
-    fs::write(&next, format!("{state}\n")).map_err(fail(next.display()))?;
+    fs::File::create(&next)
+        .and_then(|mut file| {
+            file.write_all(format!("{state}\n").as_bytes())?;
+            file.sync_all()
+        })
+        .map_err(fail(next.display()))?;
     fs::rename(&next, &path).map_err(fail(path.display()))
 }
 
@@ -363,7 +409,10 @@ fn switch_back(options: &Options, state: &Value) -> Result<()> {
         return Err("the active release is not the one this update record activated".into());
     }
     let releases = fs::canonicalize(options.base.join("releases")).map_err(fail("releases"))?;
-    if previous.parent() != Some(&releases) || !previous.join("openagentinboxd").is_file() {
+    if fs::canonicalize(&previous).ok().as_ref() != Some(&previous)
+        || previous.parent() != Some(&releases)
+        || !previous.join("openagentinboxd").is_file()
+    {
         return Err(format!("the {from} release is no longer there"));
     }
     let expected = text("schema")?;
@@ -371,7 +420,7 @@ fn switch_back(options: &Options, state: &Value) -> Result<()> {
     stop(CHECK_UNIT)?;
     stop(&options.service)?;
     // With no writer left, what is read here is what the previous release will find.
-    let found = schema(&options.db);
+    let found = schema(&options.db).and_then(|found| give_back(&options.db).map(|()| found));
     if found.as_deref() != Ok(expected) {
         if was_active {
             systemctl(&["start", &options.service])?;
@@ -385,7 +434,10 @@ fn switch_back(options: &Options, state: &Value) -> Result<()> {
         .base
         .join(format!("active.next.{}", std::process::id()));
     std::os::unix::fs::symlink(&previous, &next).map_err(fail(next.display()))?;
-    fs::rename(&next, options.base.join("active")).map_err(fail("active"))?;
+    if let Err(e) = fs::rename(&next, options.base.join("active")) {
+        let _ = fs::remove_file(&next);
+        return Err(format!("active: {e}"));
+    }
     if !systemctl(&["start", &options.service])?.status.success() || !serves(options, from) {
         return Err(format!("switched to {from}, but it is not serving"));
     }

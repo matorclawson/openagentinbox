@@ -127,7 +127,7 @@ fn instant(value: &str) -> bool {
 
 /// A regular file, not a link to one, opened for reading. The open follows no link and does not wait
 /// on a pipe, and the type is that of what was opened, so nothing can be swapped in between.
-fn open(path: &Path) -> Result<fs::File> {
+pub fn open(path: &Path) -> Result<fs::File> {
     let fail = |e: std::io::Error| format!("{}: {e}", path.display());
     let irregular = || format!("{}: not a regular file", path.display());
     let file = fs::OpenOptions::new()
