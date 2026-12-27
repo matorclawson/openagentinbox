@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.16.0] - unreleased
+
+### Added
+- Settings shows the installed release, offers a newer one and follows the upgrade, on a server that has the update service and the release key.
+- Releases carry a signed manifest. `openagentinbox-update` checks, verifies, installs and rolls back a signed release.
+- The installers set up the update service on Linux ARM64 hosts with glibc 2.39 or newer. An existing host, or one with its own proxy, has to route `/api/updates` and `/health` to it.
+- A connector that carries OpenAgentInbox mail to Pomar, in `connectors/pomar`.
+
+### Changed
+- On a phone, the buttons in each Agents row stack as one column.
+- Mail setup no longer asks to activate a domain that is already active.
+
+### Upgrading
+- The upgrade accepts a running 0.15.0 as well as the earlier versions. The store does not change.
+- Upgrading from Settings needs the release public key in `/etc/openagentinbox/release-trust.pub`. The installer does not put it there.
+
 ## [0.15.0] - 2026-12-26
 
 ### Added
