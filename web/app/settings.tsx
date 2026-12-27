@@ -1,5 +1,6 @@
-import {useEffect,useState,type MouseEvent} from "react";
+import {useCallback,useEffect,useRef,useState,type MouseEvent} from "react";
 import {MailSetup} from "./mail-setup";
+import {follow as followed,parse,releaseDate,shortCommit,updater,upgrade,type Updater} from "./updates";
 import {Monitor,Sun,Moon,Server} from "lucide-react";
 
 const choices=[["system","System",Monitor],["light","Light",Sun],["dark","Dark",Moon]] as const;
@@ -21,25 +22,113 @@ function Appearance(){
     </fieldset></div>;
 }
 
+async function ask(path:string, init?:RequestInit){
+  try {
+    const res=await fetch(path,{cache:"no-store",signal:AbortSignal.timeout(90000),...init});
+    return {status:res.status, body:await res.text()};
+  } catch { return {status:0, body:""}; }
+}
+const health=async()=>{
+  const res=await ask("/api/health");
+  const data=parse(res.body);
+  return res.status===200 && data.product==="openagentinbox" && typeof data.version==="string" ? data.version : "";
+};
+
 function Updates(){
-  const [version,setVersion]=useState("");
-  const [attempt,retry]=useState(0);
-  const [failed,fail]=useState(false);
+  const [version,setVersion]=useState<string|null>(null);
+  const [built,setBuilt]=useState({version:"",commit:"",releasedAt:""});
+  const [state,setState]=useState<Updater|null>(null);
+  const [checking,setChecking]=useState(false);
+  const [asking,setAsking]=useState(false);
+  // null: no upgrade is being followed. "": one is, but its version is not known yet.
+  const [target,setTarget]=useState<string|null>(null);
+  const [refusal,setRefusal]=useState("");
+  // Only the latest check or request may write what it found.
+  const turn=useRef(0);
+
+  const check=useCallback(async()=>{
+    const mine=++turn.current;
+    setChecking(true); setRefusal(""); setTarget(null);
+    const installed=await health();
+    const res=await ask("/api/updates");
+    if(mine!==turn.current)return;
+    const next=updater(res.status,res.body);
+    setVersion(installed); setState(next);
+    // An upgrade asked for before this page was opened is followed too.
+    if(next.kind==="answer" && next.pending)setTarget(followed("",next));
+    setChecking(false);
+  },[]);
+  useEffect(()=>{void check(); return ()=>{turn.current++}},[check]);
+
+  const progress=target===null ? null : upgrade(target,version??"",state??{kind:"unreachable"});
+  const running=progress?.step==="working";
+  // One poll at a time, so that an older answer never lands on a newer one.
   useEffect(()=>{
-    const abort=new AbortController();
-    fail(false);setVersion("");
-    fetch("/api/health",{cache:"no-store",signal:abort.signal})
-      .then(async res=>{
-        if(!res.ok)throw Error();
-        const data=await res.json();
-        if(data.product!=="openagentinbox" || typeof data.version!=="string" || !data.version)throw Error();
-        if(!abort.signal.aborted)setVersion(data.version);
-      }).catch(()=>{if(!abort.signal.aborted)fail(true)});
-    return ()=>abort.abort();
-  },[attempt]);
+    if(!running)return;
+    let live=true, timer=0;
+    const poll=async()=>{
+      const installed=await health();
+      const res=await ask("/api/updates");
+      if(!live)return;
+      const next=updater(res.status,res.body);
+      setVersion(installed); setState(next);
+      setTarget(t=>t===null ? null : followed(t,next));
+      timer=window.setTimeout(poll,3000);
+    };
+    timer=window.setTimeout(poll,3000);
+    return ()=>{live=false; clearTimeout(timer)};
+  },[running]);
+
+  // /health carries the commit and date of what is installed; a server without the updater has none.
+  // The updater records them after the new release answers, so they are read again when it ends.
+  useEffect(()=>{
+    if(!version)return;
+    let live=true;
+    void ask("/health").then(res=>{
+      const about=parse(res.body);
+      if(live && about.version===version)setBuilt({version,
+        commit:typeof about.commit==="string" ? about.commit : "",
+        releasedAt:typeof about.released_at==="string" ? about.released_at : ""});
+    });
+    return ()=>{live=false};
+  },[version,running,checking]);
+
+  async function start(next:string){
+    const mine=++turn.current;
+    setAsking(true); setRefusal("");
+    const res=await ask("/api/updates",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({version:next})});
+    if(mine!==turn.current)return;
+    setAsking(false);
+    if(res.status===202 || res.status===409){
+      // A conflict says only that something else was asked for: its version is learned by following.
+      setTarget(res.status===202 ? next : "");
+      if(res.status===409)setRefusal("Another upgrade was already requested.");
+      setState(s=>s?.kind==="answer" ? {...s,pending:true} : s);
+    }
+    else setRefusal(res.status===401 ? "Sign in again to upgrade." : "The upgrade could not be requested. Try again.");
+  }
+
+  const offer=state?.kind==="answer" ? state.offer : null;
+  const about=built.version===version ? built : {commit:"",releasedAt:""};
   return <div className="card installation"><h2><Server size={18}/>Installation</h2>
-      <div><span>Installed server version</span><output aria-live="polite">{version || (failed?"Unavailable":"Checking…")}</output></div>
-      {failed && <button onClick={()=>retry(n=>n+1)}>Check again</button>}
+      <div><span>Installed server version</span><output aria-live="polite">{version===null ? "Checking…" : version || "Unavailable"}</output></div>
+      {shortCommit(about.commit) && <div><span>Commit</span><output>{shortCommit(about.commit)}</output></div>}
+      {releaseDate(about.releasedAt) && <div><span>Released</span><output>{releaseDate(about.releasedAt)}</output></div>}
+      {offer && <div><span>Latest release</span><output>{offer.latest}{releaseDate(offer.releasedAt) && " · "+releaseDate(offer.releasedAt)}</output></div>}
+      {state?.kind==="absent" && <p>Upgrading from here is not set up on this server.</p>}
+      <div role="status">
+        {progress?.step==="working" ? <p>{state?.kind==="unreachable" || !version ? "Restarting. Reconnecting…" : target ? "Upgrading to "+target+"…" : "An upgrade is in progress…"}</p>
+          : progress?.step==="done" ? <p>Upgraded to {target}. <button onClick={()=>location.reload()}>Reload</button></p>
+          : progress?.step==="failed" ? <p>{progress.why}</p>
+          : state?.kind==="unreachable" ? <p>The update service is not answering.</p>
+          : state?.kind==="answer" && !offer ? <p>{state.problem}</p>
+          : offer && !offer.available ? <p>You have the latest release.</p> : null}
+        {refusal && <p>{refusal}</p>}
+      </div>
+      {state?.kind!=="absent" && <p className="installation-actions">
+        <button onClick={()=>void check()} disabled={checking || asking}>{checking ? "Checking…" : "Check for updates"}</button>
+        {offer?.available && !running && progress?.step!=="done" && <button onClick={()=>void start(offer.latest)} disabled={checking || asking}>Upgrade to {offer.latest}</button>}
+      </p>}
     </div>;
 }
 
