@@ -110,11 +110,8 @@ write_site(){
 }
 # END write_site
 if (( managed )); then
-  if bash "$src/deploy/updater-units.sh" runs "$release/openagentinbox-update"; then
-    write_site "$tmp/site" routed
-  else
-    write_site "$tmp/site" plain
-  fi
+  # The updater's routes are added below, once it answers.
+  write_site "$tmp/site" plain
   publish "$tmp/site" "$site"
   if ! grep -Fxq "import $site" "$caddyfile"; then
     # A permanent copy also makes the single import easy to undo by hand.
@@ -145,19 +142,45 @@ else
   echo "Forward https://$domain to http://127.0.0.1:4310 through your existing proxy."
 fi
 # BEGIN updater_setup
-if ! bash "$src/deploy/updater-units.sh"; then
-  echo 'The update service could not be set up; upgrading from Settings stays unavailable.' >&2
-  # Do not leave routes to a service that is not there.
-  if (( managed )); then
-    write_site "$tmp/site" plain
-    publish "$tmp/site" "$site"
-    systemctl reload-or-restart caddy.service
+updater_answers(){
+  local i
+  for ((i=0;i<20;i++)); do
+    if systemctl is-active --quiet openagentinbox-updates.service &&
+       curl -fsS --max-time 2 http://127.0.0.1:4311/health >/dev/null 2>&1; then return 0; fi
+    sleep 0.5
+  done
+  return 1
+}
+updater=none
+if bash "$src/deploy/updater-units.sh" runs "$release/openagentinbox-update"; then
+  updater=failed
+  if bash "$src/deploy/updater-units.sh" && updater_answers; then
+    updater=ready
+    if (( managed )); then
+      write_site "$tmp/site" routed
+      publish "$tmp/site" "$site"
+      if systemctl reload-or-restart caddy.service; then
+        : > "$cfg/updates.routed"
+      else
+        updater=failed
+        write_site "$tmp/site" plain
+        publish "$tmp/site" "$site"
+        systemctl reload-or-restart caddy.service || true
+      fi
+    else
+      echo "Also forward https://$domain/api/updates and /health to http://127.0.0.1:4311."
+    fi
   fi
-elif bash "$src/deploy/updater-units.sh" runs "$release/openagentinbox-update"; then
-  if (( managed )); then : > "$cfg/updates.routed"
-  else echo "Also forward https://$domain/api/updates and /health to http://127.0.0.1:4311."; fi
+else
+  bash "$src/deploy/updater-units.sh" || updater=failed
+fi
+if [[ $updater != ready ]]; then rm -f "$cfg/updates.routed"; fi
+if [[ $updater == failed ]]; then
+  echo 'The update service could not be set up; upgrading from Settings stays unavailable. Run the installer again to retry.' >&2
+elif [[ -n $deployment_id ]]; then
+  # Recorded only when nothing is left to redo: the same installer run again then does nothing.
+  printf '%s\n' "$deployment_id" > "$release/deployment.id"
 fi
 # END updater_setup
-if [[ -n $deployment_id ]]; then printf '%s\n' "$deployment_id" > "$release/deployment.id"; fi
 echo "Service ready on loopback. Open https://$domain after DNS and TLS are ready."
 echo "For first-time setup: sudo cat $state/setup-code"

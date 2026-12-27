@@ -45,19 +45,31 @@ printf '#!/usr/bin/env bash\necho "openagentinbox-update: usage: stand-in" >&2; 
 chmod +x "$tmp/base/active/openagentinbox-update"
 setup(){ # installer, account for the units, extra assignments
   (export PATH=$tmp/bin:$PATH UPDATER_BASE=$tmp/base UPDATER_UNITS=$tmp/units UPDATER_SPOOL=$tmp/spool UPDATER_OWNER=$2
-   set -euo pipefail; base=$tmp/base release=$tmp/base/active root=$repo src=$repo/web domain=inbox.example cfg=$tmp managed=$3 site=$tmp/published
+   set -euo pipefail; base=$tmp/base release=$tmp/base/active root=$repo src=$repo/web domain=inbox.example cfg=$tmp managed=$3 site=$tmp/published deployment_id=the-deployment
    publish(){ cp "$1" "$2"; }
    eval "$(block install-native.sh write_site)"
    eval "$(block "$1" updater_setup)") 2>&1
 }
+export UPDATER_ROUTED=$tmp/updates.routed
 out=$(setup upgrade-native.sh "$(id -un)" 0); grep -q 'route /api/updates and /health' <<<"$out"
 if grep -q 'command not found' <<<"$out"; then echo "$out" >&2; exit 1; fi
-mkdir -p "$tmp/tmpsite"; tmp_site=$tmp/published; rm -f "$tmp_site" "$tmp/updates.routed"
-out=$(setup install-native.sh "$(id -un)" 1); [[ -e $tmp/updates.routed && ! -e $tmp_site ]]
-out=$(setup install-native.sh "$(id -un)" 0); grep -q 'Also forward' <<<"$out"
-# The units cannot be written: the managed site goes back to having no routes.
-rm -f "$tmp/updates.routed" "$tmp/bin/install"; printf '#!/usr/bin/env bash\nexit 1\n' > "$tmp/bin/install"; chmod +x "$tmp/bin/install"
+: > "$UPDATER_ROUTED"; out=$(setup upgrade-native.sh "$(id -un)" 0)
+if grep -qE 'route /api/updates|command not found' <<<"$out"; then echo "hinted on a routed host: $out" >&2; exit 1; fi
+# A new installation: routes, the marker and the deployment record only once the updater answers.
+printf '#!/usr/bin/env bash\n[[ ! -e %s/deaf ]]\n' "$tmp" > "$tmp/bin/curl"; printf '#!/usr/bin/env bash\nexit 0\n' > "$tmp/bin/sleep"
+chmod +x "$tmp/bin/curl" "$tmp/bin/sleep"
+again(){ rm -f "$tmp/published" "$tmp/updates.routed" "$tmp/base/active/deployment.id"; }
+again; out=$(setup install-native.sh "$(id -un)" 1); grep -q 4311 "$tmp/published"; [[ -e $tmp/updates.routed && -e $tmp/base/active/deployment.id ]]
+again; : > "$tmp/deaf"; out=$(setup install-native.sh "$(id -un)" 1); grep -q 'could not be set up' <<<"$out"
+[[ ! -e $tmp/published && ! -e $tmp/updates.routed && ! -e $tmp/base/active/deployment.id ]]
+# The same installer again, once it can answer, finishes the job.
+rm "$tmp/deaf"; out=$(setup install-native.sh "$(id -un)" 1); grep -q 4311 "$tmp/published"; [[ -e $tmp/base/active/deployment.id ]]
+again; out=$(setup install-native.sh "$(id -un)" 0); grep -q 'Also forward' <<<"$out"; [[ ! -e $tmp/published ]]
+# The units cannot be written: no route and no record.
+again; rm -f "$tmp/bin/install"; printf '#!/usr/bin/env bash\nexit 1\n' > "$tmp/bin/install"; chmod +x "$tmp/bin/install"
 out=$(setup install-native.sh "$(id -un)" 1); grep -q 'could not be set up' <<<"$out"
-grep -q 'reverse_proxy 127.0.0.1:4310' "$tmp_site"; if grep -q 4311 "$tmp_site"; then echo 'route left behind' >&2; exit 1; fi
-[[ ! -e $tmp/updates.routed ]]
+[[ ! -e $tmp/published && ! -e $tmp/updates.routed && ! -e $tmp/base/active/deployment.id ]]
+write(){ (domain=inbox.example; eval "$(block install-native.sh write_site)"; write_site "$tmp/site.$1" "$1"); }
+write plain; write routed; grep -q 'reverse_proxy 127.0.0.1:4310' "$tmp/site.plain"; grep -q 4311 "$tmp/site.routed"
+if grep -q 4311 "$tmp/site.plain"; then echo 'route in the plain site' >&2; exit 1; fi
 echo 'release updater checks passed'
