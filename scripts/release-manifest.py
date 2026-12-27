@@ -6,7 +6,7 @@ GO_VERSION NODE_VERSION NPM_VERSION PY_VERSION UNAME)
        release-manifest.py --check-source SOURCE.ZIP SOURCE.TAR   (environment: COMMIT VERSION EPOCH)
 The zip must have been made with TZ=UTC: git archive writes zip member times in the host's local time.
 The manifest holds no wall-clock time or host name, so equal inputs give an equal manifest."""
-import hashlib, json, os, sys
+import datetime, hashlib, json, os, sys
 
 import tarfile, time, zipfile
 sha = lambda p: hashlib.sha256(open(p, "rb").read()).hexdigest()
@@ -39,6 +39,18 @@ def main():
     write(out, src, source_tar, stage)
 
 
+def write_manifest(out, version, commit, epoch):
+    """MANIFEST.json, the signed description of a release (zeo.release-manifest/v1): exactly these members."""
+    installer = "openagentinbox-install-%s.sh" % version
+    entry = {"file": installer, "sha256": sha(os.path.join(out, installer)), "sig_file": installer + ".sig"}
+    manifest = {"schema": "zeo.release-manifest/v1", "product": "openagentinbox", "version": version, "commit": commit,
+                "released_at": datetime.datetime.fromtimestamp(epoch, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "artifacts": {"linux-amd64": entry, "linux-arm64": entry}}
+    with open(os.path.join(out, "MANIFEST.json"), "w") as f:
+        json.dump(manifest, f, indent=2)
+        f.write("\n")
+
+
 def write(out, src, source_tar, stage):
     payload = {}
     for root, dirs, names in os.walk(stage):
@@ -47,7 +59,7 @@ def write(out, src, source_tar, stage):
             p = os.path.join(root, n)
             payload[os.path.relpath(p, stage)] = sha(p)
     source_tar_sha256 = verify_source(os.path.join(out, "openagentinbox-%s-source.zip" % env["VERSION"]), source_tar)
-    files = {n: sha(os.path.join(out, n)) for n in sorted(os.listdir(out)) if n not in ("MANIFEST.json", "SHA256SUMS")}
+    files = {n: sha(os.path.join(out, n)) for n in sorted(os.listdir(out)) if n not in ("MANIFEST.json", "BUILD.json", "SHA256SUMS")}
     manifest = {
         "product": "openagentinbox", "version": env["VERSION"], "commit": env["COMMIT"], "tree": env["TREE"],
         "source_date_epoch": int(env["EPOCH"]), "source_tar_sha256": source_tar_sha256,
@@ -61,9 +73,10 @@ def write(out, src, source_tar, stage):
     if env.get("INBOX_SIGNED_CLIENT_SHA256"):
         manifest["signed_darwin_client"] = {"sha256": env["INBOX_SIGNED_CLIENT_SHA256"],
                                             "signed_from_sha256": env["INBOX_UNSIGNED_CLIENT_SHA256"]}
-    with open(os.path.join(out, "MANIFEST.json"), "w") as f:
+    with open(os.path.join(out, "BUILD.json"), "w") as f:
         json.dump(manifest, f, indent=2, sort_keys=True)
         f.write("\n")
+    write_manifest(out, env["VERSION"], env["COMMIT"], int(env["EPOCH"]))
     names = sorted(n for n in os.listdir(out) if n != "SHA256SUMS")
     with open(os.path.join(out, "SHA256SUMS"), "w") as f:
         for n in names:

@@ -161,6 +161,7 @@ release-check: check-web-venue
 	# A different TMPDIR for the second build: the artifacts must not depend on it.
 	TMPDIR="$(CURDIR)/build/release-check-tmp" bash scripts/build-release.sh build/release-check-$(COMMIT)-b
 	diff build/release-check-$(COMMIT)-a/MANIFEST.json build/release-check-$(COMMIT)-b/MANIFEST.json
+	diff build/release-check-$(COMMIT)-a/BUILD.json build/release-check-$(COMMIT)-b/BUILD.json
 	diff build/release-check-$(COMMIT)-a/SHA256SUMS build/release-check-$(COMMIT)-b/SHA256SUMS
 	@echo 'reproducible: both builds have identical checksums'
 
@@ -186,3 +187,12 @@ verify-pomar-bridge:
 	CARGO_TARGET_DIR="$(CURDIR)/build/pomar-bridge" cargo test --manifest-path connectors/pomar/Cargo.toml --locked --offline
 	CARGO_TARGET_DIR="$(CURDIR)/build/pomar-bridge" cargo build --manifest-path connectors/pomar/Cargo.toml --locked --offline
 	$(PYTHON) tests/pomar-mail-bridge.py "$(CURDIR)/build/pomar-bridge/debug/openagentinbox-pomar-bridge"
+
+# The release verifier and the signing script it must agree with. Builds offline from updater/Cargo.lock.
+.PHONY: verify-updater
+verify-updater:
+	cargo fmt --manifest-path updater/Cargo.toml --check
+	CARGO_TARGET_DIR="$(CURDIR)/build/updater" cargo clippy --manifest-path updater/Cargo.toml --locked --offline -- -D warnings
+	CARGO_TARGET_DIR="$(CURDIR)/build/updater" cargo test --manifest-path updater/Cargo.toml --locked --offline
+	CARGO_TARGET_DIR="$(CURDIR)/build/updater" cargo build --manifest-path updater/Cargo.toml --locked --offline
+	bash tests/release-signature.sh "$(CURDIR)/build/updater/debug/openagentinbox-update"

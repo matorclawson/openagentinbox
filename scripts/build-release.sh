@@ -4,8 +4,9 @@
 #   openagentinbox-VERSION-source.zip       git archive of the commit
 #   openagentinbox-client-VERSION-TARGET    the client for linux-arm64, linux-amd64 and darwin-arm64
 #   openagentinbox-0.1.0-py3-none-any.whl   the Python client
-#   MANIFEST.json                           commit, tree, toolchains, lockfile hashes, every file's sha256
-#   SHA256SUMS                              sha256 of every file above, MANIFEST.json included
+#   BUILD.json                              commit, tree, toolchains, lockfile hashes, every file's sha256
+#   MANIFEST.json                           the release description that sign-release.mjs signs
+#   SHA256SUMS                              sha256 of every file above
 # Usage: build-release.sh OUTDIR   (OUTDIR is a new name directly under build/; see release-outdir.sh)
 # Run it through `make release` on ENG-UK. Nothing is built from the working tree: the commit is
 # exported with git archive into a temporary directory and built there, with npm ci from the

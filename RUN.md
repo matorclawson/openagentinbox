@@ -41,7 +41,7 @@ a local Cargo cache or through a vendored source configured in Cargo.
 
 `make release` builds the artifacts on ENG-UK into a new directory `build/release-COMMIT`: the
 installer `openagentinbox-install-VERSION.sh`, `openagentinbox-VERSION-source.zip`, the clients
-for linux-arm64, linux-amd64 and darwin-arm64, the Python wheel, `MANIFEST.json` and
+for linux-arm64, linux-amd64 and darwin-arm64, the Python wheel, `MANIFEST.json`, `BUILD.json` and
 `SHA256SUMS`. It prints the toolchain versions, the commit and every checksum.
 
 The build never touches the working tree and never deletes a path it was given. It refuses a
@@ -54,14 +54,21 @@ a new name directly under `build/` (which must exist): the directory is claimed 
 `tests/release-package.sh` (the installer and wheel are packaged to the same bytes from the same
 files, with Python's standard library only, no `tar` or `gzip` binary) and
 `tests/release-source-time.sh` (the source-zip check under several time zones; the build runs
-with `TZ=UTC` because `git archive` writes zip times in local time). A macOS client that is to be signed is built by `make release`, signed outside this repository, and put back by `make release-signed` with `INBOX_SIGNED_CLIENT`, `INBOX_SIGNED_CLIENT_SHA256` and `INBOX_UNSIGNED_CLIENT_SHA256`: the build must reproduce the unsigned client exactly, the signed file replaces it before packaging only if it is an arm64 executable whose Developer ID signature verifies, and `MANIFEST.json` records both digests (`tests/release-signed-client.sh`). Remove an old build yourself before reusing its name. `MANIFEST.json` records
+with `TZ=UTC` because `git archive` writes zip times in local time). A macOS client that is to be signed is built by `make release`, signed outside this repository, and put back by `make release-signed` with `INBOX_SIGNED_CLIENT`, `INBOX_SIGNED_CLIENT_SHA256` and `INBOX_UNSIGNED_CLIENT_SHA256`: the build must reproduce the unsigned client exactly, the signed file replaces it before packaging only if it is an arm64 executable whose Developer ID signature verifies, and `BUILD.json` records both digests (`tests/release-signed-client.sh`). Remove an old build yourself before reusing its name. `BUILD.json` records
 the commit, the tree, the source date, the sha256 of the exported source tar, the toolchain
-versions, the lockfile and `go.sum` hashes, each file's sha256 and the sha256 of every file inside the installer payload (so a failed `make release-check` shows which file differs in the manifest diff), with no time or host name; the
+versions, the lockfile and `go.sum` hashes, each file's sha256 and the sha256 of every file inside the installer payload (so a failed `make release-check` shows which file differs in that diff), with no time or host name; the
 build fails unless the source zip carries the commit id, the commit time and exactly the
 exported files. Every Go binary uses `-trimpath` and an empty build id, archive times come from
 the commit time, and the Next build id is the commit. `make release-check` builds twice, the second time with another `TMPDIR`, and fails
 unless both `SHA256SUMS` match, so a reproducibility claim needs a receipt from it. Publish the
-files, `MANIFEST.json` and `SHA256SUMS` unchanged with the tag.
+files, `MANIFEST.json`, `BUILD.json` and `SHA256SUMS` unchanged with the tag.
+
+`MANIFEST.json` (`zeo.release-manifest/v1`) names the product, version, commit, commit time and,
+for each Linux platform, the installer, its SHA-256 and its signature. The holder of the release
+key signs it on their own computer with `node scripts/sign-release.mjs DIR KEY.pem`, which writes
+`MANIFEST.json.sig` and the installer's `.sig`; publish both too. `openagentinbox-update verify
+DIR --key PUBLIC.pem` (`updater/`, `make verify-updater`) accepts a release only if every
+signature and digest matches. No release key exists yet, so nothing consumes the signatures.
 
 Build web release archives on ENG-UK. Test deployable Go services on their
 target OS and architecture. Run Darwin tools on ENG-UK. The small VPSes
