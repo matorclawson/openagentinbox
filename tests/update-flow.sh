@@ -7,7 +7,7 @@ update=${1:?path to openagentinbox-update built with the fixture feature}
 shipped=${2:?path to openagentinbox-update as shipped}
 tmp=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$tmp"' EXIT
-export tmp
+export tmp repo
 node -e '
 const { generateKeyPairSync } = require("node:crypto"), { writeFileSync } = require("node:fs")
 const k = generateKeyPairSync("ed25519")
@@ -23,6 +23,9 @@ set -e
 [[ \${FAKE:-ok} != restored ]] || exit 1
 [[ \${FAKE:-ok} != unswitched ]] || { rm -f "\$tmp/health.json"; exit 1; }
 mkdir -p "\$tmp/base/releases/r$1"; echo $1 > "\$tmp/base/releases/r$1/openagentinboxd"
+# The switch is recorded with the installer's own function, so what it writes is what is read.
+[[ \${FAKE:-ok} == silent ]] || { base=\$tmp/base previous=\$(cd "\$tmp/base/active" && pwd -P) release=\$tmp/base/releases/r$1
+  eval "\$(sed -n '/^# BEGIN record_transition/,/^# END record_transition/p' "\$repo/web/deploy/upgrade-native.sh")"; record_transition; }
 ln -sfn "\$tmp/base/releases/r$1" "\$tmp/base/active"
 [[ \${FAKE:-ok} != migrate* ]] || python3 -I -c 'import sqlite3,sys; sqlite3.connect(sys.argv[1]).execute("CREATE TABLE added(x)")' "\$tmp/console.sqlite"
 python3 -I -c 'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute("INSERT INTO mail VALUES(1)"); c.commit()' "\$tmp/console.sqlite"
@@ -52,14 +55,14 @@ case $1 in
   stop) [[ $2 != openagentinbox.service ]] || rm -f "$tmp/health.json";;
   show)
     if [[ $5 == openagentinbox.service && -f $tmp/health.json ]]; then state=active pid=42; else state=inactive pid=0; fi
-    if [[ $3 == ActiveState ]]; then echo $state; else echo $pid; fi;;
+    case $3 in ActiveState) echo $state;; MainPID) echo $pid;; ControlGroup) echo "/system.slice/$5";; esac;;
 esac
 STUB
 chmod +x "$tmp/bin/systemctl"
-export PATH=$tmp/bin:$PATH
+export PATH=$tmp/bin:$PATH OAI_CGROUP_ROOT=$tmp/cgroup
 
 fresh(){
-  rm -rf "$tmp/base" "$tmp/console.sqlite" "$tmp/systemctl.log"
+  rm -rf "$tmp/base" "$tmp/console.sqlite" "$tmp/systemctl.log" "$tmp/cgroup"
   mkdir -p "$tmp/base/releases/old"; echo 1.0.0 > "$tmp/base/releases/old/openagentinboxd"
   ln -s "$tmp/base/releases/old" "$tmp/base/active"
   python3 -I -c 'import sqlite3,sys; sqlite3.connect(sys.argv[1]).execute("CREATE TABLE mail(x)")' "$tmp/console.sqlite"
@@ -102,10 +105,18 @@ fresh; locked update; serving 1.0.0; [[ ! -e $tmp/base/update-state.json ]]
 fresh; out=$(run update)
 serving 1.1.0
 mkdir -p "$tmp/base/releases/other"; echo 1.1.0 > "$tmp/base/releases/other/openagentinboxd"; ln -sfn "$tmp/base/releases/other" "$tmp/base/active"
-out=$(run rollback 2>&1) && exit 1; want 'not the one this update record activated'
-# An interrupted run recorded no release: nothing is switched unless the active one answers as it.
-fresh; out=$(run update); sed -i.bak -e 's/"candidate":"[^"]*",//' -e 's/"result":"updated"/"result":"started"/' "$tmp/base/update-state.json"
-rm "$tmp/health.json"; out=$(run rollback 2>&1) && exit 1; want 'not the one this update record activated'
+out=$(run rollback 2>&1) && exit 1; want 'not the one this update activated'
+# An interrupted run is still bound by what the installer recorded, and by nothing else.
+fresh; out=$(run update); sed -i.bak 's/"result":"updated"/"result":"started"/' "$tmp/base/update-state.json"
+grep -q '"result":"started"' "$tmp/base/update-state.json"; out=$(run rollback); want 'switched back to 1.0.0'; serving 1.0.0
+fresh; out=$(run update); sed -i.bak '1s/.*/another-run/' "$tmp/base/transition"
+out=$(run rollback 2>&1) && exit 1; want 'recorded no switch'; serving 1.1.0
+fresh; out=$(FAKE=silent run update); out=$(run rollback 2>&1) && exit 1; want 'recorded no switch'; serving 1.1.0
+# A process left in either unit's control group: nothing is switched.
+for unit in openagentinbox.service openagentinbox-upgrade-check.service; do
+  fresh; out=$(run update); mkdir -p "$tmp/cgroup/system.slice/$unit"; echo 4242 > "$tmp/cgroup/system.slice/$unit/cgroup.procs"
+  out=$(run rollback 2>&1) && exit 1; want "could not confirm $unit stopped"; [[ $(cat "$tmp/base/active/openagentinboxd") == 1.1.0 ]]
+done
 # The shipped command takes no stand-in addresses, whatever the caller says.
 fresh
 out=$("$shipped" check --key "$tmp/release.pub" --releases "file://$tmp/www" 2>&1) && exit 1; want 'over https only'

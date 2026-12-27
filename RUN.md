@@ -75,7 +75,8 @@ On a systemd installation, as root, `openagentinbox-update check`, `update [--to
 installer's `--upgrade`, which takes the store snapshot and restores it if the new release fails
 on its private port. Once the new release has served the public port, the updater only switches
 the program back, never the store, and refuses if the store's schema changed; recover by hand
-from the pre-upgrade copy then. The installer does not install this command yet.
+from the pre-upgrade copy then. It rolls back only the switch that the installer recorded
+for its own run in `/opt/openagentinbox/transition`. The installer does not install this command yet.
 
 Build web release archives on ENG-UK. Test deployable Go services on their
 target OS and architecture. Run Darwin tools on ENG-UK. The small VPSes

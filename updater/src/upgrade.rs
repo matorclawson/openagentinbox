@@ -116,13 +116,23 @@ enum Endpoint {
     Health,
 }
 
+/// `http://127.0.0.1:PORT` and then a path or nothing: no other host, and no user before one.
+fn loopback(address: &str) -> bool {
+    address
+        .strip_prefix("http://127.0.0.1:")
+        .map(|rest| rest.split_once('/').map_or(rest, |(port, _)| port))
+        .is_some_and(|port| {
+            port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok_and(|p| p != 0)
+        })
+}
+
 fn protocol(endpoint: Endpoint, address: &str) -> Result<&'static str> {
     if cfg!(feature = "fixture") && address.starts_with("file:") {
         return Ok("=file");
     }
     match endpoint {
         Endpoint::Release if address.starts_with("https://") => Ok("=https"),
-        Endpoint::Health if address.starts_with("http://127.0.0.1:") => Ok("=http"),
+        Endpoint::Health if loopback(address) => Ok("=http"),
         Endpoint::Release => Err(format!("releases are fetched over https only: {address}")),
         Endpoint::Health => Err(format!(
             "health is asked of http://127.0.0.1 only: {address}"
@@ -371,15 +381,43 @@ fn property(unit: &str, name: &str) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().into())
 }
 
+/// Whether no process is left in the control group. A group that is gone has none.
+fn empty(group: &str) -> Result<bool> {
+    if group.is_empty() {
+        return Ok(true);
+    }
+    let root = match std::env::var("OAI_CGROUP_ROOT") {
+        Ok(root) if cfg!(feature = "fixture") => root,
+        _ => "/sys/fs/cgroup".into(),
+    };
+    match fs::read_to_string(format!("{root}{group}/cgroup.procs")) {
+        Ok(members) => Ok(members.trim().is_empty()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(e) => Err(format!("could not read the processes of {group}: {e}")),
+    }
+}
+
 fn stop(unit: &str) -> Result<()> {
     systemctl(&["stop", unit])?;
     let state = property(unit, "ActiveState")?;
-    if !matches!(state.as_str(), "inactive" | "failed") || property(unit, "MainPID")? != "0" {
+    if !matches!(state.as_str(), "inactive" | "failed")
+        || property(unit, "MainPID")? != "0"
+        || !empty(&property(unit, "ControlGroup")?)?
+    {
         return Err(format!(
             "could not confirm {unit} stopped; nothing was switched"
         ));
     }
     Ok(())
+}
+
+/// The release the installer says it switched to in this update's run, from the release recorded here.
+fn switched_to(options: &Options, state: &Value) -> Option<PathBuf> {
+    let text = fs::read_to_string(options.base.join("transition")).ok()?;
+    let mut lines = text.lines();
+    let (run, previous, release) = (lines.next()?, lines.next()?, lines.next()?);
+    let ours = state["run"].as_str() == Some(run) && state["previous"].as_str() == Some(previous);
+    ours.then(|| release.into())
 }
 
 /// Point `active` back at the release recorded before the upgrade and start it. The store is left
@@ -399,14 +437,11 @@ fn switch_back(options: &Options, state: &Value) -> Result<()> {
             "{from} is still the active release; follow the installer's message"
         ));
     }
-    // Only the release this record's upgrade activated. An interrupted run recorded none, and
-    // then the active one is it only if it answers with that version.
-    let ours = match state["candidate"].as_str() {
-        Some(candidate) => current == Path::new(candidate),
-        None => running(options).is_ok_and(|v| Some(v.as_str()) == state["to"].as_str()),
-    };
-    if !ours {
-        return Err("the active release is not the one this update record activated".into());
+    // Only the switch the installer recorded for this update, and only while it is still in place.
+    match switched_to(options, state) {
+        Some(candidate) if candidate == current => {}
+        Some(_) => return Err("the active release is not the one this update activated".into()),
+        None => return Err("the installer recorded no switch for this update".into()),
     }
     let releases = fs::canonicalize(options.base.join("releases")).map_err(fail("releases"))?;
     if fs::canonicalize(&previous).ok().as_ref() != Some(&previous)
@@ -468,7 +503,16 @@ pub fn update(options: &Options) -> Result<String> {
     manifest::verify(&staging.0, &key)?;
     // Never replace the record of an upgrade that may still be running.
     let installer_lock = no_installer(options)?;
+    let run = format!(
+        "{}.{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|e| e.to_string())?
+            .as_nanos()
+    );
     let mut state = json!({
+        "run": run,
         "from": from,
         "to": to,
         "previous": active(options)?,
@@ -480,14 +524,11 @@ pub fn update(options: &Options) -> Result<String> {
     let installed = program("bash")
         .arg(staging.0.join(&installer))
         .arg("--upgrade")
+        .env("INBOX_UPDATE_RUN", &run)
         .status()
         .map_err(fail("bash"))?
         .success();
     let _installer_lock = no_installer(options)?;
-    let current = active(options)?;
-    if state["previous"].as_str().map(Path::new) != Some(current.as_path()) {
-        state["candidate"] = json!(current);
-    }
     let mut finish = |result: &str| {
         state["result"] = result.into();
         record(options, &state).map(|()| state.clone())
@@ -532,4 +573,27 @@ pub fn rollback(options: &Options) -> Result<String> {
         "switched back to {}; the store is unchanged",
         state["from"].as_str().unwrap_or_default()
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::loopback;
+
+    #[test]
+    fn health_is_asked_of_this_host_alone() {
+        assert!(loopback("http://127.0.0.1:4310/api/health"));
+        assert!(loopback("http://127.0.0.1:4310"));
+        for other in [
+            "http://127.0.0.1:4310@example.com/api/health",
+            "http://127.0.0.1:@example.com/",
+            "http://127.0.0.1.example.com:80/",
+            "http://127.0.0.1:0/",
+            "http://127.0.0.1:65536/",
+            "http://127.0.0.1:/",
+            "http://localhost:4310/",
+            "https://127.0.0.1:4310/",
+        ] {
+            assert!(!loopback(other), "{other}");
+        }
+    }
 }

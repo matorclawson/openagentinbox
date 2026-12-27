@@ -99,6 +99,14 @@ data=/var/lib/openagentinbox
 db=$data/console.sqlite
 snaps=$data/upgrade-snapshots
 check=openagentinbox-upgrade-check
+# BEGIN record_transition
+# Which release this run switches from and to, written while the lock is held: openagentinbox-update
+# rolls back only the switch recorded for its own run.
+record_transition(){
+  printf '%s\n%s\n%s\n' "${INBOX_UPDATE_RUN:-}" "$previous" "$release" > "$base/transition.next" &&
+  mv -f "$base/transition.next" "$base/transition"
+}
+# END record_transition
 # BEGIN confirm_stopped
 # confirm_stopped UNIT: stop it and prove it is gone. Every query must succeed and show the
 # unit inactive or failed, no main process, and no process in its control group, read from
@@ -252,6 +260,7 @@ systemd-run --quiet --unit="$check" --collect --property=User=openagentinbox --p
 wait_health "http://127.0.0.1:$cport/api/health" "$cinstance" "$check" &&
 curl -fsS --max-time 3 "http://127.0.0.1:$cport/api/health" | grep -Fq '"version":"0.15.0"' || rollback
 confirm_stopped "$check" || rollback
+record_transition || rollback
 activate "$release"
 # Once the installer has attempted to start the service on the public port, the candidate may have accepted
 # writes that a restored copy would lose, and no check of the store can rule that out. So a
