@@ -195,7 +195,14 @@ verify-updater:
 	CARGO_TARGET_DIR="$(CURDIR)/build/updater" cargo clippy --manifest-path updater/Cargo.toml --locked --offline -- -D warnings
 	CARGO_TARGET_DIR="$(CURDIR)/build/updater" cargo test --manifest-path updater/Cargo.toml --locked --offline
 	CARGO_TARGET_DIR="$(CURDIR)/build/updater" cargo build --manifest-path updater/Cargo.toml --locked --offline
+	bash tests/release-updater.sh
 	bash tests/release-signature.sh "$(CURDIR)/build/updater/debug/openagentinbox-update"
 	CARGO_TARGET_DIR="$(CURDIR)/build/updater-fixture" cargo clippy --manifest-path updater/Cargo.toml --features fixture --locked --offline -- -D warnings
 	CARGO_TARGET_DIR="$(CURDIR)/build/updater-fixture" cargo build --manifest-path updater/Cargo.toml --features fixture --locked --offline
 	bash tests/update-flow.sh "$(CURDIR)/build/updater-fixture/debug/openagentinbox-update" "$(CURDIR)/build/updater/debug/openagentinbox-update"
+
+# The Linux ARM64 updater that a release carries (scripts/use-updater.sh), built on tests-03/04.
+.PHONY: updater-release
+updater-release: check-go-venue
+	CARGO_TARGET_DIR="$(CURDIR)/build/updater-release" cargo build --release --manifest-path updater/Cargo.toml --locked --offline
+	sha256sum "$(CURDIR)/build/updater-release/release/openagentinbox-update"

@@ -99,7 +99,11 @@ rollback(){
 }
 trap rollback EXIT
 if (( managed )); then
-  printf '%s {\n    reverse_proxy 127.0.0.1:4310 {\n        header_up X-Inbox-Peer-IP {http.request.remote.host}\n    }\n}\n' "$domain" > "$tmp/site"
+  if [[ -x $release/openagentinbox-update ]]; then
+    printf '%s {\n    @updates path /api/updates /health\n    handle @updates {\n        reverse_proxy 127.0.0.1:4311\n    }\n    handle {\n        reverse_proxy 127.0.0.1:4310 {\n            header_up X-Inbox-Peer-IP {http.request.remote.host}\n        }\n    }\n}\n' "$domain" > "$tmp/site"
+  else
+    printf '%s {\n    reverse_proxy 127.0.0.1:4310 {\n        header_up X-Inbox-Peer-IP {http.request.remote.host}\n    }\n}\n' "$domain" > "$tmp/site"
+  fi
   publish "$tmp/site" "$site"
   if ! grep -Fxq "import $site" "$caddyfile"; then
     # A permanent copy also makes the single import easy to undo by hand.
@@ -128,6 +132,12 @@ if (( managed )); then
   systemctl reload-or-restart caddy.service
 else
   echo "Forward https://$domain to http://127.0.0.1:4310 through your existing proxy."
+fi
+if ! bash "$src/deploy/updater-units.sh"; then
+  echo 'The update service could not be set up; upgrading from Settings stays unavailable.' >&2
+elif [[ -x $release/openagentinbox-update ]]; then
+  if (( managed )); then : > "$cfg/updates.routed"
+  else echo "Also forward https://$domain/api/updates and /health to http://127.0.0.1:4311."; fi
 fi
 if [[ -n $deployment_id ]]; then printf '%s\n' "$deployment_id" > "$release/deployment.id"; fi
 echo "Service ready on loopback. Open https://$domain after DNS and TLS are ready."
