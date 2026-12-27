@@ -125,7 +125,7 @@ function Updates(){
           : offer && !offer.available ? <p>You have the latest release.</p> : null}
         {refusal && <p>{refusal}</p>}
       </div>
-      {state?.kind!=="absent" && <p className="installation-actions">
+      {(state?.kind!=="absent" || version==="") && <p className="installation-actions">
         <button onClick={()=>void check()} disabled={checking || asking}>{checking ? "Checking…" : "Check for updates"}</button>
         {offer?.available && !running && progress?.step!=="done" && <button onClick={()=>void start(offer.latest)} disabled={checking || asking}>Upgrade to {offer.latest}</button>}
       </p>}
