@@ -35,17 +35,30 @@ export function updater(status: number, body: string): Updater {
   };
 }
 
-export type Upgrade = { step: "working" } | { step: "done" } | { step: "failed"; why: string };
+export type Upgrade = { step: "working" } | { step: "ended" } | { step: "done" } | { step: "failed"; why: string };
 
-/** Where the upgrade to `target` stands, from the installed version and the updater's answer. */
+/**
+ * The version being followed, "" while it is not known. The updater does not say what a waiting
+ * request asks for: only a running attempt, or the last one once nothing waits, names it.
+ */
+export function follow(target: string, state: Updater): string {
+  if (target || state.kind !== "answer" || !state.attempt) return target;
+  return state.pending === (state.attempt.state === "running") ? state.attempt.version : "";
+}
+
+/**
+ * Where the upgrade to `target` stands. The installed version alone does not end it: the updater
+ * checks the new release after it starts answering, and can still switch back.
+ */
 export function upgrade(target: string, installed: string, state: Updater): Upgrade {
-  if (installed === target) return { step: "done" };
-  if (state.kind === "answer" && !state.pending && state.attempt?.version === target && state.attempt.state === "failed")
-  {
+  if (state.kind !== "answer" || state.pending) return { step: "working" };
+  if (!target) return { step: "ended" };
+  if (state.attempt?.version !== target) return { step: "working" };
+  if (state.attempt.state === "failed") {
     const why = state.attempt.error || `the upgrade to ${target} did not finish`;
     return { step: "failed", why: why[0].toUpperCase() + why.slice(1) };
   }
-  return { step: "working" };
+  return state.attempt.state === "done" && installed === target ? { step: "done" } : { step: "working" };
 }
 
 export const shortCommit = (commit: string) => /^[0-9a-f]{40}$/.test(commit) ? commit.slice(0, 12) : "";

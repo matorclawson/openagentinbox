@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parse, shortCommit, releaseDate, updater, upgrade } from "../app/updates.ts";
+import { follow, parse, shortCommit, releaseDate, updater, upgrade } from "../app/updates.ts";
 
 const answer = (over: object = {}) => JSON.stringify({
   current: "0.16.0", latest: "0.16.1", commit: "a".repeat(40), released_at: "2026-12-28T10:00:00Z",
@@ -21,14 +21,30 @@ test("an offer and a failed check are read", () => {
   assert.ok(failed.kind === "answer" && !failed.offer && failed.problem === "could not fetch");
 });
 
-test("an upgrade is done when the version is installed, and failed only once nothing is pending", () => {
-  const failure = { version: "0.16.1", state: "failed", error: "switched back" };
-  assert.deepEqual(upgrade("0.16.1", "0.16.1", updater(503, "")), { step: "done" });
-  assert.deepEqual(upgrade("0.16.1", "0.16.0", updater(503, "")), { step: "working" });
+const tried = (version: string, state: string, pending: boolean, error: string | null = null) =>
+  updater(200, answer({ pending, attempt: { version, state, error } }));
+
+test("an upgrade ends on the updater's outcome, not on the version that is answering", () => {
+  // The new release answers while the updater still checks it, and it then switches back.
+  assert.deepEqual(upgrade("0.16.1", "0.16.1", tried("0.16.1", "running", true)), { step: "working" });
+  assert.deepEqual(upgrade("0.16.1", "0.16.1", updater(503, "")), { step: "working" });
+  assert.deepEqual(upgrade("0.16.1", "0.16.0", tried("0.16.1", "failed", false, "switched back")), { step: "failed", why: "Switched back" });
+  assert.deepEqual(upgrade("0.16.1", "0.16.1", tried("0.16.1", "done", false)), { step: "done" });
+  assert.deepEqual(upgrade("0.16.1", "0.16.0", tried("0.16.1", "done", false)), { step: "working" });
   // The record of an earlier try is still there while the new request waits.
-  assert.deepEqual(upgrade("0.16.1", "0.16.0", updater(200, answer({ pending: true, attempt: failure }))), { step: "working" });
-  assert.deepEqual(upgrade("0.16.1", "0.16.0", updater(200, answer({ attempt: failure }))), { step: "failed", why: "Switched back" });
-  assert.deepEqual(upgrade("0.16.2", "0.16.0", updater(200, answer({ attempt: failure }))), { step: "working" });
+  assert.deepEqual(upgrade("0.16.1", "0.16.0", tried("0.16.1", "failed", true)), { step: "working" });
+  assert.deepEqual(upgrade("0.16.2", "0.16.0", tried("0.16.1", "failed", false)), { step: "working" });
+});
+
+test("a request made elsewhere is followed by the version the updater runs", () => {
+  // Nothing names a waiting request: not an earlier record, and not the version asked for here.
+  assert.equal(follow("", tried("0.16.0", "done", true)), "");
+  assert.equal(follow("", updater(200, answer({ pending: true }))), "");
+  assert.equal(follow("", tried("0.16.1", "running", true)), "0.16.1");
+  assert.equal(follow("", tried("0.16.1", "done", false)), "0.16.1");
+  assert.equal(follow("", tried("0.16.1", "running", false)), "");
+  assert.equal(follow("0.16.2", tried("0.16.1", "running", true)), "0.16.2");
+  assert.deepEqual(upgrade("", "0.16.0", updater(200, answer())), { step: "ended" });
 });
 
 test("a commit and a date are shown only when they are ones", () => {
