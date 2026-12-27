@@ -82,7 +82,11 @@ for its own run in `/opt/openagentinbox/transition`.
 only, `GET` and `POST /api/updates` on `127.0.0.1:4311`; a POST names a version and needs the
 console's origin. It runs unprivileged and asks the daemon who a session belongs to. The request
 is a file in `/var/lib/openagentinbox-update` that `openagentinbox-update apply`, run as root,
-verifies and installs. No unit or proxy route is installed yet. The installer does not install this command yet.
+verifies and installs. No unit or proxy route is installed yet.
+
+Who may start an upgrade: whoever can write that directory, which is the account the service (and
+today the daemon) runs as. That account is trusted to ask for any newer release signed with the
+release key, and nothing else; the owner's sign-in is checked by the service, not by `apply`. The installer does not install this command yet.
 
 Build web release archives on ENG-UK. Test deployable Go services on their
 target OS and architecture. Run Darwin tools on ENG-UK. The small VPSes

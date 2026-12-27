@@ -176,7 +176,11 @@ fn curl(
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = command.spawn().map_err(fail("curl"))?;
     if let (Some(header), Some(mut stdin)) = (header, child.stdin.take()) {
-        stdin.write_all(header.as_bytes()).map_err(fail("curl"))?;
+        if let Err(e) = stdin.write_all(header.as_bytes()) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("curl: {e}"));
+        }
     }
     // curl's own limit goes by the declared length, which a server need not send.
     let mut body = child
@@ -523,9 +527,41 @@ fn switch_back(options: &Options, state: &Value) -> Result<()> {
     Ok(())
 }
 
+/// Hold the update lock once no other update and no installer is running, waiting for both.
+pub fn wait_until_free(options: &Options) -> Result<fs::File> {
+    // Well inside the apply unit's start timeout.
+    let end = Instant::now() + Duration::from_secs(20 * 60);
+    loop {
+        let free = lock(options).and_then(|held| no_installer(options).map(|_| held));
+        match free {
+            Ok(held) => return Ok(held),
+            Err(why) if Instant::now() >= end => return Err(why),
+            Err(_) => thread::sleep(Duration::from_millis(250)),
+        }
+    }
+}
+
+/// How the last request ended, for the service to show.
+pub fn attempted(options: &Options, version: &str, error: Option<&String>) -> Result<()> {
+    record(
+        options,
+        "apply.json",
+        &json!({"version": version, "error": error}),
+    )
+}
+
+pub fn attempt(options: &Options) -> Value {
+    read_json(&options.base.join("apply.json")).unwrap_or_default()
+}
+
 pub fn update(options: &Options) -> Result<String> {
-    let key = key(options)?;
     let _lock = lock(options)?;
+    update_locked(options)
+}
+
+/// `update`, for a caller that holds the update lock.
+pub fn update_locked(options: &Options) -> Result<String> {
+    let key = key(options)?;
     let staging = Staging::new(&options.base)?;
     let (release, assets) = offered(options, &key, &staging.0)?;
     let (from, to) = (running(options)?, release.version.clone());

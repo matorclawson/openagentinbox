@@ -21,7 +21,10 @@ use std::{
     io::{Read, Write},
     net::SocketAddr,
     path::PathBuf,
-    sync::Arc,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
     time::Duration,
 };
 
@@ -87,36 +90,54 @@ fn ask(service: &Service, body: &[u8]) -> Reply {
     let Some(version) = asked else {
         return refused(StatusCode::BAD_REQUEST, "send {\"version\": \"X.Y.Z\"}");
     };
-    let path = service.spool.join("request");
-    let file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path);
-    match file.and_then(|mut f| f.write_all(version.as_bytes())) {
+    match publish(&service.spool, &version) {
         Ok(()) => reply(StatusCode::ACCEPTED, json!({"requested": version})),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             refused(StatusCode::CONFLICT, "an upgrade is already requested")
         }
         Err(e) => {
-            eprintln!("openagentinbox-update: {}: {e}", path.display());
+            eprintln!(
+                "openagentinbox-update: {}: {e}",
+                service.spool.join("request").display()
+            );
             refused(StatusCode::INTERNAL_SERVER_ERROR, "could not ask")
         }
     }
 }
 
+/// The request appears whole or not at all, and never replaces one already there.
+fn publish(spool: &std::path::Path, version: &str) -> std::io::Result<()> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let draft = spool.join(format!(
+        "draft.{}.{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let linked = fs::File::create(&draft)
+        .and_then(|mut file| {
+            file.write_all(version.as_bytes())?;
+            file.sync_all()
+        })
+        .and_then(|()| fs::hard_link(&draft, spool.join("request")));
+    let _ = fs::remove_file(&draft);
+    linked
+}
+
 fn status(service: &Service) -> Reply {
     let last = upgrade::last(&service.options);
+    let attempt = upgrade::attempt(&service.options);
     let pending = service.spool.join("request").exists();
     match upgrade::check(&service.options) {
         Ok(found) => {
             let mut body: Value = serde_json::from_str(&found).unwrap_or_default();
             body["last"] = last;
+            body["attempt"] = attempt;
             body["pending"] = pending.into();
             reply(StatusCode::OK, body)
         }
         Err(why) => reply(
             StatusCode::BAD_GATEWAY,
-            json!({"error": why, "last": last, "pending": pending}),
+            json!({"error": why, "last": last, "attempt": attempt, "pending": pending}),
         ),
     }
 }
@@ -127,10 +148,11 @@ async fn handle(service: Arc<Service>, request: Request<Incoming>) -> Reply {
     match request.uri().path() {
         "/health" if get => blocking(move || health(&service)).await,
         "/api/updates" if get || post => {
-            let same_origin = request
-                .headers()
-                .get(ORIGIN)
-                .is_some_and(|o| o.as_bytes() == service.origin.as_bytes());
+            let mut origins = request.headers().get_all(ORIGIN).iter();
+            let same_origin = origins
+                .next()
+                .is_some_and(|o| o.as_bytes() == service.origin.as_bytes())
+                && origins.next().is_none();
             if post && !same_origin {
                 return refused(StatusCode::FORBIDDEN, "Invalid origin");
             }
@@ -202,8 +224,16 @@ pub fn serve(service: Service) -> Result<()> {
 }
 
 /// The root unit's half: take the request and upgrade to exactly that version.
+///
+/// Who may cause this: whoever can write the spool, which is the service's account. It is trusted to
+/// ask for any newer release signed with the release key, and for nothing else: not an older one, an
+/// unsigned one, another address or another path. The owner's sign-in is checked by the service.
+///
+/// The request is claimed only once no other update or installer is running, so a busy moment does
+/// not lose it, and how it ended is recorded where the service can read it.
 pub fn apply(mut options: Options, spool: &std::path::Path) -> Result<String> {
     let path = spool.join("request");
+    let _lock = upgrade::wait_until_free(&options)?;
     // The spool belongs to the service's user, so the file is untrusted: no link, a few bytes.
     let read = manifest::open(&path).and_then(|file| {
         let mut text = String::new();
@@ -218,6 +248,8 @@ pub fn apply(mut options: Options, spool: &std::path::Path) -> Result<String> {
     if version.len() > 32 || !manifest::version(&version) {
         return Err("the request is not a version".into());
     }
-    options.to = Some(version);
-    upgrade::update(&options)
+    options.to = Some(version.clone());
+    let done = upgrade::update_locked(&options);
+    upgrade::attempted(&options, &version, done.as_ref().err())?;
+    done
 }
