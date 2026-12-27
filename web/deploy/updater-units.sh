@@ -52,6 +52,8 @@ Description=Watch for an OpenAgentInbox upgrade request
 
 [Path]
 PathExists=$spool/request
+# A claim left by an interrupted apply is taken up again.
+PathExists=$spool/claim
 
 [Install]
 WantedBy=multi-user.target

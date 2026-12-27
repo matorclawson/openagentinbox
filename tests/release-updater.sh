@@ -31,6 +31,7 @@ units 2> "$tmp/err"; grep -q 'does not run on this host' "$tmp/err"; [[ -z $(ls 
 printf '#!/usr/bin/env bash\necho "openagentinbox-update: usage: stand-in" >&2; exit 1\n' > "$tmp/base/active/openagentinbox-update"; units
 grep -qF "ExecStart=$tmp/base/active/openagentinbox-update serve --origin \${INBOX_ORIGIN} --spool $tmp/spool" "$tmp/units/openagentinbox-updates.service"
 grep -qF "PathExists=$tmp/spool/request" "$tmp/units/openagentinbox-apply.path"
+grep -qF "PathExists=$tmp/spool/claim" "$tmp/units/openagentinbox-apply.path"
 grep -qF "ExecStart=$tmp/base/active/openagentinbox-update apply --spool $tmp/spool" "$tmp/units/openagentinbox-apply.service"
 if grep -q '^User=' "$tmp/units/openagentinbox-apply.service"; then echo 'apply must run as root' >&2; exit 1; fi
 grep -q '^enable openagentinbox-updates.service openagentinbox-apply.path' "$tmp/systemctl.log"

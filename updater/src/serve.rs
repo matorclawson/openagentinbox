@@ -21,7 +21,10 @@ use std::{
     io::{Read, Write},
     net::SocketAddr,
     path::PathBuf,
-    sync::Arc,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
     time::Duration,
 };
 
@@ -87,36 +90,59 @@ fn ask(service: &Service, body: &[u8]) -> Reply {
     let Some(version) = asked else {
         return refused(StatusCode::BAD_REQUEST, "send {\"version\": \"X.Y.Z\"}");
     };
-    let path = service.spool.join("request");
-    let file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path);
-    match file.and_then(|mut f| f.write_all(version.as_bytes())) {
+    match publish(&service.spool, &version) {
         Ok(()) => reply(StatusCode::ACCEPTED, json!({"requested": version})),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             refused(StatusCode::CONFLICT, "an upgrade is already requested")
         }
         Err(e) => {
-            eprintln!("openagentinbox-update: {}: {e}", path.display());
+            eprintln!(
+                "openagentinbox-update: {}: {e}",
+                service.spool.join("request").display()
+            );
             refused(StatusCode::INTERNAL_SERVER_ERROR, "could not ask")
         }
     }
 }
 
+/// The request appears whole or not at all, and never replaces one already there.
+fn publish(spool: &std::path::Path, version: &str) -> std::io::Result<()> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let draft = spool.join(format!(
+        "draft.{}.{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    if fs::symlink_metadata(spool.join("claim")).is_ok() {
+        return Err(std::io::ErrorKind::AlreadyExists.into());
+    }
+    let linked = fs::File::create(&draft)
+        .and_then(|mut file| {
+            file.write_all(version.as_bytes())?;
+            file.sync_all()
+        })
+        .and_then(|()| fs::hard_link(&draft, spool.join("request")));
+    let _ = fs::remove_file(&draft);
+    linked
+}
+
 fn status(service: &Service) -> Reply {
     let last = upgrade::last(&service.options);
-    let pending = service.spool.join("request").exists();
+    let attempt = upgrade::attempt(&service.options);
+    let pending = ["request", "claim"]
+        .iter()
+        .any(|name| service.spool.join(name).exists());
     match upgrade::check(&service.options) {
         Ok(found) => {
             let mut body: Value = serde_json::from_str(&found).unwrap_or_default();
             body["last"] = last;
+            body["attempt"] = attempt;
             body["pending"] = pending.into();
             reply(StatusCode::OK, body)
         }
         Err(why) => reply(
             StatusCode::BAD_GATEWAY,
-            json!({"error": why, "last": last, "pending": pending}),
+            json!({"error": why, "last": last, "attempt": attempt, "pending": pending}),
         ),
     }
 }
@@ -127,10 +153,11 @@ async fn handle(service: Arc<Service>, request: Request<Incoming>) -> Reply {
     match request.uri().path() {
         "/health" if get => blocking(move || health(&service)).await,
         "/api/updates" if get || post => {
-            let same_origin = request
-                .headers()
-                .get(ORIGIN)
-                .is_some_and(|o| o.as_bytes() == service.origin.as_bytes());
+            let mut origins = request.headers().get_all(ORIGIN).iter();
+            let same_origin = origins
+                .next()
+                .is_some_and(|o| o.as_bytes() == service.origin.as_bytes())
+                && origins.next().is_none();
             if post && !same_origin {
                 return refused(StatusCode::FORBIDDEN, "Invalid origin");
             }
@@ -202,22 +229,57 @@ pub fn serve(service: Service) -> Result<()> {
 }
 
 /// The root unit's half: take the request and upgrade to exactly that version.
+///
+/// Who may cause this: whoever can write the spool, which is the service's account. It is trusted to
+/// ask for any newer release signed with the release key, and for nothing else: not an older one, an
+/// unsigned one, another address or another path. The owner's sign-in is checked by the service.
+///
+/// The request is claimed by renaming it, once no other update or installer is running, and the
+/// claim stays until how it ended is recorded: another installer or an interruption does not lose
+/// it, and the next `apply` takes it up again.
 pub fn apply(mut options: Options, spool: &std::path::Path) -> Result<String> {
-    let path = spool.join("request");
-    // The spool belongs to the service's user, so the file is untrusted: no link, a few bytes.
-    let read = manifest::open(&path).and_then(|file| {
-        let mut text = String::new();
-        file.take(33)
-            .read_to_string(&mut text)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-        Ok(text)
-    });
-    let removed = fs::remove_file(&path);
-    let version = read?;
-    removed.map_err(|e| format!("{}: {e}", path.display()))?;
-    if version.len() > 32 || !manifest::version(&version) {
-        return Err("the request is not a version".into());
+    let claim = spool.join("claim");
+    let _lock = upgrade::wait_until_free(&options)?;
+    if fs::symlink_metadata(&claim).is_err() {
+        let request = spool.join("request");
+        fs::rename(&request, &claim).map_err(|e| format!("{}: {e}", request.display()))?;
     }
-    options.to = Some(version);
-    upgrade::update(&options)
+    // The spool belongs to the service's user, so the file is untrusted: no link, a few bytes.
+    let version = manifest::open(&claim)
+        .and_then(|file| {
+            let mut text = String::new();
+            file.take(33)
+                .read_to_string(&mut text)
+                .map_err(|e| format!("{}: {e}", claim.display()))?;
+            Ok(text)
+        })
+        .and_then(|text| {
+            if text.len() <= 32 && manifest::version(&text) {
+                Ok(text)
+            } else {
+                Err("the request is not a version".into())
+            }
+        });
+    let release = || fs::remove_file(&claim).map_err(|e| format!("{}: {e}", claim.display()));
+    let version = match version {
+        Ok(version) => version,
+        Err(why) => {
+            release()?;
+            return Err(why);
+        }
+    };
+    upgrade::attempted(&options, &version, "running", None)?;
+    options.to = Some(version.clone());
+    let done = loop {
+        let done = upgrade::update_locked(&options);
+        match &done {
+            // Another installer got in first: wait it out and try again, the claim kept.
+            Err(why) if why == upgrade::INSTALLER_BUSY => upgrade::wait_for_installer(&options)?,
+            _ => break done,
+        }
+    };
+    let outcome = if done.is_ok() { "done" } else { "failed" };
+    upgrade::attempted(&options, &version, outcome, done.as_ref().err())?;
+    release()?;
+    done
 }

@@ -21,6 +21,13 @@ publish(){ # version, and whether it is the latest
 set -e
 [[ \$1 == --upgrade ]]
 [[ \${FAKE:-ok} != restored ]] || exit 1
+# Another installer takes the lock after the request was claimed, once.
+if [[ \${FAKE:-ok} == contended && ! -e \$tmp/contended ]]; then
+  touch "\$tmp/contended"
+  python3 -I -c 'import fcntl,sys,time; f=open(sys.argv[1],"a"); fcntl.flock(f, fcntl.LOCK_EX); open(sys.argv[2],"w"); time.sleep(1)' "\$tmp/base/install.lock" "\$tmp/taken" </dev/null >/dev/null 2>&1 &
+  until [[ -e \$tmp/taken ]]; do sleep 0.05; done
+  exit 1
+fi
 [[ \${FAKE:-ok} != unswitched ]] || { rm -f "\$tmp/health.json"; exit 1; }
 mkdir -p "\$tmp/base/releases/r$1"; echo $1 > "\$tmp/base/releases/r$1/openagentinboxd"
 # The switch is recorded with the installer's own function, so what it writes is what is read.
@@ -195,5 +202,31 @@ out=$(web -b oai_session=good "$at"); want '"result":"updated"'; want '"update_a
 echo untouched > "$tmp/target"; ln -s "$tmp/target" "$tmp/spool/request"
 out=$(run apply --spool "$tmp/spool" 2>&1) && exit 1; want 'not a regular file'; [[ ! -e $tmp/spool/request && $(cat "$tmp/target") == untouched ]]
 printf '1.1.0 --base /' > "$tmp/spool/request"; out=$(run apply --spool "$tmp/spool" 2>&1) && exit 1; want 'not a version'
+# A second Origin header is not the console's.
+out=$(web -b oai_session=good -H 'Origin: https://inbox.example' -H 'Origin: https://evil.example' --data-binary '{"version":"1.1.0"}' "$at"); want ' 403'
+# Whoever can write the spool may ask for a newer signed release, and nothing older: no session is involved.
+fresh; rm -f "$tmp/spool/"*; printf '1.1.0' > "$tmp/spool/request"; out=$(run apply --spool "$tmp/spool"); want 'updated 1.0.0 to 1.1.0'
+grep -q '"error":null' "$tmp/base/apply.json"
+printf '1.0.0' > "$tmp/spool/request"; out=$(run apply --spool "$tmp/spool" 2>&1) && exit 1; want 'is older than'; serving 1.1.0
+out=$(web -b oai_session=good "$at"); want '"version":"1.0.0"'; want 'is older than'
+# A busy updater or installer does not lose the request: it is taken once both are free.
+for held in update.lock install.lock; do
+  fresh; printf '1.1.0' > "$tmp/spool/request"
+  python3 -I -c 'import fcntl,sys,time; f=open(sys.argv[1],"a"); fcntl.flock(f, fcntl.LOCK_EX); print("held", flush=True); time.sleep(2)' "$tmp/base/$held" > "$tmp/held" &
+  holder=$!
+  until grep -q held "$tmp/held" 2>/dev/null; do sleep 0.05; done
+  run apply --spool "$tmp/spool" > "$tmp/applied" 2>&1 & applying=$!
+  sleep 1; [[ -f $tmp/spool/request ]] || { echo "claimed while $held was held" >&2; exit 1; }
+  wait "$applying"; grep -q 'updated 1.0.0 to 1.1.0' "$tmp/applied"; wait "$holder"; rm "$tmp/held"
+done
+[[ -z $(ls "$tmp/spool") ]]
+fresh; rm -f "$tmp/contended" "$tmp/taken"; printf '1.1.0' > "$tmp/spool/request"
+out=$(FAKE=contended run apply --spool "$tmp/spool"); want 'updated 1.0.0 to 1.1.0'; [[ -e $tmp/contended && -z $(ls "$tmp/spool") ]]
+grep -q '"state":"done"' "$tmp/base/apply.json"
+# Interrupted after the claim: it is still pending, no second request is taken, and apply resumes it.
+fresh; printf '1.1.0' > "$tmp/spool/claim"
+out=$(web -b oai_session=good "$at"); want '"pending":true'
+out=$(ask good https://inbox.example '{"version":"1.1.0"}'); want ' 409'
+out=$(run apply --spool "$tmp/spool"); want 'updated 1.0.0 to 1.1.0'; [[ -z $(ls "$tmp/spool") ]]
 out=$("$update" serve --origin https://inbox.example --listen 0.0.0.0:1 2>&1) && exit 1; want 'loopback only'
 echo 'update flow checks passed'
