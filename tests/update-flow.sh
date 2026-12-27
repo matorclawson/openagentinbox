@@ -145,4 +145,55 @@ out=$(run update 2>&1) && exit 1; want 'signature does not verify'; serving 1.0.
 rm -rf "$tmp/www"; cp -R "$tmp/www.good" "$tmp/www"; chmod 666 "$tmp/release.pub"
 out=$(run update 2>&1) && exit 1; want 'others can write the release key'; serving 1.0.0
 if compgen -G "$tmp/base/oai-update.*" >/dev/null; then echo 'staging left behind' >&2; exit 1; fi
+# The service: health for anyone, updates for the owner only, and a request that names a version.
+rm -rf "$tmp/www"; cp -R "$tmp/www.good" "$tmp/www"; chmod 644 "$tmp/release.pub"; fresh; mkdir -p "$tmp/spool"
+read -r daemon service < <(python3 -I -c 'import socket
+s=[socket.socket() for _ in range(2)]
+[x.bind(("127.0.0.1",0)) for x in s]
+print(*[x.getsockname()[1] for x in s])')
+python3 -I - "$daemon" "$tmp/health.json" <<'PY' &
+import http.server, sys
+port, health = int(sys.argv[1]), sys.argv[2]
+class Daemon(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/api/health":
+            body = open(health, "rb").read()
+        else:
+            body = b'{"name":"owner"}' if self.headers.get("Cookie") == "oai_session=good" else b'{"name":null}'
+        self.send_response(200); self.end_headers(); self.wfile.write(body)
+    def log_message(self, *a): pass
+http.server.HTTPServer(("127.0.0.1", port), Daemon).serve_forever()
+PY
+daemon_pid=$!
+disown "$daemon_pid"
+"$update" serve --origin https://inbox.example --listen "127.0.0.1:$service" --spool "$tmp/spool" --key "$tmp/release.pub" \
+  --releases "file://$tmp/www" --base "$tmp/base" --db "$tmp/console.sqlite" --health "http://127.0.0.1:$daemon/api/health" --wait 0 > "$tmp/serve.log" &
+serve_pid=$!
+disown "$serve_pid"
+trap 'kill $daemon_pid $serve_pid 2>/dev/null; rm -rf "$tmp"' EXIT
+for _ in $(seq 100); do curl -s -o /dev/null "http://127.0.0.1:$service/health" && curl -s -o /dev/null "http://127.0.0.1:$daemon/api/health" && break; sleep 0.05; done
+web(){ curl -s -w ' %{http_code}' "$@"; }
+at="http://127.0.0.1:$service/api/updates"
+out=$(web "http://127.0.0.1:$service/health"); want '"status":"ok"'; want '"version":"1.0.0"'; want '"commit":null'; want ' 200'
+out=$(web "$at"); want ' 401'
+out=$(web -b oai_session=bad "$at"); want ' 401'
+out=$(web -b oai_session=good "$at"); want '"update_available":true'; want '"latest":"1.1.0"'; want '"pending":false'; want ' 200'
+ask(){ web -b "oai_session=$1" -H "Origin: $2" --data-binary "$3" "$at"; }
+out=$(ask good https://evil.example '{"version":"1.1.0"}'); want ' 403'
+out=$(web -b oai_session=good --data-binary '{"version":"1.1.0"}' "$at"); want ' 403'
+out=$(ask bad https://inbox.example '{"version":"1.1.0"}'); want ' 401'
+out=$(ask good https://inbox.example '{"version":"1.1.0; id"}'); want ' 400'
+out=$(ask good https://inbox.example '{"version":"1.1.0","base":"/"}'); want ' 400'
+out=$(ask good https://inbox.example "$(printf 'x%.0s' {1..600})"); want ' 413'
+[[ ! -e $tmp/spool/request ]]
+out=$(ask good https://inbox.example '{"version":"1.1.0"}'); want ' 202'; [[ $(cat "$tmp/spool/request") == 1.1.0 ]]
+out=$(ask good https://inbox.example '{"version":"1.1.0"}'); want ' 409'
+out=$(run apply --spool "$tmp/spool"); want 'updated 1.0.0 to 1.1.0'; serving 1.1.0; [[ ! -e $tmp/spool/request ]]
+out=$(web "http://127.0.0.1:$service/health"); want '"commit":"aaaa'; want '"released_at":"2026-12-26T'
+out=$(web -b oai_session=good "$at"); want '"result":"updated"'; want '"update_available":false'
+# The root half trusts nothing in the spool.
+echo untouched > "$tmp/target"; ln -s "$tmp/target" "$tmp/spool/request"
+out=$(run apply --spool "$tmp/spool" 2>&1) && exit 1; want 'not a regular file'; [[ ! -e $tmp/spool/request && $(cat "$tmp/target") == untouched ]]
+printf '1.1.0 --base /' > "$tmp/spool/request"; out=$(run apply --spool "$tmp/spool" 2>&1) && exit 1; want 'not a version'
+out=$("$update" serve --origin https://inbox.example --listen 0.0.0.0:1 2>&1) && exit 1; want 'loopback only'
 echo 'update flow checks passed'

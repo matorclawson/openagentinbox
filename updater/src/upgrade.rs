@@ -11,13 +11,15 @@ use std::{
     io::{Read, Write},
     os::{
         fd::AsRawFd,
-        unix::fs::{DirBuilderExt, MetadataExt},
+        unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt},
     },
     path::{Path, PathBuf},
     process::{Command, Stdio},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+
+const STATE: &str = "update-state.json";
 
 pub struct Options {
     pub key: String,
@@ -146,6 +148,7 @@ fn curl(
     output: Option<&Path>,
     limit: u64,
     seconds: u32,
+    header: Option<&str>,
 ) -> Result<Vec<u8>> {
     let protocol = protocol(endpoint, address)?;
     let mut command = program("curl");
@@ -164,9 +167,17 @@ fn curl(
     command.args(["--max-redirs", "5", "--proto", protocol]);
     command.args(["--max-time", &seconds.to_string()]);
     command.args(["--max-filesize", &limit.to_string()]);
+    if header.is_some() {
+        // Read from stdin: a command line is readable by other users.
+        command.args(["--header", "@-"]);
+        command.stdin(Stdio::piped());
+    }
     command.arg("--").arg(address);
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = command.spawn().map_err(fail("curl"))?;
+    if let (Some(header), Some(mut stdin)) = (header, child.stdin.take()) {
+        stdin.write_all(header.as_bytes()).map_err(fail("curl"))?;
+    }
     // curl's own limit goes by the declared length, which a server need not send.
     let mut body = child
         .stdout
@@ -193,13 +204,43 @@ fn curl(
     Ok(kept)
 }
 
-fn running(options: &Options) -> Result<String> {
-    let body = curl(Endpoint::Health, &options.health, None, 4096, 3)?;
+pub fn running(options: &Options) -> Result<String> {
+    let body = curl(Endpoint::Health, &options.health, None, 4096, 3, None)?;
     let health: Value = serde_json::from_slice(&body).map_err(|_| "health is not JSON")?;
     match (health["product"].as_str(), health["version"].as_str()) {
         (Some("openagentinbox"), Some(v)) if manifest::version(v) => Ok(v.into()),
         _ => Err("health does not name an OpenAgentInbox version".into()),
     }
+}
+
+/// Whether the daemon itself takes this session cookie for the owner's.
+pub fn signed_in(options: &Options, cookie: &str) -> Result<bool> {
+    let base = options
+        .health
+        .strip_suffix("health")
+        .ok_or("the health address does not end in health")?;
+    let header = format!("Cookie: oai_session={cookie}\n");
+    let address = format!("{base}session");
+    let body = curl(Endpoint::Health, &address, None, 4096, 3, Some(&header))?;
+    let session: Value = serde_json::from_slice(&body).map_err(|_| "session is not JSON")?;
+    Ok(session["name"].is_string())
+}
+
+fn read_json(path: &Path) -> Option<Value> {
+    serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
+}
+
+/// What the last verified upgrade installed.
+pub fn installed(options: &Options) -> Option<Value> {
+    read_json(&options.base.join("installed.json"))
+}
+
+/// The result of the last upgrade or rollback, without its paths.
+pub fn last(options: &Options) -> Value {
+    read_json(&options.base.join("update-state.json")).map_or(
+        Value::Null,
+        |s| json!({"from": s["from"], "to": s["to"], "result": s["result"]}),
+    )
 }
 
 fn serves(options: &Options, version: &str) -> bool {
@@ -234,6 +275,7 @@ fn offered(options: &Options, key: &[u8], dir: &Path) -> Result<(Release, String
             Some(&dir.join(name)),
             limit,
             60,
+            None,
         )?;
     }
     let release = manifest::manifest(dir, key)?;
@@ -351,12 +393,14 @@ fn active(options: &Options) -> Result<PathBuf> {
     Ok(active)
 }
 
-fn record(options: &Options, state: &Value) -> Result<()> {
-    let path = options.base.join("update-state.json");
-    let next = options.base.join("update-state.json.next");
+fn record(options: &Options, name: &str, state: &Value) -> Result<()> {
+    let path = options.base.join(name);
+    let next = options.base.join(format!("{name}.next"));
     fs::File::create(&next)
         .and_then(|mut file| {
             file.write_all(format!("{state}\n").as_bytes())?;
+            // The unprivileged service reads these; the umask of a root unit would hide them.
+            file.set_permissions(fs::Permissions::from_mode(0o644))?;
             file.sync_all()
         })
         .map_err(fail(next.display()))?;
@@ -498,7 +542,7 @@ pub fn update(options: &Options) -> Result<String> {
     ] {
         let address = format!("{assets}/{name}");
         let path = staging.0.join(&name);
-        curl(Endpoint::Release, &address, Some(&path), limit, 600)?;
+        curl(Endpoint::Release, &address, Some(&path), limit, 600, None)?;
     }
     manifest::verify(&staging.0, &key)?;
     // Never replace the record of an upgrade that may still be running.
@@ -519,7 +563,7 @@ pub fn update(options: &Options) -> Result<String> {
         "schema": schema(&options.db)?,
         "result": "started",
     });
-    record(options, &state)?;
+    record(options, STATE, &state)?;
     drop(installer_lock);
     let installed = program("bash")
         .arg(staging.0.join(&installer))
@@ -531,10 +575,13 @@ pub fn update(options: &Options) -> Result<String> {
     let _installer_lock = no_installer(options)?;
     let mut finish = |result: &str| {
         state["result"] = result.into();
-        record(options, &state).map(|()| state.clone())
+        record(options, STATE, &state).map(|()| state.clone())
     };
     if installed && serves(options, &to) {
         finish("updated")?;
+        let release =
+            json!({"version": to, "commit": release.commit, "released_at": release.released_at});
+        record(options, "installed.json", &release)?;
         return Ok(format!("updated {from} to {to}"));
     }
     // Before the public port, the installer restores the previous release itself.
@@ -568,7 +615,7 @@ pub fn rollback(options: &Options) -> Result<String> {
     }
     switch_back(options, &state)?;
     state["result"] = "rolled back".into();
-    record(options, &state)?;
+    record(options, STATE, &state)?;
     Ok(format!(
         "switched back to {}; the store is unchanged",
         state["from"].as_str().unwrap_or_default()

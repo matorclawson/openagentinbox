@@ -76,7 +76,13 @@ installer's `--upgrade`, which takes the store snapshot and restores it if the n
 on its private port. Once the new release has served the public port, the updater only switches
 the program back, never the store, and refuses if the store's schema changed; recover by hand
 from the pre-upgrade copy then. It rolls back only the switch that the installer recorded
-for its own run in `/opt/openagentinbox/transition`. The installer does not install this command yet.
+for its own run in `/opt/openagentinbox/transition`.
+
+`openagentinbox-update serve --origin URL` answers `GET /health` and, for the signed-in owner
+only, `GET` and `POST /api/updates` on `127.0.0.1:4311`; a POST names a version and needs the
+console's origin. It runs unprivileged and asks the daemon who a session belongs to. The request
+is a file in `/var/lib/openagentinbox-update` that `openagentinbox-update apply`, run as root,
+verifies and installs. No unit or proxy route is installed yet. The installer does not install this command yet.
 
 Build web release archives on ENG-UK. Test deployable Go services on their
 target OS and architecture. Run Darwin tools on ENG-UK. The small VPSes

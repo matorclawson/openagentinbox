@@ -1,20 +1,31 @@
 //! `openagentinbox-update`: verify a release, check for one, install it, or switch back.
 mod manifest;
+mod serve;
 mod upgrade;
 
-use std::{path::Path, process::ExitCode, time::Duration};
+use std::{
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    process::ExitCode,
+    time::Duration,
+};
 use upgrade::Options;
 
 const USAGE: &str = "usage: openagentinbox-update verify DIR --key PUBLIC.pem
        openagentinbox-update check [--to VERSION]
        openagentinbox-update update [--to VERSION]
        openagentinbox-update rollback
+       openagentinbox-update serve --origin URL [--listen ADDRESS] [--spool DIR]
+       openagentinbox-update apply [--spool DIR]
 options: --key PEM --releases URL --base DIR --db PATH --health URL --service UNIT --wait SECONDS";
 
 fn run(args: &[String]) -> manifest::Result<String> {
     let mut words = Vec::new();
     let mut options = Options::default();
     let mut args = args.iter();
+    let mut listen = SocketAddr::from(([127, 0, 0, 1], 4311));
+    let mut origin = String::new();
+    let mut spool = PathBuf::from("/var/lib/openagentinbox-update");
     while let Some(arg) = args.next() {
         if !arg.starts_with("--") {
             words.push(arg.as_str());
@@ -29,6 +40,9 @@ fn run(args: &[String]) -> manifest::Result<String> {
             "--health" => options.health = value,
             "--service" => options.service = value,
             "--to" => options.to = Some(value),
+            "--listen" => listen = value.parse().map_err(|_| USAGE)?,
+            "--origin" => origin = value,
+            "--spool" => spool = value.into(),
             "--wait" => options.wait = Duration::from_secs(value.parse().map_err(|_| USAGE)?),
             _ => return Err(USAGE.into()),
         }
@@ -48,6 +62,14 @@ fn run(args: &[String]) -> manifest::Result<String> {
         ["check"] => upgrade::check(&options),
         ["update"] => upgrade::update(&options),
         ["rollback"] => upgrade::rollback(&options),
+        ["apply"] => serve::apply(options, &spool),
+        ["serve"] => serve::serve(serve::Service {
+            options,
+            listen,
+            origin,
+            spool,
+        })
+        .map(|()| String::new()),
         _ => Err(USAGE.into()),
     }
 }
