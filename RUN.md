@@ -82,11 +82,20 @@ for its own run in `/opt/openagentinbox/transition`.
 only, `GET` and `POST /api/updates` on `127.0.0.1:4311`; a POST names a version and needs the
 console's origin. It runs unprivileged and asks the daemon who a session belongs to. The request
 is a file in `/var/lib/openagentinbox-update` that `openagentinbox-update apply`, run as root,
-verifies and installs. No unit or proxy route is installed yet.
+verifies and installs.
 
 Who may start an upgrade: whoever can write that directory, which is the account the service (and
 today the daemon) runs as. That account is trusted to ask for any newer release signed with the
-release key, and nothing else; the owner's sign-in is checked by the service, not by `apply`. The installer does not install this command yet.
+release key, and nothing else; the owner's sign-in is checked by the service, not by `apply`.
+
+A release carries the updater for linux-arm64 only. Build it on tests-03/04 with `make
+updater-release`, then run `make release` with `INBOX_UPDATER_ARM64` naming that file and
+`INBOX_UPDATER_ARM64_SHA256` its digest; without them the release has none. The installers then
+run it once and, if it starts on that host (it needs glibc 2.39 or newer as built on tests-04),
+set up the units `openagentinbox-updates.service`, `openagentinbox-apply.path` and
+`openagentinbox-apply.service`. A new installation with the managed Caddy gets the two routes;
+an existing host or a custom proxy needs `/api/updates` and `/health` routed to
+`127.0.0.1:4311` by hand. The release key goes in `/etc/openagentinbox/release-trust.pub`.
 
 Build web release archives on ENG-UK. Test deployable Go services on their
 target OS and architecture. Run Darwin tools on ENG-UK. The small VPSes

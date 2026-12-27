@@ -66,6 +66,7 @@ for target in linux-arm64 linux-amd64 darwin-arm64; do
   mkdir -p "$stage/dist/$target"
   GOOS=${target%-*} GOARCH=${target#*-} go build -trimpath -ldflags='-s -w -buildid=' -o "$stage/dist/$target/openagentinboxd" ./cmd/openagentinboxd
 done
+bash "$repo/scripts/use-updater.sh" "$stage"
 install -m 755 install-openagentinbox.sh "$stage/install-openagentinbox.sh"
 install -m 755 scripts/build-console-release.sh "$stage/scripts/build-console-release.sh"
 cp -R web/deploy "$stage/web/deploy"

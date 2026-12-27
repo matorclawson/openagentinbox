@@ -14,6 +14,9 @@ esac
 if [[ -f "$root/dist/$platform/openagentinboxd" && -d "$root/dist/ui" ]]; then
  install -m 755 "$root/dist/$platform/openagentinboxd" "$out/openagentinboxd"
  cp -R "$root/dist/ui" "$out/ui"
+ if [[ -f "$root/dist/$platform/openagentinbox-update" ]]; then
+  install -m 755 "$root/dist/$platform/openagentinbox-update" "$out/openagentinbox-update"
+ fi
 else
  (cd "$root"; CGO_ENABLED=0 go build -trimpath -o "$out/openagentinboxd" ./cmd/openagentinboxd)
  (cd "$root/web"; npm ci --no-audit --no-fund; npm run typecheck; NEXT_TELEMETRY_DISABLED=1 npm run build)
