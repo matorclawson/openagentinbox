@@ -13,8 +13,25 @@ previous=$(readlink -e "$base/active")
 [[ $previous == "$base/releases/"* && -x $previous/openagentinboxd ]] || exit 1
 systemctl is-active --quiet "$service"
 old=$(curl -fsS --max-time 3 "$health")
+# BEGIN updater_setup
+# The inbox is upgraded whatever happens here.
+updater_setup(){
+  if ! bash "$root/web/deploy/updater-units.sh"; then
+    echo 'The update service could not be set up; upgrading from Settings stays unavailable.' >&2
+  elif bash "$root/web/deploy/updater-units.sh" runs "$base/active/openagentinbox-update" && [[ ! -e ${UPDATER_ROUTED:-/etc/openagentinbox/updates.routed} ]]; then
+    echo 'To upgrade from Settings, route /api/updates and /health to 127.0.0.1:4311 in your proxy.'
+  fi
+}
+# END updater_setup
+# BEGIN already_serving
+# A run that ended before the update service was set up is finished by running the installer again.
+if [[ $old == *"\"version\":\"$version\""* ]]; then
+  echo "$version is already serving."
+  updater_setup
+  exit 0
+fi
+# END already_serving
 case "$old" in
-  *'"version":"0.16.0"'*) echo '0.16.0 is already serving.'; exit 0;;
   *'"version":"0.15.0"'*) before=0.15.0;;
   *'"version":"0.14.0"'*) before=0.14.0;;
   *'"version":"0.13.4"'*) before=0.13.4;;
@@ -298,14 +315,7 @@ MSG
 }
 if systemctl start "$service" && wait_public; then
   echo "Serving $version. Previous release retained at $previous. Pre-upgrade copy: $snap"
-  # BEGIN updater_setup
-  # The inbox is upgraded whatever happens here.
-  if ! bash "$root/web/deploy/updater-units.sh"; then
-    echo 'The update service could not be set up; upgrading from Settings stays unavailable.' >&2
-  elif bash "$root/web/deploy/updater-units.sh" runs "$base/active/openagentinbox-update" && [[ ! -e ${UPDATER_ROUTED:-/etc/openagentinbox/updates.routed} ]]; then
-    echo 'To upgrade from Settings, route /api/updates and /health to 127.0.0.1:4311 in your proxy.'
-  fi
-  # END updater_setup
+  updater_setup
   # Keep the newest three copies. Failed stores are never removed here.
   mapfile -t stale < <(ls -1t "$snaps"/pre-*.sqlite 2>/dev/null | tail -n +4)
   (( ${#stale[@]} == 0 )) || rm -f -- "${stale[@]}"
