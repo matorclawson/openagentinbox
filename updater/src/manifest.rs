@@ -26,6 +26,13 @@ pub struct Release {
     pub commit: String,
     pub released_at: String,
     pub platforms: Vec<String>,
+    digests: Vec<String>,
+}
+
+impl Release {
+    pub fn installer(&self) -> String {
+        format!("openagentinbox-install-{}.sh", self.version)
+    }
 }
 
 fn base64(text: &str) -> Result<Vec<u8>> {
@@ -100,7 +107,7 @@ fn hex(value: &str, length: usize) -> bool {
 }
 
 /// Three dot-separated numbers: the version names files, so nothing else is allowed in it.
-fn version(value: &str) -> bool {
+pub fn version(value: &str) -> bool {
     value.split('.').count() == 3
         && value
             .split('.')
@@ -167,7 +174,7 @@ pub fn read_text(path: &Path) -> Result<String> {
         .map_err(|_| format!("{}: not text", path.display()))
 }
 
-fn sha256(path: &Path) -> Result<String> {
+pub fn sha256(path: &Path) -> Result<String> {
     let mut hash = digest::Context::new(&digest::SHA256);
     each_chunk(path, INSTALLER_LIMIT, |chunk| hash.update(chunk))?;
     Ok(hash
@@ -231,9 +238,29 @@ impl<'de> Visitor<'de> for UniqueVisitor {
     }
 }
 
-/// Check the manifest in `dir`, then every artifact it lists. The manifest is parsed only after
-/// its signature over the exact bytes verifies.
+/// Check the manifest in `dir`, then every artifact it lists.
 pub fn verify(dir: &Path, key: &[u8]) -> Result<Release> {
+    let release = manifest(dir, key)?;
+    let installer = release.installer();
+    let actual = sha256(&dir.join(&installer))?;
+    if release.digests.iter().any(|expected| *expected != actual) {
+        return Err(format!("{installer}: the SHA-256 does not match"));
+    }
+    let statement = format!(
+        "openagentinbox.release.1\n{installer}\n{}\n{}\n{actual}\n",
+        release.version, release.commit
+    );
+    signed(
+        key,
+        statement.as_bytes(),
+        &read_text(&dir.join(format!("{installer}.sig")))?,
+        &installer,
+    )?;
+    Ok(release)
+}
+
+/// The manifest alone, parsed only after its signature over the exact bytes verifies.
+pub fn manifest(dir: &Path, key: &[u8]) -> Result<Release> {
     let bytes = read(&dir.join("MANIFEST.json"), MANIFEST_LIMIT)?;
     let sig = read_text(&dir.join("MANIFEST.json.sig"))?;
     signed(key, &bytes, &sig, "MANIFEST.json")?;
@@ -265,6 +292,7 @@ pub fn verify(dir: &Path, key: &[u8]) -> Result<Release> {
         .filter(|a| !a.is_empty())
         .ok_or("the manifest lists no artifact")?;
     let installer = format!("openagentinbox-install-{release}.sh");
+    let mut digests = Vec::new();
     for (platform, entry) in artifacts {
         if !PLATFORMS.contains(&platform.as_str()) {
             return Err(format!("unknown platform: {platform}"));
@@ -277,24 +305,17 @@ pub fn verify(dir: &Path, key: &[u8]) -> Result<Release> {
             ));
         }
         let expected = text(a, "sha256")?;
-        let actual = sha256(&dir.join(&installer))?;
-        if !hex(expected, 64) || actual != expected {
-            return Err(format!("{installer}: the SHA-256 does not match"));
+        if !hex(expected, 64) {
+            return Err(format!("{platform}: sha256 is not valid"));
         }
-        let statement =
-            format!("openagentinbox.release.1\n{installer}\n{release}\n{commit}\n{expected}\n");
-        signed(
-            key,
-            statement.as_bytes(),
-            &read_text(&dir.join(&sig_file))?,
-            &installer,
-        )?;
+        digests.push(expected.to_string());
     }
     Ok(Release {
         version: release.into(),
         commit: commit.into(),
         released_at: released_at.into(),
         platforms: artifacts.keys().cloned().collect(),
+        digests,
     })
 }
 

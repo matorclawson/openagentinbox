@@ -70,6 +70,13 @@ key signs it on their own computer with `node scripts/sign-release.mjs DIR KEY.p
 DIR --key PUBLIC.pem` (`updater/`, `make verify-updater`) accepts a release only if every
 signature and digest matches. No release key exists yet, so nothing consumes the signatures.
 
+On a systemd installation, as root, `openagentinbox-update check`, `update [--to VERSION]` and
+`rollback` use the key at `/etc/openagentinbox/release-trust.pub`. `update` runs the verified
+installer's `--upgrade`, which takes the store snapshot and restores it if the new release fails
+on its private port. Once the new release has served the public port, the updater only switches
+the program back, never the store, and refuses if the store's schema changed; recover by hand
+from the pre-upgrade copy then. The installer does not install this command yet.
+
 Build web release archives on ENG-UK. Test deployable Go services on their
 target OS and architecture. Run Darwin tools on ENG-UK. The small VPSes
 are for load, concurrency and soak measurements. Do not build or test

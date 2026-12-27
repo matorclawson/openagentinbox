@@ -196,3 +196,4 @@ verify-updater:
 	CARGO_TARGET_DIR="$(CURDIR)/build/updater" cargo test --manifest-path updater/Cargo.toml --locked --offline
 	CARGO_TARGET_DIR="$(CURDIR)/build/updater" cargo build --manifest-path updater/Cargo.toml --locked --offline
 	bash tests/release-signature.sh "$(CURDIR)/build/updater/debug/openagentinbox-update"
+	bash tests/update-flow.sh "$(CURDIR)/build/updater/debug/openagentinbox-update"

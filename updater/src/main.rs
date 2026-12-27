@@ -1,24 +1,55 @@
-//! `openagentinbox-update verify DIR --key release-public.pem`
+//! `openagentinbox-update`: verify a release, check for one, install it, or switch back.
 mod manifest;
+mod upgrade;
 
-use std::{path::Path, process::ExitCode};
+use std::{path::Path, process::ExitCode, time::Duration};
+use upgrade::Options;
+
+const USAGE: &str = "usage: openagentinbox-update verify DIR --key PUBLIC.pem
+       openagentinbox-update check [--to VERSION]
+       openagentinbox-update update [--to VERSION]
+       openagentinbox-update rollback
+options: --key PEM --releases URL --base DIR --db PATH --health URL --service UNIT --wait SECONDS";
 
 fn run(args: &[String]) -> manifest::Result<String> {
-    let [command, dir, flag, key] = args else {
-        return Err("usage: openagentinbox-update verify DIR --key PUBLIC.pem".into());
-    };
-    if command != "verify" || flag != "--key" {
-        return Err("usage: openagentinbox-update verify DIR --key PUBLIC.pem".into());
+    let mut words = Vec::new();
+    let mut options = Options::default();
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        if !arg.starts_with("--") {
+            words.push(arg.as_str());
+            continue;
+        }
+        let value = args.next().ok_or(USAGE)?.clone();
+        match arg.as_str() {
+            "--key" => options.key = value,
+            "--releases" => options.releases = value,
+            "--base" => options.base = value.into(),
+            "--db" => options.db = value.into(),
+            "--health" => options.health = value,
+            "--service" => options.service = value,
+            "--to" => options.to = Some(value),
+            "--wait" => options.wait = Duration::from_secs(value.parse().map_err(|_| USAGE)?),
+            _ => return Err(USAGE.into()),
+        }
     }
-    let pem = manifest::read_text(Path::new(key))?;
-    let release = manifest::verify(Path::new(dir), &manifest::public_key(&pem)?)?;
-    Ok(format!(
-        "verified {} at {}, released {}, for {}",
-        release.version,
-        release.commit,
-        release.released_at,
-        release.platforms.join(" ")
-    ))
+    match words[..] {
+        ["verify", dir] => {
+            let pem = manifest::read_text(Path::new(&options.key))?;
+            let release = manifest::verify(Path::new(dir), &manifest::public_key(&pem)?)?;
+            Ok(format!(
+                "verified {} at {}, released {}, for {}",
+                release.version,
+                release.commit,
+                release.released_at,
+                release.platforms.join(" ")
+            ))
+        }
+        ["check"] => upgrade::check(&options),
+        ["update"] => upgrade::update(&options),
+        ["rollback"] => upgrade::rollback(&options),
+        _ => Err(USAGE.into()),
+    }
 }
 
 fn main() -> ExitCode {
