@@ -89,7 +89,7 @@ function Updates(){
       <div role="status">
         {progress?.step==="working" ? <p>{state?.kind==="unreachable" || !version ? "Restarting. Reconnecting…" : "Upgrading to "+target+"…"}</p>
           : progress?.step==="done" ? <p>Upgraded to {target}. <button onClick={()=>location.reload()}>Reload</button></p>
-          : progress?.step==="failed" ? <p>The upgrade to {target} failed: {progress.why}</p>
+          : progress?.step==="failed" ? <p>{progress.why}</p>
           : state?.kind==="unreachable" ? <p>The update service is not answering.</p>
           : state?.kind==="answer" && !offer ? <p>{state.problem}</p>
           : offer && !offer.available ? <p>You have the latest release.</p> : null}

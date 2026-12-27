@@ -41,7 +41,10 @@ export type Upgrade = { step: "working" } | { step: "done" } | { step: "failed";
 export function upgrade(target: string, installed: string, state: Updater): Upgrade {
   if (installed === target) return { step: "done" };
   if (state.kind === "answer" && !state.pending && state.attempt?.version === target && state.attempt.state === "failed")
-    return { step: "failed", why: state.attempt.error || "The upgrade did not finish" };
+  {
+    const why = state.attempt.error || `the upgrade to ${target} did not finish`;
+    return { step: "failed", why: why[0].toUpperCase() + why.slice(1) };
+  }
   return { step: "working" };
 }
 

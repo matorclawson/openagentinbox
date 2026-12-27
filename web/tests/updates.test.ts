@@ -27,7 +27,7 @@ test("an upgrade is done when the version is installed, and failed only once not
   assert.deepEqual(upgrade("0.16.1", "0.16.0", updater(503, "")), { step: "working" });
   // The record of an earlier try is still there while the new request waits.
   assert.deepEqual(upgrade("0.16.1", "0.16.0", updater(200, answer({ pending: true, attempt: failure }))), { step: "working" });
-  assert.deepEqual(upgrade("0.16.1", "0.16.0", updater(200, answer({ attempt: failure }))), { step: "failed", why: "switched back" });
+  assert.deepEqual(upgrade("0.16.1", "0.16.0", updater(200, answer({ attempt: failure }))), { step: "failed", why: "Switched back" });
   assert.deepEqual(upgrade("0.16.2", "0.16.0", updater(200, answer({ attempt: failure }))), { step: "working" });
 });
 
