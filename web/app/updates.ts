@@ -1,0 +1,53 @@
+// What the updater service and the daemon say, read defensively: during an upgrade either may
+// answer with a proxy's error page or not at all, and none of that is shown to the owner.
+
+export type Offer = {
+  current: string; latest: string; commit: string; releasedAt: string; available: boolean;
+};
+export type Attempt = { version: string; state: string; error: string };
+export type Updater =
+  | { kind: "absent" }        // this server has no updater, or its proxy does not route to it
+  | { kind: "unreachable" }   // restarting, or otherwise not answering
+  | { kind: "answer"; offer: Offer | null; problem: string; pending: boolean; attempt: Attempt | null };
+
+const text = (value: unknown) => typeof value === "string" ? value : "";
+const object = (value: unknown): Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {};
+
+export function parse(body: string): Record<string, unknown> {
+  try { return object(JSON.parse(body)); } catch { return {}; }
+}
+
+/** `GET /api/updates`. A server without the route answers 404 from the daemon. */
+export function updater(status: number, body: string): Updater {
+  if (status === 404) return { kind: "absent" };
+  const data = parse(body);
+  if ((status !== 200 && status !== 502) || typeof data.pending !== "boolean") return { kind: "unreachable" };
+  const offer = status === 200 && text(data.current) && text(data.latest)
+    ? { current: text(data.current), latest: text(data.latest), commit: text(data.commit),
+        releasedAt: text(data.released_at), available: data.update_available === true }
+    : null;
+  const tried = object(data.attempt);
+  return {
+    kind: "answer", offer, problem: offer ? "" : text(data.error) || "Could not check for updates",
+    pending: data.pending,
+    attempt: text(tried.version) ? { version: text(tried.version), state: text(tried.state), error: text(tried.error) } : null,
+  };
+}
+
+export type Upgrade = { step: "working" } | { step: "done" } | { step: "failed"; why: string };
+
+/** Where the upgrade to `target` stands, from the installed version and the updater's answer. */
+export function upgrade(target: string, installed: string, state: Updater): Upgrade {
+  if (installed === target) return { step: "done" };
+  if (state.kind === "answer" && !state.pending && state.attempt?.version === target && state.attempt.state === "failed")
+    return { step: "failed", why: state.attempt.error || "The upgrade did not finish" };
+  return { step: "working" };
+}
+
+export const shortCommit = (commit: string) => /^[0-9a-f]{40}$/.test(commit) ? commit.slice(0, 12) : "";
+
+export function releaseDate(value: string) {
+  const at = new Date(value);
+  return value && Number.isFinite(at.getTime()) ? at.toLocaleDateString(undefined, { dateStyle: "medium" }) : "";
+}
