@@ -84,15 +84,68 @@ fn key(options: &Options) -> Result<Vec<u8>> {
     manifest::public_key(&manifest::read_text(path)?)
 }
 
-/// HTTPS only, except for the `file:` addresses the tests use.
-fn curl(address: &str, output: Option<&Path>, limit: u64, seconds: u32) -> Result<Vec<u8>> {
-    let protocol = match address.split(':').next() {
-        Some("file") => "=file",
-        Some("http") if address.starts_with("http://127.0.0.1:") => "=http",
-        _ => "=https",
-    };
-    let mut command = Command::new("curl");
-    command.args(["--fail", "--silent", "--show-error", "--location"]);
+/// The programs this command runs, by fixed path, with an environment of its own: it runs as root,
+/// so nothing of the caller's decides what runs or how.
+#[cfg(not(feature = "fixture"))]
+fn program(name: &str) -> Command {
+    let mut command = Command::new(match name {
+        "bash" => "/bin/bash",
+        "curl" => "/usr/bin/curl",
+        _ => "/usr/bin/systemctl",
+    });
+    command.env_clear();
+    command.env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin");
+    command.env("HOME", "/nonexistent");
+    command
+}
+
+#[cfg(feature = "fixture")]
+fn program(name: &str) -> Command {
+    Command::new(name)
+}
+
+/// Releases come over HTTPS; health is asked of this host alone.
+#[derive(Clone, Copy)]
+enum Endpoint {
+    Release,
+    Health,
+}
+
+fn protocol(endpoint: Endpoint, address: &str) -> Result<&'static str> {
+    if cfg!(feature = "fixture") && address.starts_with("file:") {
+        return Ok("=file");
+    }
+    match endpoint {
+        Endpoint::Release if address.starts_with("https://") => Ok("=https"),
+        Endpoint::Health if address.starts_with("http://127.0.0.1:") => Ok("=http"),
+        Endpoint::Release => Err(format!("releases are fetched over https only: {address}")),
+        Endpoint::Health => Err(format!(
+            "health is asked of http://127.0.0.1 only: {address}"
+        )),
+    }
+}
+
+fn curl(
+    endpoint: Endpoint,
+    address: &str,
+    output: Option<&Path>,
+    limit: u64,
+    seconds: u32,
+) -> Result<Vec<u8>> {
+    let protocol = protocol(endpoint, address)?;
+    let mut command = program("curl");
+    // -q must come first: no configuration file is read.
+    command.args([
+        "-q",
+        "--fail",
+        "--silent",
+        "--show-error",
+        "--noproxy",
+        "127.0.0.1",
+    ]);
+    if matches!(endpoint, Endpoint::Release) {
+        command.args(["--location", "--proto-redir", protocol]);
+    }
     command.args(["--proto", protocol, "--max-time", &seconds.to_string()]);
     command.args(["--max-filesize", &limit.to_string()]);
     if let Some(path) = output {
@@ -107,7 +160,7 @@ fn curl(address: &str, output: Option<&Path>, limit: u64, seconds: u32) -> Resul
 }
 
 fn running(options: &Options) -> Result<String> {
-    let body = curl(&options.health, None, 4096, 3)?;
+    let body = curl(Endpoint::Health, &options.health, None, 4096, 3)?;
     let health: Value = serde_json::from_slice(&body).map_err(|_| "health is not JSON")?;
     match (health["product"].as_str(), health["version"].as_str()) {
         (Some("openagentinbox"), Some(v)) if manifest::version(v) => Ok(v.into()),
@@ -140,7 +193,14 @@ fn offered(options: &Options, key: &[u8], dir: &Path) -> Result<(Release, String
         None => format!("{}/latest/download", options.releases),
     };
     for (name, limit) in [("MANIFEST.json", 65536), ("MANIFEST.json.sig", 1024)] {
-        curl(&format!("{from}/{name}"), Some(&dir.join(name)), limit, 60)?;
+        let address = format!("{from}/{name}");
+        curl(
+            Endpoint::Release,
+            &address,
+            Some(&dir.join(name)),
+            limit,
+            60,
+        )?;
     }
     let release = manifest::manifest(dir, key)?;
     if options.to.as_ref().is_some_and(|v| *v != release.version) {
@@ -202,9 +262,8 @@ fn schema(db: &Path) -> Result<String> {
         .collect())
 }
 
-/// One update or rollback at a time. The lock lasts as long as the returned file.
-fn lock(options: &Options) -> Result<fs::File> {
-    let path = options.base.join("update.lock");
+fn flock(options: &Options, name: &str, held: &str) -> Result<fs::File> {
+    let path = options.base.join(name);
     let file = fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -212,9 +271,23 @@ fn lock(options: &Options) -> Result<fs::File> {
         .map_err(fail(path.display()))?;
     // SAFETY: flock takes a descriptor that `file` keeps open, and touches no memory.
     if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        return Err("another update or rollback is running".into());
+        return Err(held.into());
     }
     Ok(file)
+}
+
+/// One update or rollback at a time. The lock lasts as long as the returned file.
+fn lock(options: &Options) -> Result<fs::File> {
+    flock(
+        options,
+        "update.lock",
+        "another update or rollback is running",
+    )
+}
+
+/// The installer's own lock. An installer outlives a stopped updater, and holds this while it runs.
+fn no_installer(options: &Options) -> Result<fs::File> {
+    flock(options, "install.lock", "an installer is still running")
 }
 
 /// The release directory that `active` names.
@@ -234,13 +307,38 @@ fn record(options: &Options, state: &Value) -> Result<()> {
     fs::rename(&next, &path).map_err(fail(path.display()))
 }
 
-fn systemctl(args: &[&str]) -> Result<bool> {
-    let status = Command::new("systemctl").args(args).status();
-    Ok(status.map_err(fail("systemctl"))?.success())
+fn systemctl(args: &[&str]) -> Result<std::process::Output> {
+    program("systemctl")
+        .args(args)
+        .output()
+        .map_err(fail("systemctl"))
+}
+
+/// The units that write the store: the service, and the installer's private check of a release.
+const CHECK_UNIT: &str = "openagentinbox-upgrade-check.service";
+
+fn property(unit: &str, name: &str) -> Result<String> {
+    let out = systemctl(&["show", "-p", name, "--value", unit])?;
+    if !out.status.success() {
+        return Err(format!("could not ask systemd about {unit}"));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().into())
+}
+
+fn stop(unit: &str) -> Result<()> {
+    systemctl(&["stop", unit])?;
+    let state = property(unit, "ActiveState")?;
+    if !matches!(state.as_str(), "inactive" | "failed") || property(unit, "MainPID")? != "0" {
+        return Err(format!(
+            "could not confirm {unit} stopped; nothing was switched"
+        ));
+    }
+    Ok(())
 }
 
 /// Point `active` back at the release recorded before the upgrade and start it. The store is left
 /// as it is, so this is refused once the schema differs from the one that release last saw.
+/// The caller holds the installer's lock.
 fn switch_back(options: &Options, state: &Value) -> Result<()> {
     let text = |name: &str| {
         state[name]
@@ -248,32 +346,47 @@ fn switch_back(options: &Options, state: &Value) -> Result<()> {
             .ok_or_else(|| format!("the update record has no {name}"))
     };
     let (from, previous) = (text("from")?, PathBuf::from(text("previous")?));
-    if schema(&options.db)? != text("schema")? {
+    let current = active(options)?;
+    // An installer that never switched releases has its own reason for how it left things.
+    if current == previous {
         return Err(format!(
-            "not rolling back: the store's schema changed since {from} last ran. The store and the pre-upgrade copy are kept; recover by hand"
+            "{from} is still the active release; follow the installer's message"
         ));
+    }
+    // Only the release this record's upgrade activated. An interrupted run recorded none, and
+    // then the active one is it only if it answers with that version.
+    let ours = match state["candidate"].as_str() {
+        Some(candidate) => current == Path::new(candidate),
+        None => running(options).is_ok_and(|v| Some(v.as_str()) == state["to"].as_str()),
+    };
+    if !ours {
+        return Err("the active release is not the one this update record activated".into());
     }
     let releases = fs::canonicalize(options.base.join("releases")).map_err(fail("releases"))?;
     if previous.parent() != Some(&releases) || !previous.join("openagentinboxd").is_file() {
         return Err(format!("the {from} release is no longer there"));
     }
-    // An installer that never switched releases has its own reason for how it left things.
-    if active(options)? == previous {
+    let expected = text("schema")?;
+    let was_active = property(&options.service, "ActiveState")? == "active";
+    stop(CHECK_UNIT)?;
+    stop(&options.service)?;
+    // With no writer left, what is read here is what the previous release will find.
+    let found = schema(&options.db);
+    if found.as_deref() != Ok(expected) {
+        if was_active {
+            systemctl(&["start", &options.service])?;
+        }
+        found?;
         return Err(format!(
-            "{from} is still the active release; follow the installer's message"
+            "not rolling back: the store's schema changed since {from} last ran. The store and the pre-upgrade copy are kept; recover by hand"
         ));
-    }
-    if !systemctl(&["stop", &options.service])?
-        || systemctl(&["is-active", "--quiet", &options.service])?
-    {
-        return Err("could not confirm the service stopped; nothing was switched".into());
     }
     let next = options
         .base
         .join(format!("active.next.{}", std::process::id()));
     std::os::unix::fs::symlink(&previous, &next).map_err(fail(next.display()))?;
     fs::rename(&next, options.base.join("active")).map_err(fail("active"))?;
-    if !systemctl(&["start", &options.service])? || !serves(options, from) {
+    if !systemctl(&["start", &options.service])?.status.success() || !serves(options, from) {
         return Err(format!("switched to {from}, but it is not serving"));
     }
     Ok(())
@@ -296,14 +409,13 @@ pub fn update(options: &Options) -> Result<String> {
         (installer.clone(), 512 << 20),
         (format!("{installer}.sig"), 1024),
     ] {
-        curl(
-            &format!("{assets}/{name}"),
-            Some(&staging.0.join(&name)),
-            limit,
-            600,
-        )?;
+        let address = format!("{assets}/{name}");
+        let path = staging.0.join(&name);
+        curl(Endpoint::Release, &address, Some(&path), limit, 600)?;
     }
     manifest::verify(&staging.0, &key)?;
+    // Never replace the record of an upgrade that may still be running.
+    let installer_lock = no_installer(options)?;
     let mut state = json!({
         "from": from,
         "to": to,
@@ -312,12 +424,18 @@ pub fn update(options: &Options) -> Result<String> {
         "result": "started",
     });
     record(options, &state)?;
-    let installed = Command::new("bash")
+    drop(installer_lock);
+    let installed = program("bash")
         .arg(staging.0.join(&installer))
         .arg("--upgrade")
         .status()
         .map_err(fail("bash"))?
         .success();
+    let _installer_lock = no_installer(options)?;
+    let current = active(options)?;
+    if state["previous"].as_str().map(Path::new) != Some(current.as_path()) {
+        state["candidate"] = json!(current);
+    }
     let mut finish = |result: &str| {
         state["result"] = result.into();
         record(options, &state).map(|()| state.clone())
@@ -341,6 +459,7 @@ pub fn update(options: &Options) -> Result<String> {
 
 pub fn rollback(options: &Options) -> Result<String> {
     let _lock = lock(options)?;
+    let _installer_lock = no_installer(options)?;
     let path = options.base.join("update-state.json");
     let text = fs::read_to_string(&path).map_err(fail("there is no update to roll back"))?;
     let mut state: Value =

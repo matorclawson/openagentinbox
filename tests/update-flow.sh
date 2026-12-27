@@ -3,7 +3,8 @@
 # systemctl that only records, and health read from a file. Nothing outside a temporary directory.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
-update=${1:?path to openagentinbox-update}
+update=${1:?path to openagentinbox-update built with the fixture feature}
+shipped=${2:?path to openagentinbox-update as shipped}
 tmp=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$tmp"' EXIT
 export tmp
@@ -48,8 +49,10 @@ cat > "$tmp/bin/systemctl" <<'STUB'
 echo "$*" >> "$tmp/systemctl.log"
 case $1 in
   start) printf '{"product":"openagentinbox","version":"%s"}' "$(cat "$tmp/base/active/openagentinboxd")" > "$tmp/health.json";;
-  stop) rm -f "$tmp/health.json";;
-  is-active) [[ -f $tmp/health.json ]];;
+  stop) [[ $2 != openagentinbox.service ]] || rm -f "$tmp/health.json";;
+  show)
+    if [[ $5 == openagentinbox.service && -f $tmp/health.json ]]; then state=active pid=42; else state=inactive pid=0; fi
+    if [[ $3 == ActiveState ]]; then echo $state; else echo $pid; fi;;
 esac
 STUB
 chmod +x "$tmp/bin/systemctl"
@@ -83,10 +86,36 @@ fresh; out=$(FAKE=unswitched run update 2>&1) && exit 1; want "follow the instal
 # The updater died after the installer switched: the record says started, and rollback still works.
 fresh; out=$(run update); sed -i.bak 's/"result":"updated"/"result":"started"/' "$tmp/base/update-state.json"
 grep -q '"result":"started"' "$tmp/base/update-state.json"; out=$(run rollback); want 'switched back to 1.0.0'; serving 1.0.0
+# An installer still running, or an active release this record did not activate, is left alone.
+fresh; out=$(run update)
+locked(){ # command: refused while something holds the installer's lock
+  python3 -I -c 'import fcntl,sys; f=open(sys.argv[1],"a"); fcntl.flock(f, fcntl.LOCK_EX); print("held", flush=True); sys.stdin.read()' "$tmp/base/install.lock" < "$tmp/hold" > "$tmp/held" &
+  exec 7>"$tmp/hold"
+  until grep -q held "$tmp/held" 2>/dev/null; do sleep 0.05; done
+  out=$(run "$1" 2>&1) && { echo "$1 ran beside an installer" >&2; exit 1; }
+  want 'an installer is still running'
+  exec 7>&-; wait; rm "$tmp/held"
+}
+mkfifo "$tmp/hold"
+locked rollback; serving 1.1.0
+fresh; locked update; serving 1.0.0; [[ ! -e $tmp/base/update-state.json ]]
+fresh; out=$(run update)
+serving 1.1.0
+mkdir -p "$tmp/base/releases/other"; echo 1.1.0 > "$tmp/base/releases/other/openagentinboxd"; ln -sfn "$tmp/base/releases/other" "$tmp/base/active"
+out=$(run rollback 2>&1) && exit 1; want 'not the one this update record activated'
+# An interrupted run recorded no release: nothing is switched unless the active one answers as it.
+fresh; out=$(run update); sed -i.bak -e 's/"candidate":"[^"]*",//' -e 's/"result":"updated"/"result":"started"/' "$tmp/base/update-state.json"
+rm "$tmp/health.json"; out=$(run rollback 2>&1) && exit 1; want 'not the one this update record activated'
+# The shipped command takes no stand-in addresses, whatever the caller says.
+fresh
+out=$("$shipped" check --key "$tmp/release.pub" --releases "file://$tmp/www" 2>&1) && exit 1; want 'over https only'
+out=$("$shipped" update --key "$tmp/release.pub" --base "$tmp/base" --db "$tmp/console.sqlite" --health "file://$tmp/health.json" --releases https://example.invalid 2>&1) && exit 1
+out=$("$shipped" check --key "$tmp/release.pub" --releases "http://127.0.0.1:1" 2>&1) && exit 1; want 'over https only'
 # It failed after the public port: the program is switched back and what was written stays.
 fresh; out=$(FAKE=public run update 2>&1) && exit 1; want 'switched back to 1.0.0 and kept the store'; serving 1.0.0; [[ $(mail) == 1 ]]
 # With a changed schema nothing is switched, by itself or by hand.
-fresh; out=$(FAKE=migrate-public run update 2>&1) && exit 1; want "schema changed"; [[ $(cat "$tmp/base/active/openagentinboxd") == 1.1.0 && ! -e $tmp/systemctl.log ]]
+fresh; out=$(FAKE=migrate-public run update 2>&1) && exit 1; want "schema changed"; [[ $(cat "$tmp/base/active/openagentinboxd") == 1.1.0 && ! -e $tmp/health.json ]]
+if grep -q '^start' "$tmp/systemctl.log"; then echo 'started a service the installer had stopped' >&2; exit 1; fi
 out=$(run rollback 2>&1) && exit 1; want 'schema changed'
 fresh; out=$(FAKE=migrate run update); want 'updated'; out=$(run rollback 2>&1) && exit 1; want 'schema changed'; serving 1.1.0
 # Nothing unverified runs: a changed installer, a changed manifest, a key others can write.
