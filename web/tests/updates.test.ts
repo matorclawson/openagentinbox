@@ -53,3 +53,11 @@ test("a commit and a date are shown only when they are ones", () => {
   assert.equal(releaseDate("not a date"), "");
   assert.notEqual(releaseDate("2026-12-28T10:00:00Z"), "");
 });
+
+test("the upgrade history is read, and an entry that says too little is left out", () => {
+  const found = updater(200, answer({ history: [{ from: "0.16.0", to: "0.16.1", result: "updated", at: 1798500000 }, { to: "0.16.0" }, 7] }));
+  assert.ok(found.kind === "answer");
+  assert.deepEqual(found.history, [{ from: "0.16.0", to: "0.16.1", result: "updated", at: 1798500000 }]);
+  const without = updater(200, answer({ history: "none" }));
+  assert.ok(without.kind === "answer" && without.history.length === 0);
+});
