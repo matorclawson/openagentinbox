@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { canonical, pages, settingsSections, staticPages } from "../app/routes.ts";
 import { table } from "../scripts/routes-table.mjs";
 
@@ -39,4 +43,18 @@ test("earlier links become permalinks and keep what else they carried", () => {
   for (const kept of ["/inboxes/rod?q=a%20b+c", "/inboxes/rod/threads/1?atSeq=2", ...settingsSections.map(section => section.href)])
     assert.equal(canonical(kept), kept);
   for (const page of staticPages) assert.ok(pages.some(known => canonical(page) === known.path), page);
+});
+
+test("the build writes each page, also from a checkout whose path has a space", () => {
+  const web = join(mkdtempSync(join(tmpdir(), "oai pages ")), "web");
+  try {
+    for (const file of ["app/routes.ts", "scripts/section-pages.mjs"])
+      cpSync(fileURLToPath(new URL("../" + file, import.meta.url)), join(web, file));
+    mkdirSync(join(web, "out"));
+    writeFileSync(join(web, "out/index.html"), "the console");
+    execFileSync(process.execPath, ["--experimental-strip-types", join(web, "scripts/section-pages.mjs")]);
+    for (const page of staticPages) assert.equal(readFileSync(join(web, "out" + page, "index.html"), "utf8"), "the console", page);
+  } finally {
+    rmSync(join(web, ".."), { recursive: true, force: true });
+  }
 });
