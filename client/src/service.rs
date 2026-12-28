@@ -109,16 +109,52 @@ pub fn definition(
     }
 }
 
-/// Whether a definition on disk is one this command, or the Go client's, wrote.
-fn ours(body: &str) -> bool {
-    body.contains("<string>notify</string><string>serve</string>")
-        || body.contains("Description=OpenAgentInbox mail wake service\n")
+/// Stand-ins, from the private use area, for what may differ between two installed definitions.
+const EXE: char = '\u{e000}';
+const HOME: char = '\u{e001}';
+
+/// Whether `body` is `template` with one client path and one home directory filled in. A value holds
+/// no line break, element or quote that is not escaped, so it cannot add anything to the definition.
+fn fits(template: &str, body: &str) -> bool {
+    let markers = template.chars().filter(|&c| c == EXE || c == HOME);
+    let mut pieces = template.split([EXE, HOME]);
+    let Some(mut rest) = pieces.next().and_then(|first| body.strip_prefix(first)) else {
+        return false;
+    };
+    let (mut exe, mut home) = (None, None);
+    for (marker, next) in markers.zip(pieces) {
+        let Some(end) = rest.find(next) else {
+            return false;
+        };
+        let value = &rest[..end];
+        let bare = value.replace("\\\\", "").replace("\\\"", "");
+        if bare.contains(['\n', '<', '"']) {
+            return false;
+        }
+        let seen = if marker == EXE { &mut exe } else { &mut home };
+        if seen.replace(value).is_some_and(|before| before != value) {
+            return false;
+        }
+        rest = &rest[end + next.len()..];
+    }
+    rest.is_empty()
+}
+
+/// Whether a definition is exactly one that installing under this label writes, by this client or by
+/// the Go client, which keeps its macOS log elsewhere. Anything else is someone's own.
+fn ours(platform: Platform, label: &str, body: &[u8]) -> bool {
+    let (exe, home) = (EXE.to_string(), HOME.to_string());
+    let Ok((_, _, current)) = definition(platform, Path::new(&home), &exe, label) else {
+        return false;
+    };
+    let go = current.replace("Library/Logs/ac.zeo/openagentinbox/", "Library/Logs/");
+    std::str::from_utf8(body).is_ok_and(|body| fits(&current, body) || fits(&go, body))
 }
 
 /// Puts the definition in place whole. It replaces only its own.
-fn write_service(path: &Path, body: &str) -> Result<()> {
+fn write_service(platform: Platform, label: &str, path: &Path, body: &str) -> Result<()> {
     match std::fs::read(path) {
-        Ok(old) if !ours(&String::from_utf8_lossy(&old)) => {
+        Ok(old) if !ours(platform, label, &old) => {
             return Err(format!(
                 "{} exists and was not written by this command",
                 path.display()
@@ -213,7 +249,7 @@ pub fn install(home: &Path, label: Option<&str>) -> Result<()> {
     if platform == Platform::Darwin {
         files::private_dir(&files::parent(&log))?;
     }
-    write_service(&path, &body)?;
+    write_service(platform, label, &path, &body)?;
     println!("User service: {}", path.display());
     if platform == Platform::Linux {
         for args in [
@@ -260,8 +296,8 @@ fn installed_labels(platform: Platform, home: &Path, exe: &str) -> Vec<String> {
         .filter_map(|entry| {
             let label = entry.file_name().to_str()?.strip_suffix(suffix)?.to_owned();
             let body = std::fs::read(entry.path()).ok()?;
-            let body = String::from_utf8_lossy(&body);
-            (ours(&body) && body.contains(&program)).then_some(label)
+            let installed = ours(platform, &label, &body);
+            (installed && String::from_utf8_lossy(&body).contains(&program)).then_some(label)
         })
         .collect();
     labels.sort();
@@ -283,7 +319,7 @@ pub fn uninstall(home: &Path, label: Option<&str>) -> Result<()> {
     let label = label.unwrap_or(DEFAULT_LABEL);
     let (id, path, _) = definition(platform, home, "unused", label)?;
     let old = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    if !ours(&String::from_utf8_lossy(&old)) {
+    if !ours(platform, label, &old) {
         return Err(format!("{} was not written by this command", path.display()).into());
     }
     if platform == Platform::Linux {
@@ -317,7 +353,7 @@ mod tests {
         let (_, path, body) =
             definition(Platform::Darwin, home, exe, "org.example.mail").unwrap();
         assert!(path.ends_with("Library/LaunchAgents/org.example.mail.plist"));
-        assert!(ours(&body));
+        assert!(ours(Platform::Darwin, "org.example.mail", body.as_bytes()));
         assert!(body.contains("<string>/Users/example/Library/Logs/ac.zeo/openagentinbox/org.example.mail.log</string>"));
         assert!(body.contains("<string>/Users/example/Space &amp; Tools/client</string><string>notify</string><string>serve</string>"));
         let (id, _, body) = definition(
@@ -328,7 +364,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(id, "ac.zeo.openagentinbox.notify.service");
-        assert!(ours(&body));
+        assert!(ours(Platform::Linux, DEFAULT_LABEL, body.as_bytes()));
         assert!(body.contains("ExecStart=\"/opt/client\" notify serve"));
         assert!(body.contains("Environment=\"HOME=/home/example\""));
         for label in ["", "../x", "a b"] {
@@ -340,17 +376,36 @@ mod tests {
     fn only_its_own_definition_is_replaced_or_counted() {
         let home = fresh_dir("service");
         for platform in [Platform::Darwin, Platform::Linux] {
-            for (label, program) in [("mine", "/opt/a & b/client"), ("other", "/opt/other/client")] {
-                let (_, path, body) = definition(platform, &home, program, label).unwrap();
-                write_service(&path, &body).unwrap();
-                write_service(&path, &format!("{body}# newer\n")).unwrap();
+            for (label, program) in [("mine", "/opt/a & \"b\"/client"), ("other", "/opt/other/client")] {
+                let (_, path, body) = definition(platform, &home, "/opt/old", label).unwrap();
+                write_service(platform, label, &path, &body).unwrap();
+                let (_, _, next) = definition(platform, &home, program, label).unwrap();
+                write_service(platform, label, &path, &next).unwrap();
             }
-            assert_eq!(installed_labels(platform, &home, "/opt/a & b/client"), ["mine"]);
+            let found = installed_labels(platform, &home, "/opt/a & \"b\"/client");
+            assert_eq!(found, ["mine"]);
         }
-        let foreign = home.join(".config/systemd/user/foreign.service");
-        std::fs::write(&foreign, "[Unit]\n").unwrap();
-        assert!(write_service(&foreign, "x").is_err());
-        assert_eq!(std::fs::read(&foreign).unwrap(), b"[Unit]\n");
+        // The Go client's definition, with its log directly under Library/Logs, is taken over.
+        let (_, _, body) = definition(Platform::Darwin, &home, "/opt/client", "go").unwrap();
+        let go = body.replace("Library/Logs/ac.zeo/openagentinbox/", "Library/Logs/");
+        assert!(ours(Platform::Darwin, "go", go.as_bytes()));
+
+        // A definition someone changed or wrote is left byte for byte, whatever its description.
+        let (_, path, unit) = definition(Platform::Linux, &home, "/opt/client", "custom").unwrap();
+        for changed in [
+            unit.replace("notify serve", "notify supervise /etc/x"),
+            unit.replace("Restart=always", "Restart=no"),
+            unit.replace("\"/opt/client\"", "\"/bin/sh\" -c \"x\""),
+            "[Unit]\nDescription=OpenAgentInbox mail wake service\n[Service]\nExecStart=/bin/mine\n".into(),
+        ] {
+            std::fs::write(&path, &changed).unwrap();
+            assert!(write_service(Platform::Linux, "custom", &path, &unit).is_err(), "{changed}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), changed);
+        }
+        let (_, _, plist) = definition(Platform::Darwin, &home, "/opt/client", "custom").unwrap();
+        let added = plist.replace("<key>RunAtLoad</key>", "<key>Nice</key><integer>5</integer><key>RunAtLoad</key>");
+        assert!(!ours(Platform::Darwin, "custom", added.as_bytes()));
+        assert!(!ours(Platform::Darwin, "another", plist.as_bytes()));
         std::fs::remove_dir_all(home).unwrap();
     }
 
