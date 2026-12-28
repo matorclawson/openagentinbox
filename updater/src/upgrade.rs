@@ -236,7 +236,7 @@ fn read_json(path: &Path) -> Option<Value> {
     serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
 }
 
-/// The upgrades that reached the installer, newest first.
+/// The upgrades the updater started, newest first.
 pub fn history(options: &Options) -> Value {
     let mut entries = remembered(options);
     entries.reverse();
@@ -674,7 +674,11 @@ pub fn update_locked(options: &Options) -> Result<String> {
         .arg("--upgrade")
         .env("INBOX_UPDATE_RUN", &run)
         .status()
-        .map_err(fail("bash"))?
+        .map_err(fail("bash"))
+        .inspect_err(|_| {
+            state["result"] = "not updated".into();
+            remember(options, &state);
+        })?
         .success();
     // Another installer got in first, so how this run ended is not known. The update record keeps
     // saying started, for rollback; the history does not.

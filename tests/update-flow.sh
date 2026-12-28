@@ -213,6 +213,14 @@ fresh; rm -f "$tmp/spool/"*; printf '1.1.0' > "$tmp/spool/request"; out=$(run ap
 grep -q '"error":null' "$tmp/base/apply.json"
 printf '1.0.0' > "$tmp/spool/request"; out=$(run apply --spool "$tmp/spool" 2>&1) && exit 1; want 'is older than'; serving 1.1.0
 out=$(web -b oai_session=good "$at"); want '"version":"1.0.0"'; want 'is older than'
+# Twenty runs are kept and served newest first, also when the check itself fails.
+fresh; python3 -I -c 'import json; print(json.dumps([{"run":str(n),"from":"0.0.%d"%n,"to":"1.0.0","result":"updated","at":n} for n in range(1,21)]))' > "$tmp/base/history.json"
+out=$(run update); want 'updated 1.0.0 to 1.1.0'
+listed(){ curl -s -b oai_session=good "$at" | python3 -I -c 'import json,sys; h=json.load(sys.stdin)["history"]; assert not any("run" in e for e in h); print(len(h), h[0]["from"], h[1]["from"], h[-1]["from"])'; }
+[[ $(listed) == '20 1.0.0 0.0.20 0.0.2' ]]
+mv "$tmp/www/latest" "$tmp/latest.away"
+out=$(web -b oai_session=good "$at"); want ' 502'; [[ $(listed) == '20 1.0.0 0.0.20 0.0.2' ]]
+mv "$tmp/latest.away" "$tmp/www/latest"
 # A busy updater or installer does not lose the request: it is taken once both are free.
 for held in update.lock install.lock; do
   fresh; printf '1.1.0' > "$tmp/spool/request"
