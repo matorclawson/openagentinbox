@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- Every page has its own address. The console opens on `/activity` and Settings on `/settings/about`; upgrading moved from About to `/settings/updates`, appearance is at `/settings/general`, mail at `/settings/mail` and adding an agent at `/agents/new`. Earlier `?tab=` links still open the same place.
+
+### Added
+- `ROUTES.md` maps each URL to the files that show and answer it.
+
 ## [0.16.0] - unreleased
 
 ### Added

@@ -88,6 +88,7 @@ export function Workspace({data,connection,review,openBox}:{data:Live|null;conne
    <div className="metrics">
     <button onClick={review}><UserRoundPlus/><span>Awaiting approval</span><strong>{data?.pending.length??"—"}</strong><ArrowUpRight size={14}/></button>
    </div>
+   {data&&!data.agents.length&&<p><button onClick={review}>Add your first agent</button></p>}
    <MailPerformance/>
    <section className="stream"><h2>Delivery health</h2>
    {data?.probes?.length?data.probes.map(([host,last,incident,count,id])=><div key={id}><p><strong>{host}</strong> · {incident?"Delivery check overdue":last?"Delivery verified":"Awaiting first check"} · {count} verified seats{last?" · Last check "+new Date(last).toLocaleTimeString():""}{incident?<><br/><small>This host did not answer a test delivery within 3 minutes, so mail for its seats may wait. If the host should be running, start its host worker again (the command is in Agents, under Settings); if it is retired, remove it.</small></>:null}</p>

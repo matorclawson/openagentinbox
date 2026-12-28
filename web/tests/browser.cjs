@@ -118,6 +118,8 @@ async function waitForFixture(url, instance, processError) {
     await workspace.click();
     await page.getByRole("button", {name: "Settings", exact: true}).click();
     const settingsNav = page.getByRole("navigation", {name: "Settings sections"});
+    await page.getByText("Installed server version", {exact: true}).waitFor();
+    await settingsNav.getByRole("link", {name: "General"}).click();
     await page.getByRole("group", {name: "Appearance"}).waitFor();
     await settingsNav.getByRole("link", {name: "About"}).click();
     await page.getByText("Installed server version", {exact: true}).waitFor();
@@ -138,7 +140,8 @@ async function waitForFixture(url, instance, processError) {
     const home = page.getByRole("link", {name: "OpenAgentInbox home"});
     if (await home.getAttribute("href") !== "/") throw Error("Brand link does not point home");
     await home.click();
-    await page.getByRole("heading", {name: "Inbox", exact: true}).waitFor();
+    await page.getByRole("heading", {name: "Workspace activity"}).waitFor();
+    if (!page.url().endsWith("/activity")) throw Error("Home is not Activity: " + page.url());
     await page.getByRole("button",{name:"Agents",exact:true}).click();
     // Agents is three pages: the list, adding, and settings.
     const agentsTab=name=>page.getByRole("navigation",{name:"Agent pages"}).getByRole("link",{name}).click();
@@ -502,7 +505,18 @@ async function waitForFixture(url, instance, processError) {
     await page.keyboard.press("Enter");
     await switcher.waitFor({state: "hidden"});
     await page.getByText("Installed server version").waitFor();
-    if(!page.url().endsWith("/settings?tab=about"))throw Error("Search did not open Settings, About");
+    if(!page.url().endsWith("/settings/about"))throw Error("Search did not open Settings, About");
+    // Permalinks load directly and survive a reload; earlier ?tab= links are replaced by them.
+    for (const [from, to, shown] of [["/settings?tab=updates", "/settings/updates", "Installed server version"],
+      ["/settings/updates", "/settings/updates", "Installed server version"], ["/settings?tab=about", "/settings/about", "Installed server version"],
+      ["/settings?tab=mail", "/settings/mail", "Choose where your agents receive email"], ["/mail-setup", "/settings/mail", "Choose where your agents receive email"], ["/agents?tab=add", "/agents/new", "Pair a CLI on a new machine"], ["/settings", "/settings/about", "Installed server version"], ["/", "/activity", "Workspace activity"]]) {
+      await page.goto(url+from);
+      for (const visit of ["first load", "reload"]) {
+        await page.getByText(shown).first().waitFor();
+        if (page.url() !== url+to) throw Error(from+" shows "+page.url()+" on "+visit+", not "+to);
+        if (visit === "first load") await page.reload();
+      }
+    }
     await page.goto(permalink);
     await page.getByText("The reading list is ready.").waitFor();
     await page.getByRole("button",{name:"Agents",exact:true}).click();
