@@ -227,6 +227,10 @@ done
 fresh; rm -f "$tmp/contended" "$tmp/taken"; printf '1.1.0' > "$tmp/spool/request"
 out=$(FAKE=contended run apply --spool "$tmp/spool"); want 'updated 1.0.0 to 1.1.0'; [[ -e $tmp/contended && -z $(ls "$tmp/spool") ]]
 grep -q '"state":"done"' "$tmp/base/apply.json"
+[[ $(remembered) == '1.0.0>1.1.0 interrupted,1.0.0>1.1.0 updated' ]]
+# A run whose updater died is not left as started once another begins.
+fresh; printf '[{"run":"gone","from":"0.9.0","to":"1.0.0","result":"started","at":1}]' > "$tmp/base/history.json"
+out=$(run update); want 'updated 1.0.0 to 1.1.0'; [[ $(remembered) == '0.9.0>1.0.0 interrupted,1.0.0>1.1.0 updated' ]]
 # Interrupted after the claim: it is still pending, no second request is taken, and apply resumes it.
 fresh; printf '1.1.0' > "$tmp/spool/claim"
 out=$(web -b oai_session=good "$at"); want '"pending":true'

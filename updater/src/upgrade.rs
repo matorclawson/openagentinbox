@@ -254,12 +254,23 @@ fn remembered(options: &Options) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-/// Record where this run stands, and keep one history entry for it. The history is only shown:
-/// failing to write it does not change how the upgrade goes.
+/// Record where this run stands, and keep one history entry for it.
 fn save(options: &Options, state: &Value) -> Result<()> {
     record(options, STATE, state)?;
+    remember(options, state);
+    Ok(())
+}
+
+/// The history is only shown: failing to write it does not change how the upgrade goes.
+fn remember(options: &Options, state: &Value) {
     let mut entries = remembered(options);
     entries.retain(|entry| entry["run"] != state["run"]);
+    // The caller holds the update lock, so no other run is still going.
+    for entry in &mut entries {
+        if entry["result"] == "started" {
+            entry["result"] = "interrupted".into();
+        }
+    }
     let at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |t| t.as_secs());
@@ -275,7 +286,6 @@ fn save(options: &Options, state: &Value) -> Result<()> {
     if let Err(why) = record(options, HISTORY, &entries.into()) {
         eprintln!("openagentinbox-update: {why}");
     }
-    Ok(())
 }
 
 /// What the last verified upgrade installed.
@@ -666,7 +676,12 @@ pub fn update_locked(options: &Options) -> Result<String> {
         .status()
         .map_err(fail("bash"))?
         .success();
-    let _installer_lock = no_installer(options)?;
+    // Another installer got in first, so how this run ended is not known. The update record keeps
+    // saying started, for rollback; the history does not.
+    let _installer_lock = no_installer(options).inspect_err(|_| {
+        state["result"] = "interrupted".into();
+        remember(options, &state);
+    })?;
     let mut finish = |result: &str| {
         state["result"] = result.into();
         save(options, &state).map(|()| state.clone())
