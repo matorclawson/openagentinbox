@@ -2,6 +2,7 @@
 //! `~/.config/openagentinbox` where only that exists, and the move from one to the other.
 
 use crate::{files, Result};
+use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Once;
@@ -10,6 +11,11 @@ const CURRENT: &str = ".config/ac.zeo/openagentinbox";
 const LEGACY: &str = ".config/openagentinbox";
 /// The link left at the old place, relative to `~/.config`.
 const LINK: &str = "ac.zeo/openagentinbox";
+/// Where the copies taken before a move are kept.
+#[cfg(target_os = "macos")]
+const BACKUPS: &str = "Library/Application Support/ac.zeo.openagentinbox/backups";
+#[cfg(not(target_os = "macos"))]
+const BACKUPS: &str = ".local/share/ac.zeo/openagentinbox/backups";
 
 static NOTICE: Once = Once::new();
 
@@ -58,8 +64,82 @@ fn kind(path: &Path) -> Result<Option<std::fs::FileType>> {
     }
 }
 
+/// Copies directories, files with their permissions, and links. Sockets and pipes hold nothing to keep.
+fn copy_tree(from: &Path, to: &Path) -> Result<()> {
+    files::private_dir(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let (kind, target) = (entry.file_type()?, to.join(entry.file_name()));
+        if kind.is_dir() {
+            copy_tree(&entry.path(), &target)?;
+        } else if kind.is_symlink() {
+            std::os::unix::fs::symlink(std::fs::read_link(entry.path())?, target)?;
+        } else if kind.is_file() {
+            std::fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
+/// Every directory, file and link under `dir`, with what it holds, by its path from there.
+fn contents(dir: &Path) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
+    let mut found = BTreeMap::new();
+    let mut left = vec![PathBuf::new()];
+    while let Some(under) = left.pop() {
+        for entry in std::fs::read_dir(dir.join(&under))? {
+            let entry = entry?;
+            let (kind, name) = (entry.file_type()?, under.join(entry.file_name()));
+            if kind.is_dir() {
+                left.push(name.clone());
+                found.insert(name, Vec::new());
+            } else if kind.is_symlink() {
+                let to = std::fs::read_link(entry.path())?;
+                found.insert(name, to.into_os_string().into_encoded_bytes());
+            } else if kind.is_file() {
+                found.insert(name, std::fs::read(entry.path())?);
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// A private copy of `dir` that holds what it holds. Running listeners write there, so a copy that
+/// differs is taken again before this gives up.
+fn back_up(home: &Path, dir: &Path) -> Result<PathBuf> {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_nanos();
+    let to = home.join(BACKUPS).join(format!("config-{stamp}"));
+    let mut failed = String::from("the files kept changing");
+    for _ in 0..5 {
+        match copy_tree(dir, &to).and_then(|()| Ok(contents(dir)? == contents(&to)?)) {
+            Ok(true) => return Ok(to),
+            Ok(false) => {}
+            Err(e) => failed = e.to_string(),
+        }
+        let _ = std::fs::remove_dir_all(&to);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    Err(format!("could not back up {}: {failed}; nothing was moved", dir.display()).into())
+}
+
+/// The profiles under `dir` that can be read, by their path from there.
+fn profiles(dir: &Path) -> Vec<PathBuf> {
+    let seats = std::fs::read_dir(dir.join("seats"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| Path::new("seats").join(e.file_name()));
+    std::iter::once(PathBuf::from("agent.json"))
+        .chain(seats)
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .filter(|p| files::read_profile(&dir.join(p)).is_ok())
+        .collect()
+}
+
 /// Moves the old directory to the new place and leaves a link where it was, so that a client that
-/// knows only the old place keeps reading and writing the same files. Running it again does nothing.
+/// knows only the old place keeps reading and writing the same files. A checked copy is taken first,
+/// and the move is undone unless every profile still loads. Running it again does nothing.
 pub fn migrate(home: &Path) -> Result<String> {
     let (current, legacy) = (home.join(CURRENT), home.join(LEGACY));
     let (new, old) = (kind(&current)?, kind(&legacy)?);
@@ -92,16 +172,27 @@ pub fn migrate(home: &Path) -> Result<String> {
         Some(_) => {}
     }
     files::private_dir(&files::parent(&current))?;
+    let backup = back_up(home, &legacy)?;
+    let readable = profiles(&legacy);
     let _held = crate::COMMIT.lock().map_err(|_| "lock poisoned")?;
     std::fs::rename(&legacy, &current)?;
     if let Err(e) = std::os::unix::fs::symlink(LINK, &legacy) {
         std::fs::rename(&current, &legacy)?;
         return Err(format!("{}: {e}; nothing was moved", legacy.display()).into());
     }
+    if let Some(lost) = readable
+        .iter()
+        .find(|p| files::read_profile(&legacy.join(p)).is_err() || files::read_profile(&current.join(p)).is_err())
+    {
+        std::fs::remove_file(&legacy)?;
+        std::fs::rename(&current, &legacy)?;
+        return Err(format!("{} no longer loads; the move was undone", lost.display()).into());
+    }
     Ok(format!(
-        "moved {} to {} and left a link",
+        "moved {} to {} and left a link; a copy is in {}",
         legacy.display(),
-        current.display()
+        current.display(),
+        backup.display()
     ))
 }
 
@@ -143,7 +234,15 @@ mod tests {
         assert_eq!(migrate(&home).unwrap(), "nothing to move");
         std::fs::create_dir_all(home.join(LEGACY).join("seats")).unwrap();
         std::fs::write(home.join(LEGACY).join("seats/a.json"), "a").unwrap();
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o600);
+        std::fs::set_permissions(home.join(LEGACY).join("seats/a.json"), mode).unwrap();
         assert!(migrate(&home).unwrap().starts_with("moved "));
+        let copies: Vec<_> = std::fs::read_dir(home.join(BACKUPS)).unwrap().flatten().collect();
+        assert_eq!(copies.len(), 1);
+        let copy = copies[0].path().join("seats/a.json");
+        assert_eq!(std::fs::read(&copy).unwrap(), b"a");
+        let mode = std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&copy).unwrap().permissions());
+        assert_eq!(mode & 0o777, 0o600);
         assert_eq!(config_dir(&home).unwrap(), home.join(CURRENT));
         std::fs::write(home.join(LEGACY).join("seats/b.json"), "b").unwrap();
         assert_eq!(std::fs::read(home.join(CURRENT).join("seats/a.json")).unwrap(), b"a");
