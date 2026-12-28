@@ -423,7 +423,10 @@ fn client_command(exe: &Path, home: &str) -> String {
 /// is named by the old place and that leads to the same file.
 fn is_seat_profile(home: &Path, path: &Path, name: &str) -> bool {
     let file = format!("{name}.json");
-    let used = crate::paths::config_dir(home).join("seats").join(&file);
+    let Ok(dir) = crate::paths::config_dir(home) else {
+        return false;
+    };
+    let used = dir.join("seats").join(&file);
     let old = home.join(".config/openagentinbox/seats").join(&file);
     path == used
         || (path == old
@@ -805,7 +808,7 @@ pub fn listen_agent(
     wake: &[String],
     ctl: &crate::supervise::Ctl,
 ) -> Result<()> {
-    let path = crate::paths::config_dir(home)
+    let path = crate::paths::config_dir(home)?
         .join("seats")
         .join(format!("{name}.json"));
     let p = files::read_profile(&path)?;
@@ -853,7 +856,7 @@ pub fn serve_agent(
     socket: &str,
     ctl: &crate::supervise::Ctl,
 ) -> Result<()> {
-    let path = crate::paths::config_dir(home)
+    let path = crate::paths::config_dir(home)?
         .join("seats")
         .join(format!("{name}.json"));
     let p = files::read_profile(&path)?;

@@ -20,7 +20,8 @@ in `~/.config/openagentinbox/serve.json`.
 The client reads `~/.config/ac.zeo/openagentinbox` if it is there, and otherwise `~/.config/openagentinbox`, with a
 note that the old place is deprecated. `migrate-paths`, which the Go client does not have, moves the directory to the
 new place and leaves a link at the old one, so both clients go on using the same files. A new installation still starts
-in the old place, the only one the Go client reads. A signal ends `listen` at once, where the Go client lets a wake that is
+in the old place, the only one the Go client reads. If both places are directories and the old one holds anything, a command
+that would have to pick one stops and names both. A signal ends `listen` at once, where the Go client lets a wake that is
 running finish and keep checking in.
 
 ```sh

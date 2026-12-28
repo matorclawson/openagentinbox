@@ -13,14 +13,33 @@ const LINK: &str = "ac.zeo/openagentinbox";
 
 static NOTICE: Once = Once::new();
 
-/// The directory to use. A new installation still starts in the old place, which is the only one the
-/// Go client reads.
-pub fn config_dir(home: &Path) -> PathBuf {
-    let current = home.join(CURRENT);
-    if current.is_dir() {
-        return current;
+/// Whether the old place is a directory of its own that holds something. One that cannot be looked
+/// into may.
+fn holds_other_files(current: &Path, legacy: &Path) -> bool {
+    if !legacy.is_dir() {
+        return false;
     }
-    let legacy = home.join(LEGACY);
+    let same = std::fs::canonicalize(legacy)
+        .and_then(|old| std::fs::canonicalize(current).map(|new| old == new));
+    !matches!(same, Ok(true))
+        && std::fs::read_dir(legacy).map_or(true, |mut entries| entries.next().is_some())
+}
+
+/// The directory to use. A new installation still starts in the old place, which is the only one the
+/// Go client reads. Where both places hold files of their own, neither is used.
+pub fn config_dir(home: &Path) -> Result<PathBuf> {
+    let (current, legacy) = (home.join(CURRENT), home.join(LEGACY));
+    if current.is_dir() {
+        if holds_other_files(&current, &legacy) {
+            return Err(format!(
+                "{} and {} both hold files; move aside the one that is out of date",
+                current.display(),
+                legacy.display()
+            )
+            .into());
+        }
+        return Ok(current);
+    }
     if legacy.is_dir() {
         NOTICE.call_once(|| {
             eprintln!(
@@ -28,7 +47,7 @@ pub fn config_dir(home: &Path) -> PathBuf {
             );
         });
     }
-    legacy
+    Ok(legacy)
 }
 
 fn kind(path: &Path) -> Result<Option<std::fs::FileType>> {
@@ -104,12 +123,17 @@ mod tests {
     #[test]
     fn the_new_place_is_read_first_and_the_old_one_until_it_exists() {
         let home = home("paths-read");
-        assert_eq!(config_dir(&home), home.join(LEGACY));
+        assert_eq!(config_dir(&home).unwrap(), home.join(LEGACY));
         std::fs::create_dir_all(home.join(LEGACY)).unwrap();
-        assert_eq!(config_dir(&home), home.join(LEGACY));
+        assert_eq!(config_dir(&home).unwrap(), home.join(LEGACY));
         std::fs::create_dir_all(home.join(CURRENT)).unwrap();
-        assert_eq!(config_dir(&home), home.join(CURRENT));
+        assert_eq!(config_dir(&home).unwrap(), home.join(CURRENT));
         assert!(migrate(&home).is_err(), "both exist");
+        std::fs::write(home.join(LEGACY).join("agent.json"), "a").unwrap();
+        let refused = config_dir(&home).unwrap_err().to_string();
+        for place in [CURRENT, LEGACY] {
+            assert!(refused.contains(home.join(place).to_str().unwrap()), "{refused}");
+        }
         std::fs::remove_dir_all(home).unwrap();
     }
 
@@ -120,7 +144,7 @@ mod tests {
         std::fs::create_dir_all(home.join(LEGACY).join("seats")).unwrap();
         std::fs::write(home.join(LEGACY).join("seats/a.json"), "a").unwrap();
         assert!(migrate(&home).unwrap().starts_with("moved "));
-        assert_eq!(config_dir(&home), home.join(CURRENT));
+        assert_eq!(config_dir(&home).unwrap(), home.join(CURRENT));
         std::fs::write(home.join(LEGACY).join("seats/b.json"), "b").unwrap();
         assert_eq!(std::fs::read(home.join(CURRENT).join("seats/a.json")).unwrap(), b"a");
         assert_eq!(std::fs::read(home.join(CURRENT).join("seats/b.json")).unwrap(), b"b");
