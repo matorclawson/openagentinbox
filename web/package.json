@@ -1,6 +1,7 @@
 {
   "name": "openagentinbox",
   "version": "0.16.0",
+  "license": "AGPL-3.0-only",
   "private": true,
   "type": "module",
   "engines": {

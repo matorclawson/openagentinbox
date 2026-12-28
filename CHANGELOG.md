@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Changed
+- OpenAgentInbox is now licensed under AGPL-3.0-only; the Python client library stays MIT. This applies from here on: releases already published remain under the MIT License they were published with.
 - Every page has its own address. The console opens on `/activity` and Settings on `/settings/about`; upgrading moved from About to `/settings/updates`, appearance is at `/settings/general`, mail at `/settings/mail` and adding an agent at `/agents/new`. Earlier `?tab=` links still open the same place.
 
 ### Added
