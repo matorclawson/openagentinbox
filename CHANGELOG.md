@@ -7,6 +7,7 @@
 
 ### Added
 - `ROUTES.md` maps each URL to the files that show and answer it.
+- Settings → Updates lists the last twenty upgrades the updater started, and how each ended.
 
 ## [0.16.0] - unreleased
 

@@ -5,10 +5,11 @@ export type Offer = {
   current: string; latest: string; commit: string; releasedAt: string; available: boolean;
 };
 export type Attempt = { version: string; state: string; error: string };
+export type Past = { from: string; to: string; result: string; at: number };
 export type Updater =
   | { kind: "absent" }        // this server has no updater, or its proxy does not route to it
   | { kind: "unreachable" }   // restarting, or otherwise not answering
-  | { kind: "answer"; offer: Offer | null; problem: string; pending: boolean; attempt: Attempt | null };
+  | { kind: "answer"; offer: Offer | null; problem: string; pending: boolean; attempt: Attempt | null; history: Past[] };
 
 const text = (value: unknown) => typeof value === "string" ? value : "";
 const object = (value: unknown): Record<string, unknown> =>
@@ -31,6 +32,9 @@ export function updater(status: number, body: string): Updater {
   return {
     kind: "answer", offer, problem: offer ? "" : text(data.error) || "Could not check for updates",
     pending: data.pending,
+    history: (Array.isArray(data.history) ? data.history : []).map(object)
+      .map(past => ({ from: text(past.from), to: text(past.to), result: text(past.result), at: typeof past.at === "number" ? past.at : 0 }))
+      .filter(past => past.from && past.to && past.result),
     attempt: text(tried.version) ? { version: text(tried.version), state: text(tried.state), error: text(tried.error) } : null,
   };
 }
