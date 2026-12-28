@@ -221,6 +221,18 @@ listed(){ curl -s -b oai_session=good "$at" | python3 -I -c 'import json,sys; h=
 mv "$tmp/www/latest" "$tmp/latest.away"
 out=$(web -b oai_session=good "$at"); want ' 502'; [[ $(listed) == '20 1.0.0 0.0.20 0.0.2' ]]
 mv "$tmp/latest.away" "$tmp/www/latest"
+# A run whose updater died shows as interrupted before another begins, but not while a lock is held.
+fresh; printf '[{"run":"gone","from":"1.0.0","to":"1.1.0","result":"started","at":1}]' > "$tmp/base/history.json"
+shown(){ curl -s -b oai_session=good "$at" | python3 -I -c 'import json,sys; print(",".join(e["result"] for e in json.load(sys.stdin)["history"]))'; }
+[[ $(shown) == interrupted ]]
+for held in update.lock install.lock; do
+  python3 -I -c 'import fcntl,sys,time; f=open(sys.argv[1],"a"); fcntl.flock(f, fcntl.LOCK_EX); print("held", flush=True); time.sleep(2)' "$tmp/base/$held" > "$tmp/held" &
+  holder=$!
+  until grep -q held "$tmp/held" 2>/dev/null; do sleep 0.05; done
+  [[ $(shown) == started ]]
+  wait "$holder"; rm "$tmp/held"; [[ $(shown) == interrupted ]]
+done
+[[ $(remembered) == '1.0.0>1.1.0 started' ]]
 # A busy updater or installer does not lose the request: it is taken once both are free.
 for held in update.lock install.lock; do
   fresh; printf '1.1.0' > "$tmp/spool/request"

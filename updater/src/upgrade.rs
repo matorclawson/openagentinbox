@@ -238,7 +238,16 @@ fn read_json(path: &Path) -> Option<Value> {
 
 /// The upgrades the updater started, newest first.
 pub fn history(options: &Options) -> Value {
+    let before = remembered(options);
+    let idle = !busy(options);
     let mut entries = remembered(options);
+    // A run records how it ended before it lets go of its lock. So one listed as started both
+    // before and after nobody held a lock never finished. This only changes what is shown.
+    if idle {
+        for entry in entries.iter_mut().filter(|entry| before.contains(entry)) {
+            close_abandoned(std::slice::from_mut(entry));
+        }
+    }
     entries.reverse();
     for entry in &mut entries {
         if let Some(entry) = entry.as_object_mut() {
@@ -246,6 +255,26 @@ pub fn history(options: &Options) -> Value {
         }
     }
     entries.into()
+}
+
+/// Whether an updater or installer holds its lock. It only looks: taking a lock here, even for a
+/// moment, would turn away the run that wants it. When it cannot tell, it says yes.
+fn busy(options: &Options) -> bool {
+    let Ok(locks) = fs::read_to_string("/proc/locks") else {
+        return true;
+    };
+    ["update.lock", "install.lock"].iter().any(|name| {
+        fs::metadata(options.base.join(name)).is_ok_and(|file| listed(&locks, file.ino()))
+    })
+}
+
+/// Whether /proc/locks names this inode, as the last part of `major:minor:inode`.
+fn listed(locks: &str, inode: u64) -> bool {
+    locks.split_whitespace().any(|field| {
+        field.rsplit_once(':').is_some_and(|(device, found)| {
+            device.contains(':') && found.parse::<u64>() == Ok(inode)
+        })
+    })
 }
 
 fn remembered(options: &Options) -> Vec<Value> {
