@@ -21,16 +21,12 @@ fn platform() -> Result<Platform> {
     }
 }
 
-pub fn default_label(platform: Platform) -> &'static str {
-    match platform {
-        Platform::Darwin => "ac.zeo.openagentinbox.notify",
-        Platform::Linux => "ac.zeo.openagentinbox-notify",
-    }
-}
+pub const DEFAULT_LABEL: &str = "ac.zeo.openagentinbox.notify";
 
 /// Where the macOS service writes.
 fn service_log(home: &Path, label: &str) -> PathBuf {
-    home.join("Library/Logs").join(format!("{label}.log"))
+    home.join("Library/Logs/ac.zeo/openagentinbox")
+        .join(format!("{label}.log"))
 }
 
 fn xml_arg(v: &str) -> String {
@@ -206,7 +202,7 @@ pub fn install(home: &Path, label: Option<&str>) -> Result<()> {
         return Err("run as the user whose agents it wakes, without sudo".into());
     }
     let platform = platform()?;
-    let label = label.unwrap_or(default_label(platform));
+    let label = label.unwrap_or(DEFAULT_LABEL);
     let exe = current_exe()?;
     let (id, path, body) = definition(platform, home, &exe, label)?;
     let log = service_log(home, label);
@@ -284,7 +280,7 @@ pub fn refresh(home: &Path) -> Result<()> {
 
 pub fn uninstall(home: &Path, label: Option<&str>) -> Result<()> {
     let platform = platform()?;
-    let label = label.unwrap_or(default_label(platform));
+    let label = label.unwrap_or(DEFAULT_LABEL);
     let (id, path, _) = definition(platform, home, "unused", label)?;
     let old = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     if !ours(&String::from_utf8_lossy(&old)) {
@@ -322,11 +318,16 @@ mod tests {
             definition(Platform::Darwin, home, exe, "org.example.mail").unwrap();
         assert!(path.ends_with("Library/LaunchAgents/org.example.mail.plist"));
         assert!(ours(&body));
+        assert!(body.contains("<string>/Users/example/Library/Logs/ac.zeo/openagentinbox/org.example.mail.log</string>"));
         assert!(body.contains("<string>/Users/example/Space &amp; Tools/client</string><string>notify</string><string>serve</string>"));
-        let label = default_label(Platform::Linux);
-        let (id, _, body) =
-            definition(Platform::Linux, Path::new("/home/example"), "/opt/client", label).unwrap();
-        assert_eq!(id, "ac.zeo.openagentinbox-notify.service");
+        let (id, _, body) = definition(
+            Platform::Linux,
+            Path::new("/home/example"),
+            "/opt/client",
+            DEFAULT_LABEL,
+        )
+        .unwrap();
+        assert_eq!(id, "ac.zeo.openagentinbox.notify.service");
         assert!(ours(&body));
         assert!(body.contains("ExecStart=\"/opt/client\" notify serve"));
         assert!(body.contains("Environment=\"HOME=/home/example\""));

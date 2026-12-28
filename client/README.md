@@ -12,8 +12,8 @@ notification preferences (`status`, `available`, `mute`, `focus`, `digest`, `sta
 
 A running `notify serve` and `notify supervise` have unit and integration tests here but no case in `contracts/v1`, so
 they are not shown to behave as the Go client does; a case covers only what `notify serve` refuses and does with
-nothing installed. Without a label, `install` and `uninstall` use `ac.zeo.openagentinbox.notify` on macOS and
-`ac.zeo.openagentinbox-notify` on Linux, where the Go client uses `openagentinbox-client`: remove a service the Go
+nothing installed. Without a label, `install` and `uninstall` use `ac.zeo.openagentinbox.notify` (the macOS log is under
+`~/Library/Logs/ac.zeo/openagentinbox/`), where the Go client uses `openagentinbox-client`: remove a service the Go
 client installed with `notify serve uninstall openagentinbox-client`. Profiles to leave alone are listed under `skip`
 in `~/.config/openagentinbox/serve.json`. A signal ends `listen` at once, where the Go client lets a wake that is
 running finish and keep checking in.
