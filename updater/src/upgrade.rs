@@ -265,12 +265,7 @@ fn save(options: &Options, state: &Value) -> Result<()> {
 fn remember(options: &Options, state: &Value) {
     let mut entries = remembered(options);
     entries.retain(|entry| entry["run"] != state["run"]);
-    // The caller holds the update lock, so no other run is still going.
-    for entry in &mut entries {
-        if entry["result"] == "started" {
-            entry["result"] = "interrupted".into();
-        }
-    }
+    close_abandoned(&mut entries);
     let at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |t| t.as_secs());
@@ -283,6 +278,20 @@ fn remember(options: &Options, state: &Value) {
     }));
     let excess = entries.len().saturating_sub(REMEMBERED);
     entries.drain(..excess);
+    write_history(options, entries);
+}
+
+/// For a caller that holds the update lock, so no other run is still going: whatever is listed as
+/// started never finished.
+fn close_abandoned(entries: &mut [Value]) {
+    for entry in entries {
+        if entry["result"] == "started" {
+            entry["result"] = "interrupted".into();
+        }
+    }
+}
+
+fn write_history(options: &Options, entries: Vec<Value>) {
     if let Err(why) = record(options, HISTORY, &entries.into()) {
         eprintln!("openagentinbox-update: {why}");
     }
@@ -629,6 +638,14 @@ pub fn update(options: &Options) -> Result<String> {
 
 /// `update`, for a caller that holds the update lock.
 pub fn update_locked(options: &Options) -> Result<String> {
+    // Before anything can return: a resumed request may find its version already serving.
+    if let Ok(_free) = no_installer(options) {
+        let mut entries = remembered(options);
+        if entries.iter().any(|entry| entry["result"] == "started") {
+            close_abandoned(&mut entries);
+            write_history(options, entries);
+        }
+    }
     let key = key(options)?;
     let staging = Staging::new(&options.base)?;
     let (release, assets) = offered(options, &key, &staging.0)?;

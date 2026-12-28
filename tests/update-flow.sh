@@ -244,5 +244,11 @@ fresh; printf '1.1.0' > "$tmp/spool/claim"
 out=$(web -b oai_session=good "$at"); want '"pending":true'
 out=$(ask good https://inbox.example '{"version":"1.1.0"}'); want ' 409'
 out=$(run apply --spool "$tmp/spool"); want 'updated 1.0.0 to 1.1.0'; [[ -z $(ls "$tmp/spool") ]]
+# The updater died after the switch: the resumed request finds its version serving, and closes the
+# run in the history while the update record still allows a rollback.
+fresh; out=$(run update); sed -i.bak 's/"result":"updated"/"result":"started"/' "$tmp/base/update-state.json" "$tmp/base/history.json"
+[[ $(remembered) == '1.0.0>1.1.0 started' ]]; printf '1.1.0' > "$tmp/spool/claim"
+out=$(run apply --spool "$tmp/spool"); want 'already serving'; [[ $(remembered) == '1.0.0>1.1.0 interrupted' && -z $(ls "$tmp/spool") ]]
+grep -q '"result":"started"' "$tmp/base/update-state.json"
 out=$("$update" serve --origin https://inbox.example --listen 0.0.0.0:1 2>&1) && exit 1; want 'loopback only'
 echo 'update flow checks passed'
