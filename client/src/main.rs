@@ -351,6 +351,9 @@ fn run(arguments: Vec<OsString>, stop: &Stop) -> Result<()> {
         if !seat.is_empty() && a[1] != seat {
             return Err("join name differs from selected seat".into());
         }
+        // The pairing looked up below is in the configuration directory, also for a named profile:
+        // refuse before writing one.
+        crate::paths::config_dir(&home)?;
         let p = files::ensure(&path, a[0], a[1])?;
         // The owner sees which machine asks, and whether it is a paired client.
         let mut fields = vec![

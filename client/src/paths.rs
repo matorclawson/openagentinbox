@@ -4,7 +4,8 @@
 use crate::{files, Result};
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::os::unix::ffi::OsStringExt;
+use std::path::{Component, Path, PathBuf};
 use std::sync::Once;
 
 const CURRENT: &str = ".config/ac.zeo/openagentinbox";
@@ -123,6 +124,30 @@ fn back_up(home: &Path, dir: &Path) -> Result<PathBuf> {
     Err(format!("could not back up {}: {failed}; nothing was moved", dir.display()).into())
 }
 
+/// A relative link under `dir` whose target climbs out of it. The move takes the tree one directory
+/// deeper, where such a link would name something else.
+fn leaving_link(dir: &Path) -> Result<Option<PathBuf>> {
+    for (name, held) in contents(dir)? {
+        if !std::fs::symlink_metadata(dir.join(&name))?.is_symlink() {
+            continue;
+        }
+        let target = PathBuf::from(std::ffi::OsString::from_vec(held));
+        if target.is_absolute() {
+            continue;
+        }
+        let mut depth = name.components().count() - 1;
+        for part in target.components() {
+            match part {
+                Component::ParentDir if depth == 0 => return Ok(Some(dir.join(name))),
+                Component::ParentDir => depth -= 1,
+                Component::Normal(_) => depth += 1,
+                _ => {}
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// The profiles under `dir` that can be read, by their path from there.
 fn profiles(dir: &Path) -> Vec<PathBuf> {
     let seats = std::fs::read_dir(dir.join("seats"))
@@ -172,6 +197,13 @@ pub fn migrate(home: &Path) -> Result<String> {
         Some(_) => {}
     }
     files::private_dir(&files::parent(&current))?;
+    if let Some(link) = leaving_link(&legacy)? {
+        return Err(format!(
+            "{} is a relative link out of the directory, which the move would break; make it absolute. Nothing was changed",
+            link.display()
+        )
+        .into());
+    }
     let backup = back_up(home, &legacy)?;
     let readable = profiles(&legacy);
     let _held = crate::COMMIT.lock().map_err(|_| "lock poisoned")?;
@@ -225,6 +257,27 @@ mod tests {
         for place in [CURRENT, LEGACY] {
             assert!(refused.contains(home.join(place).to_str().unwrap()), "{refused}");
         }
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_relative_link_out_of_the_directory_stops_the_move() {
+        let home = home("paths-link");
+        let legacy = home.join(LEGACY);
+        std::fs::create_dir_all(legacy.join("seats")).unwrap();
+        std::fs::write(home.join(".config/shared-serve.json"), "{}").unwrap();
+        std::os::unix::fs::symlink("../shared-serve.json", legacy.join("serve.json")).unwrap();
+        let refused = migrate(&home).unwrap_err().to_string();
+        assert!(refused.contains("serve.json"), "{refused}");
+        assert!(!home.join(CURRENT).exists() && !home.join(BACKUPS).exists());
+        assert_eq!(std::fs::read(legacy.join("serve.json")).unwrap(), b"{}");
+        // Within the directory, or absolute, a link still leads to the same file afterwards.
+        std::fs::remove_file(legacy.join("serve.json")).unwrap();
+        std::os::unix::fs::symlink(home.join(".config/shared-serve.json"), legacy.join("serve.json"))
+            .unwrap();
+        std::os::unix::fs::symlink("../serve.json", legacy.join("seats/inner.json")).unwrap();
+        migrate(&home).unwrap();
+        assert_eq!(std::fs::read(home.join(CURRENT).join("seats/inner.json")).unwrap(), b"{}");
         std::fs::remove_dir_all(home).unwrap();
     }
 

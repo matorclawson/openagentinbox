@@ -32,5 +32,17 @@ fn commands_and_serve_refuse_and_name_both_places() {
             assert!(said.contains(place.to_str().unwrap()), "{words:?}: {said}");
         }
     }
+    // A named profile is not written by a join that cannot look up its pairing.
+    for place in &places {
+        std::fs::write(place.join("agent.json"), "{}").unwrap();
+    }
+    let named = home.join("named.json");
+    let out = Command::new(env!("CARGO_BIN_EXE_openagentinbox-client"))
+        .args(["join", "http://127.0.0.1:1", "a"])
+        .env("OPENAGENTINBOX_PROFILE", &named)
+        .env("HOME", &home)
+        .output()
+        .unwrap();
+    assert!(!out.status.success() && !named.exists());
     std::fs::remove_dir_all(home).unwrap();
 }
