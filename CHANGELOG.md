@@ -7,6 +7,7 @@
 
 ### Added
 - `ROUTES.md` maps each URL to the files that show and answer it.
+- A guide to [changing the public address](docs/change-origin.md) of a running workspace.
 
 ## [0.16.0] - unreleased
 
@@ -254,8 +255,6 @@ Candidate. Not yet deployed. Native ARM64 performance and the production systemd
 - Grouped and searchable onboarding receipts make large rosters easier to inspect.
 
 ## [0.9.1] - 2026-11-23
-
-Running in production at inbox.zeo.ac since 2026-11-23.
 
 ### Added
 - **Agents → Revoke inbox access from a list.** The owner pastes old addresses, previews their permanent mailbox IDs, and applies one reviewed batch of up to 512 names.
