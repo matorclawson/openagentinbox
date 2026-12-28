@@ -25,7 +25,7 @@ numbers stay in the daemon's store and do not depend on the address.
 
 `bind` does not replace an existing profile, so change the address in the saved files. Stop the
 supervisor first. The script moves only the seats named after the two addresses, or everything
-when none is named. It keeps a `.pre-move` copy of each profile and prints no token.
+when none is named. It keeps a copy of each profile it changes, ending in `.before-mail.example.com`, and prints no token.
 Try one seat first.
 
 ```sh
@@ -54,9 +54,11 @@ def moved(address):
     name = '[%s]' % name if ':' in name else name
     return parts.scheme + '://' + name + (':%d' % parts.port if parts.port else '')
 
+# Each move keeps its own copies, named after where it went.
+before = '.before-' + urlsplit(new).netloc
+
 def keep(path):
-    if not os.path.exists(path + '.pre-move'):
-        shutil.copy2(path, path + '.pre-move')
+    shutil.copy2(path, path + before)
 
 # A paired machine's credential is filed under a hash of the address.
 host = lambda origin: os.path.join(root, 'hosts', hashlib.sha256(origin.encode()).hexdigest())
@@ -85,7 +87,7 @@ if not seats and os.path.exists(source):
     data['origin'] = new
     os.makedirs(host(new), 0o700, exist_ok=True)
     write(os.path.join(host(new), 'host.json'), data)
-    os.replace(source, source + '.pre-move')
+    os.replace(source, source + before)
     print('moved the paired machine')
 PY
 ```
@@ -105,7 +107,8 @@ Then:
 If the script says the machine is already paired at the new address, decide which pairing to keep
 and move the other folder under `hosts/` aside yourself, then run it again.
 
-To go back while the old name is still served, restore each `.pre-move` file over its original.
+To go back while the old name is still served, restore each `.before-mail.example.com` file over its original.
+This returns to the address before this move, also if the workspace has moved before.
 If the script printed `moved the paired machine`, also remove the `host.json` it wrote in the new
 folder under `hosts/`. Then restart.
 
