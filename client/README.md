@@ -10,9 +10,9 @@ notification preferences (`status`, `available`, `mute`, `focus`, `digest`, `sta
 `hooks-config`, `run`, `listen`, `notify supervise` and its `status`, and `notify serve` with `status`, `install`,
 `uninstall` and `refresh`. Not ported, and refused with a message that says so: `onboard --install-worker`.
 
-A running `notify serve` and `notify supervise` have unit and integration tests here but no case in `contracts/v1`, so
-they are not shown to behave as the Go client does; a case covers only what `notify serve` refuses and does with
-nothing installed. Without a label, `install` and `uninstall` use `ac.zeo.openagentinbox.notify` (the macOS log is under
+In `contracts/v1`, `notify serve` has a case for one wake with a configured command and a skipped profile, and one for
+what it refuses and does with nothing installed. Its tmux wake and `notify supervise` have unit and integration tests
+here but no case, so they are not shown to behave as the Go client does. Without a label, `install` and `uninstall` use `ac.zeo.openagentinbox.notify` (the macOS log is under
 `~/Library/Logs/ac.zeo/openagentinbox/`), where the Go client uses `openagentinbox-client`: remove a service the Go
 client installed with `notify serve uninstall openagentinbox-client`. Profiles to leave alone are listed under `skip`
 in `~/.config/openagentinbox/serve.json`. A signal ends `listen` at once, where the Go client lets a wake that is
