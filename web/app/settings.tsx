@@ -1,5 +1,6 @@
 import {useCallback,useEffect,useRef,useState,type MouseEvent} from "react";
 import {MailSetup} from "./mail-setup";
+import {settingsSections} from "./routes";
 import {follow as followed,parse,releaseDate,shortCommit,updater,upgrade,type Updater} from "./updates";
 import {Monitor,Sun,Moon,Server} from "lucide-react";
 
@@ -133,20 +134,44 @@ function Updates(){
 }
 
 
-const tabs = [["general", "General"], ["about", "About"], ["mail", "Mail & Domains"]] as const;
-export function SettingsPage({tab, follow, boxes, onChange}: {
-  tab: string; follow: (event: MouseEvent<HTMLAnchorElement>) => void;
+function About({follow}:{follow:(event: MouseEvent<HTMLAnchorElement>) => void}){
+  const [version,setVersion]=useState<string|null>(null);
+  const [built,setBuilt]=useState({commit:"",releasedAt:""});
+  useEffect(()=>{
+    let live=true;
+    void (async()=>{
+      const installed=await health();
+      // /health carries the commit and date; a server without the update service has neither.
+      const about=parse((await ask("/health")).body);
+      if(!live)return;
+      setVersion(installed);
+      if(installed && about.version===installed)setBuilt({commit:typeof about.commit==="string" ? about.commit : "",
+        releasedAt:typeof about.released_at==="string" ? about.released_at : ""});
+    })();
+    return ()=>{live=false};
+  },[]);
+  return <div className="card installation"><h2><Server size={18}/>About</h2>
+      <div><span>Installed server version</span><output aria-live="polite">{version===null ? "Checking…" : version || "Unavailable"}</output></div>
+      {shortCommit(built.commit) && <div><span>Commit</span><output>{shortCommit(built.commit)}</output></div>}
+      {releaseDate(built.releasedAt) && <div><span>Released</span><output>{releaseDate(built.releasedAt)}</output></div>}
+      <p><a href="/settings/updates" onClick={follow}>Check for updates</a></p>
+    </div>;
+}
+
+export function SettingsPage({section, follow, boxes, onChange}: {
+  section: string; follow: (event: MouseEvent<HTMLAnchorElement>) => void;
   boxes: string[]; onChange: () => Promise<void>;
 }) {
-  const active = tabs.find(([id]) => id === (tab === "updates" ? "about" : tab))?.[0] ?? "general";
+  const active = settingsSections.find(({id}) => id === section)?.id ?? "about";
   return <section className="preferences settings-page">
     <h1>Settings</h1>
     <nav className="settings-tabs" aria-label="Settings sections">
-      {tabs.map(([id, label]) => <a key={id} href={id === "general" ? "/settings" : "/settings?tab=" + id}
+      {settingsSections.map(({id, label, href}) => <a key={id} href={href}
         onClick={follow} aria-current={active === id ? "page" : undefined}>{label}</a>)}
     </nav>
     {active === "general" && <Appearance/>}
-    {active === "about" && <Updates/>}
+    {active === "updates" && <Updates/>}
+    {active === "about" && <About follow={follow}/>}
     {active === "mail" && <MailSetup boxes={boxes} onChange={onChange}/>}
   </section>;
 }

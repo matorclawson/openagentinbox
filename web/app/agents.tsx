@@ -302,7 +302,7 @@ function RevokeList() {
 }
 
 export type AgentsTab = "list" | "add";
-const tabs: [AgentsTab, string, string][] = [["list", "Agent list", "/agents"], ["add", "Add an agent", "/agents?tab=add"]];
+const tabs: [AgentsTab, string, string][] = [["list", "Agent list", "/agents"], ["add", "Add an agent", "/agents/new"]];
 
 export function AgentsPage({ tab, follow, data, accounts, operator, emailDomain, linked, closeLinked, changed, openBox }: {
   tab: AgentsTab; follow: (e: MouseEvent<HTMLAnchorElement>) => void;

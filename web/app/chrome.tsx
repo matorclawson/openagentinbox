@@ -55,7 +55,7 @@ export function IdentityChip({name, link, follow, signOut}: {
       </summary>
       <div className="account-menu">
         <a href="/settings" onClick={follow}>Settings</a>
-        <a href="/settings?tab=about" onClick={follow}>Version and about</a>
+        <a href="/settings/about" onClick={follow}>Version and about</a>
         {link && <button type="button" onClick={link}><KeyRound size={14}/>Link OpenPassword</button>}
         <button type="button" onClick={signOut}><LogOut size={14}/>Sign out</button>
       </div>

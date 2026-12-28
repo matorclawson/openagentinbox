@@ -55,8 +55,8 @@ const {setTimeout: delay} = require("node:timers/promises");
     const thread = "/inboxes/operator/threads/" + receipt.ids.longThread;
     let routes = [["inbox", "/inboxes/operator"], ["needs-reply", "/inboxes/operator?view=requests"], ["sent", "/inboxes/operator/sent"],
       ["thread-40", thread], ["message", "/messages/" + receipt.ids.siblings[0]], ["attachment", "/messages/" + receipt.ids.attachments[1]], ["compose", "/compose"], ["seats", "/agents"],
-      ["enrollment", "/agents?tab=add"], ["seat-settings", "/agents?tab=settings"], ["settings", "/settings"], ["about", "/settings?tab=about"],
-      ["mail", "/settings?tab=mail"], ["activity", "/activity"]];
+      ["enrollment", "/agents/new"], ["seat-settings", "/agents?tab=settings"], ["settings", "/settings/general"], ["about", "/settings/about"],
+      ["mail", "/settings/mail"], ["activity", "/activity"]];
     // A console that manages each agent from its row has no separate settings tab to audit.
     await go("/agents", "tbody tr");
     const seatSettings = await page.locator('a[href="/agents?tab=settings"]').count() > 0;
@@ -85,7 +85,7 @@ const {setTimeout: delay} = require("node:timers/promises");
       await page.emulateMedia({colorScheme: scheme});
       await page.setViewportSize({width, height});
       // Message addresses have no links between them; clicks to messages are the "opened from Inbox" group below.
-      for (const [group, list] of [["seat tabs", ["/agents", "/agents?tab=add", ...(seatSettings ? ["/agents?tab=settings"] : [])]], ["settings tabs", ["/settings", "/settings?tab=about", "/settings?tab=mail"]],
+      for (const [group, list] of [["seat tabs", ["/agents", "/agents/new", ...(seatSettings ? ["/agents?tab=settings"] : [])]], ["settings tabs", ["/settings/general", "/settings/about", "/settings/mail"]],
         ["mailboxes", ["/inboxes/operator", "/inboxes/qa", "/inboxes/operator", "/inboxes/operator/sent"]]]) {
         const seen = [];
         // Arrive the way a person does: load the first screen, then click to each sibling.
@@ -147,7 +147,7 @@ const {setTimeout: delay} = require("node:timers/promises");
     await delay(200);
     await page.screenshot({path: path.join(out, "switcher-1440-light.png")});
     // Mail setup again once a domain is saved, which is the state most owners stay in.
-    await go("/settings?tab=mail", "main input");
+    await go("/settings/mail", "main input");
     await page.getByLabel("Email domain").fill("agents.example.test");
     await page.getByLabel("Public IP of your mail server").fill("203.0.113.7");
     await page.getByRole("button", {name: "Save domain"}).click();
@@ -164,7 +164,7 @@ const {setTimeout: delay} = require("node:timers/promises");
     for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]]) for (const scheme of ["light", "dark"]) {
       await page.setViewportSize({width, height});
       await page.emulateMedia({colorScheme: scheme});
-      await go("/settings?tab=mail", "main input");
+      await go("/settings/mail", "main input");
       await page.getByText("local receiving socket is running").waitFor();
       const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
       if (over > 0) report.overflow.push({name: "mail-connected", width, scheme, over});
@@ -192,7 +192,7 @@ const {setTimeout: delay} = require("node:timers/promises");
     for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]]) for (const scheme of ["light", "dark"]) {
       await page.setViewportSize({width, height});
       await page.emulateMedia({colorScheme: scheme});
-      await go("/settings?tab=mail", "main input");
+      await go("/settings/mail", "main input");
       await page.getByRole("button", {name: "Domain active"}).waitFor();
       const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
       if (over > 0) report.overflow.push({name: "mail-active", width, scheme, over});

@@ -20,6 +20,7 @@ import {InboxPane, useWide} from "./inbox-pane";
 import {Conversation} from "./conversation";
 import {MailTools} from "./mail-tools";
 import {SettingsPage} from "./settings";
+import {canonical,settingsSections} from "./routes";
 import {Workspace} from "./live";
 import {Mator} from "./brand-art";
 import {InboxSwitcher, WorkspaceSwitcher, type InboxEntry} from "./workspace-nav";
@@ -137,9 +138,8 @@ export default function Home() {
   const parts = pathname.split("/");
   const box = parts[1] === "inboxes" ? parts[2] : acc?.operator ?? "operator";
   const threadId=parts[3]==="threads"?parts[4]:"";
-  const legacySettings = parts[1] === "mail-setup" ? "mail" : "";
-  const settingsTab = legacySettings || params.get("tab") || "";
-  const folder = parts[1] === "activity" || settingsTab === "activity" ? "activity" : parts[1] === "settings" || legacySettings ? "settings" : parts[1] === "compose" ? "compose" : parts[1] === "agents" ? "agents" : parts[3] === "sent" ? "sent" : "inbox";
+  const settingsSection = parts[1] === "settings" ? parts[2] || "about" : "about";
+  const folder = parts[1] === "activity" ? "activity" : parts[1] === "settings" ? "settings" : parts[1] === "compose" ? "compose" : parts[1] === "agents" ? "agents" : parts[3] === "sent" ? "sent" : "inbox";
   const conversationPath=parts.slice(0,5).join("/");
   const messageId = parts[1] === "messages" ? parts[2] : "";
   const     [rows, list] = useState<Row[]>([]),
@@ -165,6 +165,7 @@ export default function Home() {
     }
   }
   async function init() {
+    arrive();
     const linkedCode = new URLSearchParams(location.search).get("enroll");
     if (linkedCode && /^[A-F0-9]{12}$/.test(linkedCode))
       sessionStorage.setItem("enrollment", linkedCode);
@@ -174,16 +175,16 @@ export default function Home() {
       claimDrafts(info.name);
       const a = await api("desk/accounts");
       accounts(a);
-      if(location.pathname==="/")navigate("/inboxes/"+a.operator,true);else setPath(location.pathname+location.search);
+      setPath(arrive());
       const c = sessionStorage.getItem("enrollment");
       if (c) {
-        navigate("/agents?tab=add", true);
+        navigate("/agents/new", true);
         setLinked(c);
       }
     }
   }
   useEffect(() => {
-    const restore = () => { setPath(location.pathname+location.search); warn(""); say(""); };
+    const restore = () => { setPath(arrive()); warn(""); say(""); };
     window.addEventListener("popstate", restore);
     void task(init);
     return () => window.removeEventListener("popstate", restore);
@@ -263,7 +264,14 @@ export default function Home() {
     if (list) return {box: decodeURIComponent(list[1]), sent: Boolean(list[2])};
     return /^\/(messages\/|inboxes\/[^/]+\/threads\/)/.test(location.pathname) ? history.state?.pane : undefined;
   }
-  function navigate(to: string, replace = false) {
+  // The address bar always shows the permalink, also for an earlier link.
+  function arrive() {
+    const here = canonical(location.pathname+location.search);
+    if (here !== location.pathname+location.search) history.replaceState(history.state, "", here+location.hash);
+    return here;
+  }
+  function navigate(target: string, replace = false) {
+    const to = canonical(target);
     if (replace) history.replaceState(null, "", to);
     else if (location.pathname+location.search !== to) history.pushState({from:location.pathname, pane:paneContext()}, "", to);
     setMenu(false);
@@ -424,9 +432,9 @@ export default function Home() {
   function refreshMail(){void task(()=>load())}
   const boxCrumb = (seat: string): Crumb => [seat, "/inboxes/" + encodeURIComponent(seat)];
   const crumbs: Crumb[] = messageId ? [boxCrumb(readerBox), ["Message"]]
-    : folder === "settings" ? [["Settings", "/settings"], [settingsTab === "about" || settingsTab === "updates" ? "About" : settingsTab === "mail" ? "Mail & Domains" : "General"]]
+    : folder === "settings" ? [["Settings", "/settings"], [settingsSections.find(section => section.id === settingsSection)?.label ?? "About"]]
     : folder === "activity" ? [["Activity"]]
-    : folder === "agents" ? [["Agents", "/agents"], [params.get("tab") === "add" ? "Add an agent"  : "Agent list"]]
+    : folder === "agents" ? [["Agents", "/agents"], [parts[2] === "new" ? "Add an agent"  : "Agent list"]]
     : folder === "compose" ? [["Compose"]]
     : threadId ? [boxCrumb(box), ["Conversation"]]
     : [boxCrumb(box), [folder === "sent" ? "Sent" : "Inbox"]];
@@ -468,7 +476,7 @@ export default function Home() {
                     <Mator pose="searching"/>
                     <h2>{busy ? "Loading messages…" : term ? "No matching messages" : timeWindow && threadId ? "No messages in this period" : requests ? "No requests awaiting a reply" : view==="system" ? "No system notices" : "No messages yet"}</h2>
                     {!busy && !term && !view && !agentNames.length && (
-                      <button onClick={() => navigate("/agents?tab=add")}>
+                      <button onClick={() => navigate("/agents/new")}>
                         Add your first agent
                       </button>
                     )}
@@ -559,11 +567,11 @@ export default function Home() {
               </article>
             </>
           ) : folder === "settings" ? (
-            <SettingsPage tab={settingsTab} follow={follow} boxes={[...new Set([acc.operator,...agentNames])]}
+            <SettingsPage section={settingsSection} follow={follow} boxes={[...new Set([acc.operator,...agentNames])]}
               onChange={async()=>accounts(await api("desk/accounts"))}/>
           ) : folder === "activity" ? (
             <section className="preferences settings-page">
-              <Workspace data={live} connection={connection} review={()=>navigate("/agents?tab=add")} openBox={name=>go("inbox",name)}/>
+              <Workspace data={live} connection={connection} review={()=>navigate("/agents/new")} openBox={name=>go("inbox",name)}/>
             </section>
           ) : folder === "compose" ? (
             <>
@@ -576,7 +584,7 @@ export default function Home() {
             </>
           ) : folder === "agents" ? (
             <AgentsPage
-              tab={params.get("tab")==="add"?"add":"list"}
+              tab={parts[2]==="new"?"add":"list"}
               follow={follow}
               data={live}
               accounts={acc.agents}
@@ -586,7 +594,7 @@ export default function Home() {
               closeLinked={() => {
                 setLinked("");
                 sessionStorage.removeItem("enrollment");
-                history.replaceState(null, "", "/agents?tab=add");
+                history.replaceState(null, "", "/agents/new");
               }}
               changed={async () => accounts(await api("desk/accounts"))}
               openBox={name => go("inbox", name)}
