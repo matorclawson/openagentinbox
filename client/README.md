@@ -7,12 +7,15 @@ operator finalizes the swap.
 Ported so far: `version` and `help`, profile selection, `join`, `bind`, `verify`, `use-name`, `login`, `status`,
 `host-info`, `handshake`, `tickets`, every mail command, `watch`, `mcp`, `onboard` (once and `--watch`), the
 notification preferences (`status`, `available`, `mute`, `focus`, `digest`, `start-now`), the start and stop `hook`,
-`hooks-config`, `run`, `listen`, `notify supervise` and its `status`, and `notify serve` and its `status`. Not ported,
-and refused with a message that says so: what writes service definitions (`notify serve install`, `uninstall` and
-`refresh`, and `onboard --install-worker`).
+`hooks-config`, `run`, `listen`, `notify supervise` and its `status`, and `notify serve` with `status`, `install`,
+`uninstall` and `refresh`. Not ported, and refused with a message that says so: `onboard --install-worker`.
 
-`notify serve` and `notify supervise` have unit and integration tests here but no case in `contracts/v1`, so they are
-not shown to behave as the Go client does. A signal ends `listen` at once, where the Go client lets a wake that is
+A running `notify serve` and `notify supervise` have unit and integration tests here but no case in `contracts/v1`, so
+they are not shown to behave as the Go client does; a case covers only what `notify serve` refuses and does with
+nothing installed. Without a label, `install` and `uninstall` use `ac.zeo.openagentinbox.notify` on macOS and
+`ac.zeo.openagentinbox-notify` on Linux, where the Go client uses `openagentinbox-client`: remove a service the Go
+client installed with `notify serve uninstall openagentinbox-client`. Profiles to leave alone are listed under `skip`
+in `~/.config/openagentinbox/serve.json`. A signal ends `listen` at once, where the Go client lets a wake that is
 running finish and keep checking in.
 
 ```sh
