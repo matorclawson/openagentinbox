@@ -9,14 +9,15 @@ export const settingsSections = [
   { id: "mail", label: "Mail & Domains", href: "/settings/mail" },
 ] as const;
 
-export const pages: { path: string; view: string; from?: string[] }[] = [
+// `api` names requests another file makes for the page, and `also` a file whose requests it shares.
+export const pages: { path: string; view: string; from?: string[]; also?: string[]; api?: string[] }[] = [
   { path: "/activity", view: "live.tsx", from: ["/", "/settings?tab=activity"] },
   { path: "/inboxes/{seat}", view: "page.tsx" },
   { path: "/inboxes/{seat}/sent", view: "page.tsx" },
-  { path: "/inboxes/{seat}/threads/{root}", view: "conversation.tsx" },
-  { path: "/inboxes/{seat}/threads/{root}/timeline", view: "conversation.tsx" },
+  { path: "/inboxes/{seat}/threads/{root}", view: "conversation.tsx", also: ["page.tsx"] },
+  { path: "/inboxes/{seat}/threads/{root}/timeline", view: "conversation.tsx", also: ["page.tsx"] },
   { path: "/messages/{id}", view: "page.tsx" },
-  { path: "/compose", view: "composer.tsx" },
+  { path: "/compose", view: "composer.tsx", api: ["/api/desk/send"] },
   { path: "/agents", view: "agents.tsx", from: ["/agents?tab=settings"] },
   { path: "/agents/new", view: "agents.tsx", from: ["/agents?tab=add"] },
   { path: "/settings/about", view: "settings.tsx", from: ["/settings", "/settings?tab=about"] },
@@ -40,7 +41,8 @@ export function canonical(path: string): string {
     page = tab === "activity" ? "/activity" : settingsSections.find(section => section.id === tab)?.href ?? "/settings/about";
   else if (page === "/agents" && tab === "add") page = "/agents/new";
   let search = url.search;
-  if (tab !== null && (page !== url.pathname || page === "/agents")) {
+  // No page is chosen by `tab`, so it never stays in an address.
+  if (tab !== null) {
     url.searchParams.delete("tab");
     search = url.searchParams.size ? "?" + url.searchParams : "";
   }

@@ -23,9 +23,9 @@ test("every page the console links to or tests for is a listed one", () => {
   const linked = [...source.matchAll(/(?:href=|href: |navigate\(|replaceState\([^"]*"", |, )"(\/[^"?#]*)/g)].map(match => match[1]);
   assert.ok(linked.length > 10, "no links found");
   for (const path of linked) assert.ok(isPage(path.replace(/(.)\/$/, "$1")), path + " is not in routes.ts");
-  // A view picked by the first part of the path, as page.tsx does.
-  for (const [, part] of source.matchAll(/parts\[1\] === "([^"]+)"/g))
-    assert.ok(listed.some(path => path.split("/")[1] === part), part + " is not in routes.ts");
+  // A view picked by a part of the path, as page.tsx does: a listed path has that part there.
+  for (const [, at, part] of source.matchAll(/parts\[(\d)\] === "([^"]+)"/g))
+    assert.ok(listed.some(path => path.split("/")[Number(at)] === part), "parts[" + at + "] " + part + " is not in routes.ts");
 });
 
 test("earlier links become permalinks and keep what else they carried", () => {
@@ -33,7 +33,8 @@ test("earlier links become permalinks and keep what else they carried", () => {
   for (const [from, to] of [
     ["/settings?tab=nothing", "/settings/about"], ["/?enroll=ABC", "/activity?enroll=ABC"],
     ["/agents?tab=add&enroll=ABC#x", "/agents/new?enroll=ABC#x"],
-    ["/settings/updates/", "/settings/updates"], ["/agents/new/", "/agents/new"], ["/settings/", "/settings/about"],
+    ["/settings/updates/", "/settings/updates"],
+    ["/settings/about?tab=mail", "/settings/about"], ["/activity?tab=x", "/activity"], ["/inboxes/rod?tab=x&q=a", "/inboxes/rod?q=a"], ["/agents/new/", "/agents/new"], ["/settings/", "/settings/about"],
   ]) assert.equal(canonical(from), to, from);
   for (const kept of ["/inboxes/rod?q=a%20b+c", "/inboxes/rod/threads/1?atSeq=2", ...settingsSections.map(section => section.href)])
     assert.equal(canonical(kept), kept);
