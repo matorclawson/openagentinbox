@@ -233,6 +233,9 @@ for held in update.lock install.lock; do
   wait "$holder"; rm "$tmp/held"; [[ $(shown) == interrupted ]]
 done
 [[ $(remembered) == '1.0.0>1.1.0 started' ]]
+# A lock that cannot be looked at may be held.
+ln -sfn install.lock "$tmp/base/install.lock"; [[ $(shown) == started ]]
+rm "$tmp/base/install.lock"; [[ $(shown) == interrupted ]]
 # A busy updater or installer does not lose the request: it is taken once both are free.
 for held in update.lock install.lock; do
   fresh; printf '1.1.0' > "$tmp/spool/request"
