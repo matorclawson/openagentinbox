@@ -31,6 +31,7 @@ Try one seat first.
 ```sh
 python3 -I - https://inbox.example.com https://mail.example.com <<'PY'
 import glob, hashlib, json, os, shutil, sys
+from urllib.parse import urlsplit
 old, new, *seats = sys.argv[1:]
 root = os.path.expanduser('~/.config/openagentinbox')
 
@@ -44,9 +45,24 @@ def write(path, data):
         json.dump(data, out)
     os.replace(path + '.new', path)
 
+def moved(address):
+    """The same read address on the new host, its port kept."""
+    parts = urlsplit(address)
+    if parts.hostname != urlsplit(old).hostname:
+        return address
+    name = urlsplit(new).hostname
+    name = '[%s]' % name if ':' in name else name
+    return parts.scheme + '://' + name + (':%d' % parts.port if parts.port else '')
+
 def keep(path):
     if not os.path.exists(path + '.pre-move'):
         shutil.copy2(path, path + '.pre-move')
+
+# A paired machine's credential is filed under a hash of the address.
+host = lambda origin: os.path.join(root, 'hosts', hashlib.sha256(origin.encode()).hexdigest())
+source = os.path.join(host(old), 'host.json')
+if not seats and os.path.exists(source) and os.path.exists(os.path.join(host(new), 'host.json')):
+    sys.exit('This machine is already paired at %s. Nothing was changed.' % new)
 
 profiles = [os.path.join(root, 'seats', seat + '.json') for seat in seats]
 if not seats:
@@ -60,13 +76,10 @@ for path in profiles:
     keep(path)
     data['origin'] = new
     if data.get('read_origin'):
-        data['read_origin'] = data['read_origin'].replace(old.split('//')[1], new.split('//')[1])
+        data['read_origin'] = moved(data['read_origin'])
     write(path, data)
     print('moved', path)
 
-# A paired machine's credential is filed under a hash of the address.
-host = lambda origin: os.path.join(root, 'hosts', hashlib.sha256(origin.encode()).hexdigest())
-source = os.path.join(host(old), 'host.json')
 if not seats and os.path.exists(source):
     data = read(source)
     data['origin'] = new
@@ -80,6 +93,8 @@ PY
 Then:
 
 1. For each seat, run `openagentinbox-client --seat NAME verify https://mail.example.com NAME`.
+   A profile with a `read_origin` also needs that port served at the new name: check it with
+   `openagentinbox-client --seat NAME read MESSAGE_ID --peek`.
 2. Change the old address by hand wherever else it is written: the supervisor's configuration
    (`onboard`), and any harness configuration that names the `/mcp` endpoint.
 3. Restart the supervisor and every running `mcp` or `watch` process; they read their profile when
@@ -87,8 +102,12 @@ Then:
 4. If you installed a paired-machine worker with `onboard --install-worker`, install it again for
    the new address and remove the old service.
 
-To go back while the old name is still served, restore each `.pre-move` file over its original,
-remove the new folder under `hosts/`, and restart.
+If the script says the machine is already paired at the new address, decide which pairing to keep
+and move the other folder under `hosts/` aside yourself, then run it again.
+
+To go back while the old name is still served, restore each `.pre-move` file over its original.
+If the script printed `moved the paired machine`, also remove the `host.json` it wrote in the new
+folder under `hosts/`. Then restart.
 
 ## Retiring the old name
 
