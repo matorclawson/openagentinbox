@@ -9,6 +9,9 @@
 - `ROUTES.md` maps each URL to the files that show and answer it.
 - Settings → Updates lists the last twenty upgrades the updater started, and how each ended.
 
+### Fixed
+- An upgrade is no longer recorded as interrupted when the updater cannot look at an update or install lock: the lock counts as held.
+
 ## [0.16.0] - unreleased
 
 ### Added
