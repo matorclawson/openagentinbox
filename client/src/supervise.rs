@@ -904,12 +904,12 @@ pub fn supervise_status(config_path: &Path) -> Result<(String, bool)> {
 
 /// The directory under `home` that holds the profiles `serve` looks at.
 pub fn seats_dir(home: &Path) -> Buf {
-    home.join(".config/openagentinbox/seats")
+    crate::paths::config_dir(home).join("seats")
 }
 
 /// `serve`'s files: the configuration, status and lock all start with this.
 pub fn serve_base(home: &Path) -> Buf {
-    home.join(".config/openagentinbox/serve")
+    crate::paths::config_dir(home).join("serve")
 }
 
 /// The seat files of a directory, in file-name order, each read as a profile.
@@ -937,7 +937,7 @@ pub fn read_seat_files(dir: &Path) -> Result<Vec<SeatFile>> {
 /// own path it is.
 pub fn paired_origins(home: &Path) -> Vec<String> {
     let mut found = Vec::new();
-    let Ok(entries) = std::fs::read_dir(home.join(".config/openagentinbox/hosts")) else {
+    let Ok(entries) = std::fs::read_dir(crate::paths::config_dir(home).join("hosts")) else {
         return found;
     };
     let mut paths: Vec<Buf> = entries

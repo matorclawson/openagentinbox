@@ -50,8 +50,8 @@ pub fn connect_seat(http: &Http, home: &Path, host: &Profile, s: &OnboardingSeat
     if !text::safe_name(&s.name) {
         return "invalid-seat";
     }
-    let path = home
-        .join(".config/openagentinbox/seats")
+    let path = crate::paths::config_dir(home)
+        .join("seats")
         .join(format!("{}.json", s.name));
     let p = if !s.ticket.is_empty() && s.mailbox.is_empty() {
         let Ok(p) = files::ensure(&path, &host.origin, &s.name) else {

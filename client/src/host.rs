@@ -18,7 +18,7 @@ fn file_id(value: &str) -> String {
 }
 
 pub fn path(home: &Path, origin: &str) -> PathBuf {
-    home.join(".config/openagentinbox/hosts")
+    crate::paths::config_dir(home).join("hosts")
         .join(file_id(origin))
         .join("host.json")
 }

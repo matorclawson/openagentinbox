@@ -9,6 +9,7 @@
 - `ROUTES.md` maps each URL to the files that show and answer it.
 - Settings → Updates lists the last twenty upgrades the updater started, and how each ended.
 - The Rust client, which is not yet the released one, can install, refresh and remove the mail wake service (`notify serve install`, `refresh`, `uninstall`).
+- The Rust client reads its files from `~/.config/ac.zeo/openagentinbox` when that exists, and `migrate-paths` moves them there, leaving a link at the old place.
 
 ## [0.16.0] - unreleased
 

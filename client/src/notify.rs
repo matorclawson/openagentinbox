@@ -796,8 +796,8 @@ pub fn listen_agent(
     wake: &[String],
     ctl: &crate::supervise::Ctl,
 ) -> Result<()> {
-    let path = home
-        .join(".config/openagentinbox/seats")
+    let path = crate::paths::config_dir(home)
+        .join("seats")
         .join(format!("{name}.json"));
     let p = files::read_profile(&path)?;
     if p.name != name {
@@ -844,8 +844,8 @@ pub fn serve_agent(
     socket: &str,
     ctl: &crate::supervise::Ctl,
 ) -> Result<()> {
-    let path = home
-        .join(".config/openagentinbox/seats")
+    let path = crate::paths::config_dir(home)
+        .join("seats")
         .join(format!("{name}.json"));
     let p = files::read_profile(&path)?;
     let http = Http::new()?;
