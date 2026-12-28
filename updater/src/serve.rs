@@ -129,6 +129,7 @@ fn publish(spool: &std::path::Path, version: &str) -> std::io::Result<()> {
 fn status(service: &Service) -> Reply {
     let last = upgrade::last(&service.options);
     let attempt = upgrade::attempt(&service.options);
+    let history = upgrade::history(&service.options);
     let pending = ["request", "claim"]
         .iter()
         .any(|name| service.spool.join(name).exists());
@@ -137,12 +138,13 @@ fn status(service: &Service) -> Reply {
             let mut body: Value = serde_json::from_str(&found).unwrap_or_default();
             body["last"] = last;
             body["attempt"] = attempt;
+            body["history"] = history;
             body["pending"] = pending.into();
             reply(StatusCode::OK, body)
         }
         Err(why) => reply(
             StatusCode::BAD_GATEWAY,
-            json!({"error": why, "last": last, "attempt": attempt, "pending": pending}),
+            json!({"error": why, "last": last, "attempt": attempt, "history": history, "pending": pending}),
         ),
     }
 }

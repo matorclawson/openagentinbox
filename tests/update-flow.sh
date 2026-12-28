@@ -83,9 +83,13 @@ mail(){ python3 -I -c 'import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).ex
 fresh; out=$(run check); want '"current":"1.0.0"'; want '"latest":"1.1.0"'; want '"update_available":true'
 [[ $(cat "$tmp/base/active/openagentinboxd") == 1.0.0 ]]
 out=$(run update); want 'updated 1.0.0 to 1.1.0'; serving 1.1.0
+remembered(){ python3 -I -c 'import json,sys; print(",".join(e["from"]+">"+e["to"]+" "+e["result"] for e in json.load(open(sys.argv[1]))))' "$tmp/base/history.json"; }
+[[ $(remembered) == '1.0.0>1.1.0 updated' ]]
 out=$(run update); want '1.1.0 is already serving'
 out=$(run update --to 1.0.0 2>&1) && exit 1; want 'is older than'
 out=$(run rollback); want 'switched back to 1.0.0'; serving 1.0.0; [[ $(mail) == 1 ]]
+# One entry for each run, holding how it ended.
+[[ $(remembered) == '1.0.0>1.1.0 rolled back' ]]
 out=$(run rollback 2>&1) && exit 1; want 'nothing to roll back'
 # The installer restored the previous release itself.
 fresh; out=$(FAKE=restored run update 2>&1) && exit 1; want '1.0.0 is serving'; serving 1.0.0

@@ -20,6 +20,8 @@ use std::{
 };
 
 const STATE: &str = "update-state.json";
+const HISTORY: &str = "history.json";
+const REMEMBERED: usize = 20;
 
 pub struct Options {
     pub key: String,
@@ -232,6 +234,48 @@ pub fn signed_in(options: &Options, cookie: &str) -> Result<bool> {
 
 fn read_json(path: &Path) -> Option<Value> {
     serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
+}
+
+/// The upgrades that reached the installer, newest first.
+pub fn history(options: &Options) -> Value {
+    let mut entries = remembered(options);
+    entries.reverse();
+    for entry in &mut entries {
+        if let Some(entry) = entry.as_object_mut() {
+            entry.remove("run");
+        }
+    }
+    entries.into()
+}
+
+fn remembered(options: &Options) -> Vec<Value> {
+    read_json(&options.base.join(HISTORY))
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default()
+}
+
+/// Record where this run stands, and keep one history entry for it. The history is only shown:
+/// failing to write it does not change how the upgrade goes.
+fn save(options: &Options, state: &Value) -> Result<()> {
+    record(options, STATE, state)?;
+    let mut entries = remembered(options);
+    entries.retain(|entry| entry["run"] != state["run"]);
+    let at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |t| t.as_secs());
+    entries.push(json!({
+        "run": state["run"],
+        "from": state["from"],
+        "to": state["to"],
+        "result": state["result"],
+        "at": at,
+    }));
+    let excess = entries.len().saturating_sub(REMEMBERED);
+    entries.drain(..excess);
+    if let Err(why) = record(options, HISTORY, &entries.into()) {
+        eprintln!("openagentinbox-update: {why}");
+    }
+    Ok(())
 }
 
 /// What the last verified upgrade installed.
@@ -613,7 +657,7 @@ pub fn update_locked(options: &Options) -> Result<String> {
         "schema": schema(&options.db)?,
         "result": "started",
     });
-    record(options, STATE, &state)?;
+    save(options, &state)?;
     drop(installer_lock);
     let installed = program("bash")
         .arg(staging.0.join(&installer))
@@ -625,7 +669,7 @@ pub fn update_locked(options: &Options) -> Result<String> {
     let _installer_lock = no_installer(options)?;
     let mut finish = |result: &str| {
         state["result"] = result.into();
-        record(options, STATE, &state).map(|()| state.clone())
+        save(options, &state).map(|()| state.clone())
     };
     if installed && serves(options, &to) {
         finish("updated")?;
@@ -665,7 +709,7 @@ pub fn rollback(options: &Options) -> Result<String> {
     }
     switch_back(options, &state)?;
     state["result"] = "rolled back".into();
-    record(options, STATE, &state)?;
+    save(options, &state)?;
     Ok(format!(
         "switched back to {}; the store is unchanged",
         state["from"].as_str().unwrap_or_default()
