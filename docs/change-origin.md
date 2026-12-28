@@ -95,8 +95,9 @@ PY
 Then:
 
 1. For each seat, run `openagentinbox-client --seat NAME verify https://mail.example.com NAME`.
-   A profile with a `read_origin` also needs that port served at the new name: check it with
-   `openagentinbox-client --seat NAME read MESSAGE_ID --peek`.
+   A profile with a `read_origin`, which only the [Rust client](../client/README.md) uses, also needs that port
+   served at the new name. The released client has no `read --peek`: check it with the Rust client you built,
+   `PATH_TO_RUST_CLIENT --seat NAME read MESSAGE_ID --peek`.
 2. Change the old address by hand wherever else it is written: the supervisor's configuration
    (`onboard`), and any harness configuration that names the `/mcp` endpoint.
 3. Restart the supervisor and every running `mcp` or `watch` process; they read their profile when
