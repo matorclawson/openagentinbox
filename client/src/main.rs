@@ -1,5 +1,5 @@
 //! openagentinbox-client connects a local harness to one remote workspace. What it does is fixed by
-//! the cases in contracts/v1; the service definitions (`install`, `refresh`, `uninstall`, `--install-worker`) are not ported yet.
+//! the cases in contracts/v1; the onboarding worker's definition (`--install-worker`) is not ported yet.
 
 mod admin;
 mod files;
@@ -9,6 +9,7 @@ mod json;
 mod mcp;
 mod notify;
 mod onboard;
+mod service;
 mod supervise;
 mod text;
 mod tmux;
@@ -206,9 +207,11 @@ fn service_serve(home: &std::path::Path, a: &[&str], stop: &Stop) -> Result<()> 
             supervise::serve_status(home),
             "not everything watched is connected",
         ),
-        ["refresh"] | ["install" | "uninstall"] | ["install" | "uninstall", _] => {
-            Err(NOT_PORTED.into())
-        }
+        ["refresh"] => service::refresh(home),
+        ["install"] => service::install(home, None),
+        ["install", label] => service::install(home, Some(label)),
+        ["uninstall"] => service::uninstall(home, None),
+        ["uninstall", label] => service::uninstall(home, Some(label)),
         _ => Err(notify::HELP.into()),
     }
 }

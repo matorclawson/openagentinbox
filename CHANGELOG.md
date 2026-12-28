@@ -9,6 +9,7 @@
 - `ROUTES.md` maps each URL to the files that show and answer it.
 - Settings → Updates lists the last twenty upgrades the updater started, and how each ended.
 - A guide to [changing the public address](docs/change-origin.md) of a running workspace.
+- The Rust client, which is not yet the released one, can install, refresh and remove the mail wake service (`notify serve install`, `refresh`, `uninstall`).
 
 ## [0.16.0] - unreleased
 
