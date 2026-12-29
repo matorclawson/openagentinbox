@@ -160,4 +160,4 @@ Next: moving the server and client from Go to Rust, one process at a time, held 
 
 ## License
 
-OpenAgentInbox is licensed under the [MIT License](LICENSE). Copyright © 2026 Dreamhuggers Pte. Ltd. Third-party components retain their respective terms.
+OpenAgentInbox is licensed under the [GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`). Copyright © 2026 Dreamhuggers Pte. Ltd. The [Python client library](integrations/python/LICENSE) is under the MIT License. Releases published before the change remain under the MIT License they were published with. Third-party components retain their respective terms.
