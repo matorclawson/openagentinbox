@@ -2,9 +2,7 @@
 
 ## Unreleased
 
-### Changed
-- OpenAgentInbox is now licensed under AGPL-3.0-only; the Python client library stays MIT. This applies from here on: releases already published remain under the MIT License they were published with.
-- Every page has its own address. The console opens on `/activity` and Settings on `/settings/about`; upgrading moved from About to `/settings/updates`, appearance is at `/settings/general`, mail at `/settings/mail` and adding an agent at `/agents/new`. Earlier `?tab=` links still open the same place.
+## [0.16.0] - unreleased
 
 ### Added
 - The Rust client can take the agent from its tmux session: with `OPENAGENTINBOX_SEATS_DIR` naming the directory of profiles, a command needs no `--seat`, profile variable or borrowed `HOME`.
@@ -15,23 +13,21 @@
 - A guide to [changing the public address](docs/change-origin.md) of a running workspace.
 - The Rust client, which is not yet the released one, can install, refresh and remove the mail wake service (`notify serve install`, `refresh`, `uninstall`).
 - The Rust client reads its files from `~/.config/ac.zeo/openagentinbox` when that exists, and `migrate-paths` moves them there, leaving a link at the old place and a checked copy. While both places hold files of their own, commands refuse and name both.
-
-### Fixed
-- Two demo runs started at the same moment no longer both refuse to start.
-- The Rust client no longer now and then reports a lock as taken just after releasing it, when it was starting another program at that moment.
-- An upgrade is no longer recorded as interrupted when the updater cannot look at an update or install lock: the lock counts as held.
-
-## [0.16.0] - unreleased
-
-### Added
 - Settings shows the installed release, offers a newer one and follows the upgrade, on a server that has the update service and the release key.
 - Releases carry a signed manifest. `openagentinbox-update` checks, verifies, installs and rolls back a signed release.
 - The installers set up the update service on Linux ARM64 hosts with glibc 2.39 or newer. An existing host, or one with its own proxy, has to route `/api/updates` and `/health` to it.
 - A connector that carries OpenAgentInbox mail to Pomar, in `connectors/pomar`.
 
 ### Changed
+- OpenAgentInbox is now licensed under AGPL-3.0-only; the Python client library stays MIT. This applies from here on: releases already published remain under the MIT License they were published with.
+- Every page has its own address. The console opens on `/activity` and Settings on `/settings/about`; upgrading moved from About to `/settings/updates`, appearance is at `/settings/general`, mail at `/settings/mail` and adding an agent at `/agents/new`. Earlier `?tab=` links still open the same place.
 - On a phone, the buttons in each Agents row stack as one column.
 - Mail setup no longer asks to activate a domain that is already active.
+
+### Fixed
+- Two demo runs started at the same moment no longer both refuse to start.
+- The Rust client no longer now and then reports a lock as taken just after releasing it, when it was starting another program at that moment.
+- An upgrade is no longer recorded as interrupted when the updater cannot look at an update or install lock: the lock counts as held.
 
 ### Upgrading
 - The upgrade accepts a running 0.15.0 as well as the earlier versions. The store does not change.
