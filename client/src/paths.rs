@@ -12,6 +12,10 @@ const CURRENT: &str = ".config/ac.zeo/openagentinbox";
 const LEGACY: &str = ".config/openagentinbox";
 /// The link left at the old place, relative to `~/.config`.
 const LINK: &str = "ac.zeo/openagentinbox";
+/// Where the older wake scripts write, the place for those logs, and the link between them.
+const OLD_LOGS: &str = "Library/Logs/openagentinbox-wake";
+const LOGS: &str = "Library/Logs/ac.zeo/openagentinbox/wake";
+const LOGS_LINK: &str = "ac.zeo/openagentinbox/wake";
 /// Where the copies taken before a move are kept.
 #[cfg(target_os = "macos")]
 const BACKUPS: &str = "Library/Application Support/ac.zeo.openagentinbox/backups";
@@ -199,10 +203,42 @@ fn keep_or_undo(legacy: &Path, current: &Path, check: impl FnOnce() -> Result<()
     Err(format!("{why}; the move was undone").into())
 }
 
+/// Moves the older wake logs, leaving a link, so that a script that is still running goes on writing
+/// into the same files. Nothing to do gives nothing to say.
+fn move_logs(home: &Path) -> Result<Option<String>> {
+    let (from, to) = (home.join(OLD_LOGS), home.join(LOGS));
+    if !kind(&from)?.is_some_and(|old| old.is_dir()) {
+        return Ok(None);
+    }
+    if kind(&to)?.is_some() {
+        return Ok(Some(format!(
+            "left the logs in {}: {} exists",
+            from.display(),
+            to.display()
+        )));
+    }
+    files::private_dir(&files::parent(&to))?;
+    std::fs::rename(&from, &to)?;
+    if let Err(e) = std::os::unix::fs::symlink(LOGS_LINK, &from) {
+        std::fs::rename(&to, &from)?;
+        return Err(format!("{}: {e}; the logs were not moved", from.display()).into());
+    }
+    Ok(Some(format!("moved {} to {} and left a link", from.display(), to.display())))
+}
+
+/// Moves the configuration and then the older wake logs. Running it again does nothing.
+pub fn migrate(home: &Path) -> Result<String> {
+    let moved = migrate_config(home)?;
+    Ok(match move_logs(home)? {
+        Some(logs) => format!("{moved}\n{logs}"),
+        None => moved,
+    })
+}
+
 /// Moves the old directory to the new place and leaves a link where it was, so that a client that
 /// knows only the old place keeps reading and writing the same files. A checked copy is taken first,
 /// and the move is undone unless every profile still loads. Running it again does nothing.
-pub fn migrate(home: &Path) -> Result<String> {
+fn migrate_config(home: &Path) -> Result<String> {
     let (current, legacy) = (home.join(CURRENT), home.join(LEGACY));
     let (new, old) = (kind(&current)?, kind(&legacy)?);
     if new.is_some() {
@@ -299,6 +335,27 @@ mod tests {
         for place in [CURRENT, LEGACY] {
             assert!(refused.contains(home.join(place).to_str().unwrap()), "{refused}");
         }
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn the_older_wake_logs_move_once_and_writers_still_reach_them() {
+        let home = home("paths-logs");
+        let old = home.join(OLD_LOGS);
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("a.log"), "one").unwrap();
+        let mut writer = std::fs::OpenOptions::new().append(true).open(old.join("a.log")).unwrap();
+        assert!(migrate(&home).unwrap().contains("left a link"));
+        std::io::Write::write_all(&mut writer, b" two").unwrap();
+        std::fs::write(old.join("b.log"), "b").unwrap();
+        assert_eq!(std::fs::read(home.join(LOGS).join("a.log")).unwrap(), b"one two");
+        assert_eq!(std::fs::read(home.join(LOGS).join("b.log")).unwrap(), b"b");
+        assert_eq!(migrate(&home).unwrap(), "nothing to move");
+        // A second directory of logs is left where it is, and said to be.
+        std::fs::remove_file(&old).unwrap();
+        std::fs::create_dir(&old).unwrap();
+        assert!(migrate(&home).unwrap().contains("left the logs"));
+        assert!(old.is_dir());
         std::fs::remove_dir_all(home).unwrap();
     }
 
