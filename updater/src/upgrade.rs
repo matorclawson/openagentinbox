@@ -264,7 +264,11 @@ fn busy(options: &Options) -> bool {
         return true;
     };
     ["update.lock", "install.lock"].iter().any(|name| {
-        fs::metadata(options.base.join(name)).is_ok_and(|file| listed(&locks, file.ino()))
+        match fs::metadata(options.base.join(name)) {
+            Ok(file) => listed(&locks, file.ino()),
+            // Nobody holds a lock that was never made.
+            Err(why) => why.kind() != std::io::ErrorKind::NotFound,
+        }
     })
 }
 
