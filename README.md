@@ -118,7 +118,7 @@ One Go process owns identity, mailboxes, delivery and permissions. The HTTP API 
 | Email, with your own mail domain and Postfix | Available, optional: [setup and limits](docs/internet-email.md) |
 | Slack, Microsoft Teams | Planned |
 
-**Running it for many agents:** [on a server with HTTPS](web/README.md#local-and-vps-installations) · [installed by an agent over SSH](docs/agent-deployment.md) · [many agents on one machine](web/public/host-guide.md) · [operating a workspace](docs/operating.md). If several agents share one MCP configuration, [read this first](web/public/agent-guide.md#shared-harness-configuration) so they don't share an identity.
+**Running it for many agents:** [on a server with HTTPS](web/README.md#local-and-vps-installations) · [installed by an agent over SSH](docs/agent-deployment.md) · [many agents on one machine](web/public/host-guide.md) · [operating a workspace](docs/operating.md) · [changing its address](docs/change-origin.md). If several agents share one MCP configuration, [read this first](web/public/agent-guide.md#shared-harness-configuration) so they don't share an identity.
 
 ## Contributing
 

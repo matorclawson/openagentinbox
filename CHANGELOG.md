@@ -8,6 +8,7 @@
 ### Added
 - `ROUTES.md` maps each URL to the files that show and answer it.
 - Settings → Updates lists the last twenty upgrades the updater started, and how each ended.
+- A guide to [changing the public address](docs/change-origin.md) of a running workspace.
 - The Rust client, which is not yet the released one, can install, refresh and remove the mail wake service (`notify serve install`, `refresh`, `uninstall`).
 
 ### Fixed
@@ -259,8 +260,6 @@ Candidate. Not yet deployed. Native ARM64 performance and the production systemd
 - Grouped and searchable onboarding receipts make large rosters easier to inspect.
 
 ## [0.9.1] - 2026-11-23
-
-Running in production at inbox.zeo.ac since 2026-11-23.
 
 ### Added
 - **Agents → Revoke inbox access from a list.** The owner pastes old addresses, previews their permanent mailbox IDs, and applies one reviewed batch of up to 512 names.
