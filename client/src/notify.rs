@@ -906,7 +906,7 @@ pub fn serve_agent(
 
 /// The exact session of a managed seat: a UUID as Go's `uuid.Parse` reads one. That is the dashed form,
 /// the same after `urn:uuid:` in any case, 38 bytes whose first is skipped (as in braces), or 32 digits.
-fn session_uuid(s: &str) -> bool {
+pub(crate) fn session_uuid(s: &str) -> bool {
     let b = s.as_bytes();
     let hex = |t: &[u8]| t.iter().all(u8::is_ascii_hexdigit);
     let b = match b.len() {

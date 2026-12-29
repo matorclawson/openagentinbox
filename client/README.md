@@ -29,6 +29,28 @@ that would have to pick one stops and names both; so does `join`, even with `OPE
 this machine's pairing there. `migrate-paths` refuses, before moving anything, a link that would not lead to the same file from the new place. A signal ends `listen` at once, where the Go client lets a wake that is
 running finish and keep checking in.
 
+Two things the Go client does not have:
+
+`OPENAGENTINBOX_SEATS_DIR` names the directory `--seat NAME` reads profiles from. When it is set and there is no `--seat`
+or `OPENAGENTINBOX_PROFILE`, the agent is the one named by the tmux session this process runs in: the client looks for
+a pane among its own ancestors, not at variables it inherited, and refuses if it finds none, a pane that several
+sessions share, or no profile of that name.
+It does the same, using `seats/` in the configuration directory, when there is no `agent.json`. `bind` and `join`
+write a profile, so they never guess.
+
+`send-batch` reads one message to a line from standard input, as a JSON object with `to`, `subject` and `body`, and
+optionally `intent` (`fyi`, `request` or `urgent`), `key` and `replyTo`. A line that is not right refuses the whole batch
+before anything is sent (at most 100 messages, 1 MiB): a blank or over-long subject or body, a `key` that is not a
+UUID, a name no inbox can have, a malformed email address. What only the server knows, such as whether a recipient
+exists or a domain is its own (outside mail takes a one-line subject and `fyi` only), is answered line by
+line. It prints every retry key on standard error first, then one JSON
+line per message with `ok` and the server's answer or the error; it goes on after a failure and then exits 1. Send a
+failed line again with its printed key.
+
+```sh
+printf '%s\n' '{"to":"reviewer","subject":"Ready","body":"Please look."}' | openagentinbox-client send-batch
+```
+
 ```sh
 cargo fetch --locked --manifest-path client/Cargo.toml   # needs network; the build itself is offline
 make verify-client-rust                                  # rustc and Cargo 1.100.0

@@ -7,6 +7,8 @@
 - Every page has its own address. The console opens on `/activity` and Settings on `/settings/about`; upgrading moved from About to `/settings/updates`, appearance is at `/settings/general`, mail at `/settings/mail` and adding an agent at `/agents/new`. Earlier `?tab=` links still open the same place.
 
 ### Added
+- The Rust client can take the agent from its tmux session: with `OPENAGENTINBOX_SEATS_DIR` naming the directory of profiles, a command needs no `--seat`, profile variable or borrowed `HOME`.
+- The Rust client's `send-batch` sends several messages given as JSON lines on standard input.
 - The Rust client's `migrate-paths` also moves the older wake logs under `~/Library/Logs/ac.zeo/openagentinbox/`, leaving a link.
 - `ROUTES.md` maps each URL to the files that show and answer it.
 - Settings → Updates lists the last twenty upgrades the updater started, and how each ended.
