@@ -4,6 +4,7 @@
 use crate::{files, Result};
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::Once;
 
@@ -103,15 +104,28 @@ fn contents(dir: &Path) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
     Ok(found)
 }
 
+/// A new private directory in `parent`, never one that was there before, so that it may be removed.
+fn new_dir(parent: &Path, prefix: &str) -> Result<PathBuf> {
+    files::private_dir(parent)?;
+    loop {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos();
+        let dir = parent.join(format!("{prefix}{}-{stamp}", std::process::id()));
+        match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("{}: {e}", dir.display()).into()),
+        }
+    }
+}
+
 /// A private copy of `dir` that holds what it holds. Running listeners write there, so a copy that
 /// differs is taken again before this gives up.
 fn back_up(home: &Path, dir: &Path) -> Result<PathBuf> {
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)?
-        .as_nanos();
-    let to = home.join(BACKUPS).join(format!("config-{stamp}"));
     let mut failed = String::from("the files kept changing");
     for _ in 0..5 {
+        let to = new_dir(&home.join(BACKUPS), "config-")?;
         match copy_tree(dir, &to).and_then(|()| Ok(contents(dir)? == contents(&to)?)) {
             Ok(true) => return Ok(to),
             Ok(false) => {}
@@ -155,7 +169,7 @@ fn broken_link(before: &BTreeMap<PathBuf, Option<(bool, PathBuf)>>, dir: &Path) 
 /// The first link the move would break, found on a copy as deep as the new place, so that nothing
 /// has to move to find out.
 fn would_break(current: &Path, before: &BTreeMap<PathBuf, Option<(bool, PathBuf)>>, legacy: &Path) -> Result<Option<PathBuf>> {
-    let trial = files::parent(current).join(format!(".trial-{}", std::process::id()));
+    let trial = new_dir(&files::parent(current), ".trial-")?;
     let broken = copy_tree(legacy, &trial).and_then(|()| broken_link(before, &trial));
     let _ = std::fs::remove_dir_all(&trial);
     broken
@@ -173,6 +187,16 @@ fn profiles(dir: &Path) -> Vec<PathBuf> {
         .filter(|p| p.extension().is_some_and(|x| x == "json"))
         .filter(|p| files::read_profile(&dir.join(p)).is_ok())
         .collect()
+}
+
+/// Keeps a move only if `check` succeeds: a failure of the check itself undoes it too.
+fn keep_or_undo(legacy: &Path, current: &Path, check: impl FnOnce() -> Result<()>) -> Result<()> {
+    let Err(why) = check() else {
+        return Ok(());
+    };
+    std::fs::remove_file(legacy)?;
+    std::fs::rename(current, legacy)?;
+    Err(format!("{why}; the move was undone").into())
 }
 
 /// Moves the old directory to the new place and leaves a link where it was, so that a client that
@@ -226,19 +250,18 @@ pub fn migrate(home: &Path) -> Result<String> {
         std::fs::rename(&current, &legacy)?;
         return Err(format!("{}: {e}; nothing was moved", legacy.display()).into());
     }
-    if let Some(lost) = readable
-        .iter()
-        .find(|p| files::read_profile(&legacy.join(p)).is_err() || files::read_profile(&current.join(p)).is_err())
-    {
-        std::fs::remove_file(&legacy)?;
-        std::fs::rename(&current, &legacy)?;
-        return Err(format!("{} no longer loads; the move was undone", lost.display()).into());
-    }
-    if let Some(link) = broken_link(&linked, &current)? {
-        std::fs::remove_file(&legacy)?;
-        std::fs::rename(&current, &legacy)?;
-        return Err(format!("{} no longer leads to the same file; the move was undone", link.display()).into());
-    }
+    keep_or_undo(&legacy, &current, || {
+        if let Some(lost) = readable.iter().find(|p| {
+            files::read_profile(&legacy.join(p)).is_err()
+                || files::read_profile(&current.join(p)).is_err()
+        }) {
+            return Err(format!("{} no longer loads", lost.display()).into());
+        }
+        match broken_link(&linked, &current)? {
+            Some(link) => Err(format!("{} no longer leads to the same file", link.display()).into()),
+            None => Ok(()),
+        }
+    })?;
     Ok(format!(
         "moved {} to {} and left a link; a copy is in {}",
         legacy.display(),
@@ -276,6 +299,29 @@ mod tests {
         for place in [CURRENT, LEGACY] {
             assert!(refused.contains(home.join(place).to_str().unwrap()), "{refused}");
         }
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_check_that_fails_to_run_undoes_the_move() {
+        let home = home("paths-undo");
+        let (current, legacy) = (home.join(CURRENT), home.join(LEGACY));
+        std::fs::create_dir_all(&current).unwrap();
+        std::fs::write(current.join("agent.json"), "a").unwrap();
+        std::os::unix::fs::symlink(LINK, &legacy).unwrap();
+        let failed = keep_or_undo(&legacy, &current, || Err("injected".into())).unwrap_err();
+        assert_eq!(failed.to_string(), "injected; the move was undone");
+        assert!(!current.exists() && std::fs::symlink_metadata(&legacy).unwrap().is_dir());
+        assert_eq!(std::fs::read(legacy.join("agent.json")).unwrap(), b"a");
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_directory_that_was_there_is_not_taken() {
+        let home = home("paths-new");
+        std::fs::create_dir_all(home.join("kept")).unwrap();
+        let (a, b) = (new_dir(&home, "kept").unwrap(), new_dir(&home, "kept").unwrap());
+        assert!(a != b && a != home.join("kept") && a.is_dir() && b.is_dir());
         std::fs::remove_dir_all(home).unwrap();
     }
 
