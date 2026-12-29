@@ -4,8 +4,7 @@
 use crate::{files, Result};
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
-use std::os::unix::ffi::OsStringExt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::Once;
 
 const CURRENT: &str = ".config/ac.zeo/openagentinbox";
@@ -124,28 +123,42 @@ fn back_up(home: &Path, dir: &Path) -> Result<PathBuf> {
     Err(format!("could not back up {}: {failed}; nothing was moved", dir.display()).into())
 }
 
-/// A relative link under `dir` whose target climbs out of it. The move takes the tree one directory
-/// deeper, where such a link would name something else.
-fn leaving_link(dir: &Path) -> Result<Option<PathBuf>> {
-    for (name, held) in contents(dir)? {
+/// Where each link under `dir` leads, as the filesystem resolves it: inside `dir`, by the path from
+/// there, or outside it.
+fn links(dir: &Path) -> Result<BTreeMap<PathBuf, Option<(bool, PathBuf)>>> {
+    let root = std::fs::canonicalize(dir)?;
+    let mut found = BTreeMap::new();
+    for name in contents(dir)?.into_keys() {
         if !std::fs::symlink_metadata(dir.join(&name))?.is_symlink() {
             continue;
         }
-        let target = PathBuf::from(std::ffi::OsString::from_vec(held));
-        if target.is_absolute() {
-            continue;
-        }
-        let mut depth = name.components().count() - 1;
-        for part in target.components() {
-            match part {
-                Component::ParentDir if depth == 0 => return Ok(Some(dir.join(name))),
-                Component::ParentDir => depth -= 1,
-                Component::Normal(_) => depth += 1,
-                _ => {}
+        let leads = std::fs::canonicalize(dir.join(&name)).ok().map(|to| {
+            match to.strip_prefix(&root) {
+                Ok(inside) => (true, inside.to_path_buf()),
+                Err(_) => (false, to),
             }
-        }
+        });
+        found.insert(name, leads);
     }
-    Ok(None)
+    Ok(found)
+}
+
+/// A link that reached something before and does not reach the same from `dir`.
+fn broken_link(before: &BTreeMap<PathBuf, Option<(bool, PathBuf)>>, dir: &Path) -> Result<Option<PathBuf>> {
+    let after = links(dir)?;
+    Ok(before
+        .iter()
+        .find(|(name, leads)| leads.is_some() && after.get(*name) != Some(*leads))
+        .map(|(name, _)| name.clone()))
+}
+
+/// The first link the move would break, found on a copy as deep as the new place, so that nothing
+/// has to move to find out.
+fn would_break(current: &Path, before: &BTreeMap<PathBuf, Option<(bool, PathBuf)>>, legacy: &Path) -> Result<Option<PathBuf>> {
+    let trial = files::parent(current).join(format!(".trial-{}", std::process::id()));
+    let broken = copy_tree(legacy, &trial).and_then(|()| broken_link(before, &trial));
+    let _ = std::fs::remove_dir_all(&trial);
+    broken
 }
 
 /// The profiles under `dir` that can be read, by their path from there.
@@ -197,10 +210,11 @@ pub fn migrate(home: &Path) -> Result<String> {
         Some(_) => {}
     }
     files::private_dir(&files::parent(&current))?;
-    if let Some(link) = leaving_link(&legacy)? {
+    let linked = links(&legacy)?;
+    if let Some(link) = would_break(&current, &linked, &legacy)? {
         return Err(format!(
-            "{} is a relative link out of the directory, which the move would break; make it absolute. Nothing was changed",
-            link.display()
+            "{} is a link that would not lead to the same file after the move; replace it and run again. Nothing was moved",
+            legacy.join(link).display()
         )
         .into());
     }
@@ -219,6 +233,11 @@ pub fn migrate(home: &Path) -> Result<String> {
         std::fs::remove_file(&legacy)?;
         std::fs::rename(&current, &legacy)?;
         return Err(format!("{} no longer loads; the move was undone", lost.display()).into());
+    }
+    if let Some(link) = broken_link(&linked, &current)? {
+        std::fs::remove_file(&legacy)?;
+        std::fs::rename(&current, &legacy)?;
+        return Err(format!("{} no longer leads to the same file; the move was undone", link.display()).into());
     }
     Ok(format!(
         "moved {} to {} and left a link; a copy is in {}",
@@ -271,6 +290,17 @@ mod tests {
         assert!(refused.contains("serve.json"), "{refused}");
         assert!(!home.join(CURRENT).exists() && !home.join(BACKUPS).exists());
         assert_eq!(std::fs::read(legacy.join("serve.json")).unwrap(), b"{}");
+        // Through a directory link, a parent step means something else than its text says.
+        std::fs::remove_file(legacy.join("serve.json")).unwrap();
+        std::fs::create_dir(legacy.join("sub")).unwrap();
+        std::os::unix::fs::symlink("..", legacy.join("sub/alias")).unwrap();
+        std::os::unix::fs::symlink("sub/alias/../shared-serve.json", legacy.join("serve.json")).unwrap();
+        assert_eq!(std::fs::read(legacy.join("serve.json")).unwrap(), b"{}");
+        let refused = migrate(&home).unwrap_err().to_string();
+        assert!(refused.contains("serve.json"), "{refused}");
+        assert!(!home.join(CURRENT).exists() && !home.join(BACKUPS).exists());
+        assert_eq!(std::fs::read(legacy.join("serve.json")).unwrap(), b"{}");
+        assert_eq!(std::fs::read_dir(home.join(".config/ac.zeo")).unwrap().count(), 0);
         // Within the directory, or absolute, a link still leads to the same file afterwards.
         std::fs::remove_file(legacy.join("serve.json")).unwrap();
         std::os::unix::fs::symlink(home.join(".config/shared-serve.json"), legacy.join("serve.json"))

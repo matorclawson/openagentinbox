@@ -25,7 +25,7 @@ private copy, under `~/Library/Application Support/ac.zeo.openagentinbox/backups
 place is in use. It does not move logs or rename services. A new installation still starts
 in the old place, the only one the Go client reads. If both places are directories and the old one holds anything, a command
 that would have to pick one stops and names both; so does `join`, even with `OPENAGENTINBOX_PROFILE`, because it looks up
-this machine's pairing there. `migrate-paths` refuses a relative link that leads out of the directory. A signal ends `listen` at once, where the Go client lets a wake that is
+this machine's pairing there. `migrate-paths` refuses, before moving anything, a link that would not lead to the same file from the new place. A signal ends `listen` at once, where the Go client lets a wake that is
 running finish and keep checking in.
 
 ```sh
