@@ -26,7 +26,8 @@ const port = demo ? Number(process.env.DEMO_PORT || 18787) : 21000 + (process.pi
 let lock;
 if (demo) {
   mkdirSync(dirname(dir), {recursive: true});
-  lock = new DatabaseSync(dir + ".lock");
+  // The wait lets one of two runs that start together get the lock; without it each can turn the other away.
+  lock = new DatabaseSync(dir + ".lock", {timeout: 1000});
   try { lock.exec("BEGIN EXCLUSIVE") } catch { throw Error("Another demo run is using " + dir + ". Stop it first.") }
   const last = existsSync(marker) && readFileSync(marker, "utf8").match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
   for (const address of new Set([url, last].filter(Boolean)))

@@ -12,6 +12,7 @@
 - The Rust client, which is not yet the released one, can install, refresh and remove the mail wake service (`notify serve install`, `refresh`, `uninstall`).
 
 ### Fixed
+- Two demo runs started at the same moment no longer both refuse to start.
 - An upgrade is no longer recorded as interrupted when the updater cannot look at an update or install lock: the lock counts as held.
 
 ## [0.16.0] - unreleased
