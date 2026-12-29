@@ -83,9 +83,13 @@ mail(){ python3 -I -c 'import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).ex
 fresh; out=$(run check); want '"current":"1.0.0"'; want '"latest":"1.1.0"'; want '"update_available":true'
 [[ $(cat "$tmp/base/active/openagentinboxd") == 1.0.0 ]]
 out=$(run update); want 'updated 1.0.0 to 1.1.0'; serving 1.1.0
+remembered(){ python3 -I -c 'import json,sys; print(",".join(e["from"]+">"+e["to"]+" "+e["result"] for e in json.load(open(sys.argv[1]))))' "$tmp/base/history.json"; }
+[[ $(remembered) == '1.0.0>1.1.0 updated' ]]
 out=$(run update); want '1.1.0 is already serving'
 out=$(run update --to 1.0.0 2>&1) && exit 1; want 'is older than'
 out=$(run rollback); want 'switched back to 1.0.0'; serving 1.0.0; [[ $(mail) == 1 ]]
+# One entry for each run, holding how it ended.
+[[ $(remembered) == '1.0.0>1.1.0 rolled back' ]]
 out=$(run rollback 2>&1) && exit 1; want 'nothing to roll back'
 # The installer restored the previous release itself.
 fresh; out=$(FAKE=restored run update 2>&1) && exit 1; want '1.0.0 is serving'; serving 1.0.0
@@ -209,6 +213,29 @@ fresh; rm -f "$tmp/spool/"*; printf '1.1.0' > "$tmp/spool/request"; out=$(run ap
 grep -q '"error":null' "$tmp/base/apply.json"
 printf '1.0.0' > "$tmp/spool/request"; out=$(run apply --spool "$tmp/spool" 2>&1) && exit 1; want 'is older than'; serving 1.1.0
 out=$(web -b oai_session=good "$at"); want '"version":"1.0.0"'; want 'is older than'
+# Twenty runs are kept and served newest first, also when the check itself fails.
+fresh; python3 -I -c 'import json; print(json.dumps([{"run":str(n),"from":"0.0.%d"%n,"to":"1.0.0","result":"updated","at":n} for n in range(1,21)]))' > "$tmp/base/history.json"
+out=$(run update); want 'updated 1.0.0 to 1.1.0'
+listed(){ curl -s -b oai_session=good "$at" | python3 -I -c 'import json,sys; h=json.load(sys.stdin)["history"]; assert not any("run" in e for e in h); print(len(h), h[0]["from"], h[1]["from"], h[-1]["from"])'; }
+[[ $(listed) == '20 1.0.0 0.0.20 0.0.2' ]]
+mv "$tmp/www/latest" "$tmp/latest.away"
+out=$(web -b oai_session=good "$at"); want ' 502'; [[ $(listed) == '20 1.0.0 0.0.20 0.0.2' ]]
+mv "$tmp/latest.away" "$tmp/www/latest"
+# A run whose updater died shows as interrupted before another begins, but not while a lock is held.
+fresh; printf '[{"run":"gone","from":"1.0.0","to":"1.1.0","result":"started","at":1}]' > "$tmp/base/history.json"
+shown(){ curl -s -b oai_session=good "$at" | python3 -I -c 'import json,sys; print(",".join(e["result"] for e in json.load(sys.stdin)["history"]))'; }
+[[ $(shown) == interrupted ]]
+for held in update.lock install.lock; do
+  python3 -I -c 'import fcntl,sys,time; f=open(sys.argv[1],"a"); fcntl.flock(f, fcntl.LOCK_EX); print("held", flush=True); time.sleep(2)' "$tmp/base/$held" > "$tmp/held" &
+  holder=$!
+  until grep -q held "$tmp/held" 2>/dev/null; do sleep 0.05; done
+  [[ $(shown) == started ]]
+  wait "$holder"; rm "$tmp/held"; [[ $(shown) == interrupted ]]
+done
+[[ $(remembered) == '1.0.0>1.1.0 started' ]]
+# A lock that cannot be looked at may be held.
+ln -sfn install.lock "$tmp/base/install.lock"; [[ $(shown) == started ]]
+rm "$tmp/base/install.lock"; [[ $(shown) == interrupted ]]
 # A busy updater or installer does not lose the request: it is taken once both are free.
 for held in update.lock install.lock; do
   fresh; printf '1.1.0' > "$tmp/spool/request"
@@ -223,10 +250,20 @@ done
 fresh; rm -f "$tmp/contended" "$tmp/taken"; printf '1.1.0' > "$tmp/spool/request"
 out=$(FAKE=contended run apply --spool "$tmp/spool"); want 'updated 1.0.0 to 1.1.0'; [[ -e $tmp/contended && -z $(ls "$tmp/spool") ]]
 grep -q '"state":"done"' "$tmp/base/apply.json"
+[[ $(remembered) == '1.0.0>1.1.0 interrupted,1.0.0>1.1.0 updated' ]]
+# A run whose updater died is not left as started once another begins.
+fresh; printf '[{"run":"gone","from":"0.9.0","to":"1.0.0","result":"started","at":1}]' > "$tmp/base/history.json"
+out=$(run update); want 'updated 1.0.0 to 1.1.0'; [[ $(remembered) == '0.9.0>1.0.0 interrupted,1.0.0>1.1.0 updated' ]]
 # Interrupted after the claim: it is still pending, no second request is taken, and apply resumes it.
 fresh; printf '1.1.0' > "$tmp/spool/claim"
 out=$(web -b oai_session=good "$at"); want '"pending":true'
 out=$(ask good https://inbox.example '{"version":"1.1.0"}'); want ' 409'
 out=$(run apply --spool "$tmp/spool"); want 'updated 1.0.0 to 1.1.0'; [[ -z $(ls "$tmp/spool") ]]
+# The updater died after the switch: the resumed request finds its version serving, and closes the
+# run in the history while the update record still allows a rollback.
+fresh; out=$(run update); sed -i.bak 's/"result":"updated"/"result":"started"/' "$tmp/base/update-state.json" "$tmp/base/history.json"
+[[ $(remembered) == '1.0.0>1.1.0 started' ]]; printf '1.1.0' > "$tmp/spool/claim"
+out=$(run apply --spool "$tmp/spool"); want 'already serving'; [[ $(remembered) == '1.0.0>1.1.0 interrupted' && -z $(ls "$tmp/spool") ]]
+grep -q '"result":"started"' "$tmp/base/update-state.json"
 out=$("$update" serve --origin https://inbox.example --listen 0.0.0.0:1 2>&1) && exit 1; want 'loopback only'
 echo 'update flow checks passed'

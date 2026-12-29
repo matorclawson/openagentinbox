@@ -20,6 +20,8 @@ use std::{
 };
 
 const STATE: &str = "update-state.json";
+const HISTORY: &str = "history.json";
+const REMEMBERED: usize = 20;
 
 pub struct Options {
     pub key: String,
@@ -232,6 +234,100 @@ pub fn signed_in(options: &Options, cookie: &str) -> Result<bool> {
 
 fn read_json(path: &Path) -> Option<Value> {
     serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
+}
+
+/// The upgrades the updater started, newest first.
+pub fn history(options: &Options) -> Value {
+    let before = remembered(options);
+    let idle = !busy(options);
+    let mut entries = remembered(options);
+    // A run records how it ended before it lets go of its lock. So one listed as started both
+    // before and after nobody held a lock never finished. This only changes what is shown.
+    if idle {
+        for entry in entries.iter_mut().filter(|entry| before.contains(entry)) {
+            close_abandoned(std::slice::from_mut(entry));
+        }
+    }
+    entries.reverse();
+    for entry in &mut entries {
+        if let Some(entry) = entry.as_object_mut() {
+            entry.remove("run");
+        }
+    }
+    entries.into()
+}
+
+/// Whether an updater or installer holds its lock. It only looks: taking a lock here, even for a
+/// moment, would turn away the run that wants it. When it cannot tell, it says yes.
+fn busy(options: &Options) -> bool {
+    let Ok(locks) = fs::read_to_string("/proc/locks") else {
+        return true;
+    };
+    ["update.lock", "install.lock"].iter().any(|name| {
+        match fs::metadata(options.base.join(name)) {
+            Ok(file) => listed(&locks, file.ino()),
+            // Nobody holds a lock that was never made.
+            Err(why) => why.kind() != std::io::ErrorKind::NotFound,
+        }
+    })
+}
+
+/// Whether /proc/locks names this inode, as the last part of `major:minor:inode`.
+fn listed(locks: &str, inode: u64) -> bool {
+    locks.split_whitespace().any(|field| {
+        field.rsplit_once(':').is_some_and(|(device, found)| {
+            device.contains(':') && found.parse::<u64>() == Ok(inode)
+        })
+    })
+}
+
+fn remembered(options: &Options) -> Vec<Value> {
+    read_json(&options.base.join(HISTORY))
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default()
+}
+
+/// Record where this run stands, and keep one history entry for it.
+fn save(options: &Options, state: &Value) -> Result<()> {
+    record(options, STATE, state)?;
+    remember(options, state);
+    Ok(())
+}
+
+/// The history is only shown: failing to write it does not change how the upgrade goes.
+fn remember(options: &Options, state: &Value) {
+    let mut entries = remembered(options);
+    entries.retain(|entry| entry["run"] != state["run"]);
+    close_abandoned(&mut entries);
+    let at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |t| t.as_secs());
+    entries.push(json!({
+        "run": state["run"],
+        "from": state["from"],
+        "to": state["to"],
+        "result": state["result"],
+        "at": at,
+    }));
+    let excess = entries.len().saturating_sub(REMEMBERED);
+    entries.drain(..excess);
+    write_history(options, entries);
+}
+
+/// For a caller that holds the update lock, so no other run is still going: whatever is listed as
+/// started never finished.
+fn close_abandoned(entries: &mut [Value]) {
+    for entry in entries {
+        if entry["result"] == "started" {
+            entry["result"] = "interrupted".into();
+        }
+    }
+}
+
+fn write_history(options: &Options, entries: Vec<Value>) {
+    if let Err(why) = record(options, HISTORY, &entries.into()) {
+        eprintln!("openagentinbox-update: {why}");
+    }
 }
 
 /// What the last verified upgrade installed.
@@ -575,6 +671,14 @@ pub fn update(options: &Options) -> Result<String> {
 
 /// `update`, for a caller that holds the update lock.
 pub fn update_locked(options: &Options) -> Result<String> {
+    // Before anything can return: a resumed request may find its version already serving.
+    if let Ok(_free) = no_installer(options) {
+        let mut entries = remembered(options);
+        if entries.iter().any(|entry| entry["result"] == "started") {
+            close_abandoned(&mut entries);
+            write_history(options, entries);
+        }
+    }
     let key = key(options)?;
     let staging = Staging::new(&options.base)?;
     let (release, assets) = offered(options, &key, &staging.0)?;
@@ -613,19 +717,28 @@ pub fn update_locked(options: &Options) -> Result<String> {
         "schema": schema(&options.db)?,
         "result": "started",
     });
-    record(options, STATE, &state)?;
+    save(options, &state)?;
     drop(installer_lock);
     let installed = program("bash")
         .arg(staging.0.join(&installer))
         .arg("--upgrade")
         .env("INBOX_UPDATE_RUN", &run)
         .status()
-        .map_err(fail("bash"))?
+        .map_err(fail("bash"))
+        .inspect_err(|_| {
+            state["result"] = "not updated".into();
+            remember(options, &state);
+        })?
         .success();
-    let _installer_lock = no_installer(options)?;
+    // Another installer got in first, so how this run ended is not known. The update record keeps
+    // saying started, for rollback; the history does not.
+    let _installer_lock = no_installer(options).inspect_err(|_| {
+        state["result"] = "interrupted".into();
+        remember(options, &state);
+    })?;
     let mut finish = |result: &str| {
         state["result"] = result.into();
-        record(options, STATE, &state).map(|()| state.clone())
+        save(options, &state).map(|()| state.clone())
     };
     if installed && serves(options, &to) {
         finish("updated")?;
@@ -665,7 +778,7 @@ pub fn rollback(options: &Options) -> Result<String> {
     }
     switch_back(options, &state)?;
     state["result"] = "rolled back".into();
-    record(options, STATE, &state)?;
+    save(options, &state)?;
     Ok(format!(
         "switched back to {}; the store is unchanged",
         state["from"].as_str().unwrap_or_default()

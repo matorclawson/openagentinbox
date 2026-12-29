@@ -8,6 +8,11 @@
 
 ### Added
 - `ROUTES.md` maps each URL to the files that show and answer it.
+- Settings → Updates lists the last twenty upgrades the updater started, and how each ended.
+- The Rust client, which is not yet the released one, can install, refresh and remove the mail wake service (`notify serve install`, `refresh`, `uninstall`).
+
+### Fixed
+- An upgrade is no longer recorded as interrupted when the updater cannot look at an update or install lock: the lock counts as held.
 
 ## [0.16.0] - unreleased
 

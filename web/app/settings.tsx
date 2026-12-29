@@ -111,7 +111,8 @@ function Updates(){
 
   const offer=state?.kind==="answer" ? state.offer : null;
   const about=built.version===version ? built : {commit:"",releasedAt:""};
-  return <div className="card installation"><h2><Server size={18}/>Installation</h2>
+  const past=state?.kind==="answer" ? state.history : [];
+  return <><div className="card installation"><h2><Server size={18}/>Installation</h2>
       <div><span>Installed server version</span><output aria-live="polite">{version===null ? "Checking…" : version || "Unavailable"}</output></div>
       {shortCommit(about.commit) && <div><span>Commit</span><output>{shortCommit(about.commit)}</output></div>}
       {releaseDate(about.releasedAt) && <div><span>Released</span><output>{releaseDate(about.releasedAt)}</output></div>}
@@ -130,7 +131,10 @@ function Updates(){
         <button onClick={()=>void check()} disabled={checking || asking}>{checking ? "Checking…" : "Check for updates"}</button>
         {offer?.available && !running && progress?.step!=="done" && <button onClick={()=>void start(offer.latest)} disabled={checking || asking}>Upgrade to {offer.latest}</button>}
       </p>}
-    </div>;
+    </div>
+    {past.length>0 && <div className="card installation history"><h2>Upgrade history</h2>
+      {past.map(run=><div key={run.at+run.from+run.to}><span>{run.from} → {run.to}</span><output>{run.result}{run.at>0 && " · "+new Date(run.at*1000).toLocaleDateString(undefined,{dateStyle:"medium"})}</output></div>)}
+    </div>}</>;
 }
 
 
