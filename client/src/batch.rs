@@ -36,13 +36,41 @@ impl Message {
     }
 }
 
-/// An inbox name. An address with `@` is left to the server, which knows its own domains.
-fn address(to: &str) -> bool {
+/// The server's `validEmail`: the syntax it asks of an address on any domain, hosted or not.
+fn email(address: &str) -> bool {
+    let Some((local, domain)) = address.split_once('@') else {
+        return false;
+    };
+    let label = |l: &str| {
+        (1..=63).contains(&l.len())
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+            && l.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+    };
+    address.len() <= 254
+        && (1..=64).contains(&local.len())
+        && local
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b".!#$%&'*+/=?^_`{|}~-".contains(&c))
+        && !local.starts_with('.')
+        && !local.ends_with('.')
+        && !local.contains("..")
+        && domain.len() <= 253
+        && domain.contains('.')
+        && domain.split('.').all(label)
+}
+
+/// An inbox name or an email address. A reply may name an outside sender as `external:ADDRESS`.
+/// Whose domain it is, only the server knows.
+fn address(to: &str, reply: bool) -> bool {
     let letter = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit();
-    to.contains('@')
-        || (to.len() <= 64
-            && to.bytes().next().is_some_and(letter)
-            && to.bytes().all(|c| letter(c) || b"._-".contains(&c)))
+    if to.contains('@') {
+        let outside = to.strip_prefix("external:").filter(|_| reply);
+        return email(outside.unwrap_or(to));
+    }
+    to.len() <= 64
+        && to.bytes().next().is_some_and(letter)
+        && to.bytes().all(|c| letter(c) || b"._-".contains(&c))
 }
 
 /// A retry key as the server's `uuid.Validate` reads one, which wants real braces around 38 bytes.
@@ -88,8 +116,9 @@ fn message(line: usize, raw: &str) -> Result<Message> {
         }
     };
     let to = needed(to, "to")?;
-    if !address(&to) {
-        return Err(bad(format!("{to:?} is not an inbox name")));
+    let reply = reply_to.as_deref().is_some_and(|r| !r.is_empty());
+    if !address(&to, reply) {
+        return Err(bad(format!("{to:?} is not an inbox name or email address")));
     }
     if key.as_deref().is_some_and(|k| !retry_key(k)) {
         return Err(bad("key must be a UUID".into()));
@@ -252,6 +281,8 @@ mod tests {
             ),
             line("a", "s", "b", &key(&format!("urn:uuid:{id}"))),
             line("a", "s", "b", &key(&id.replace('-', ""))),
+            line("O'Neil+x.y@Mail-1.Example.co", "s", "b", ""),
+            line("external:a@example.com", "s", "b", ",\"replyTo\":\"p\""),
         ] {
             assert!(parse(&format!("{first}{good}")).is_ok(), "{good}");
         }
@@ -267,6 +298,25 @@ mod tests {
             line("a", "s", &"<".repeat(40_000), ""),
             line("a", "s", "b", &key("k")),
             line("a", "s", "b", &key(&format!("({id})"))),
+            line("@example.com", "s", "b", ""),
+            line("a@", "s", "b", ""),
+            line("a@localhost", "s", "b", ""),
+            line("a@b@example.com", "s", "b", ""),
+            line("a..b@example.com", "s", "b", ""),
+            line(".a@example.com", "s", "b", ""),
+            line("a.@example.com", "s", "b", ""),
+            line("a b@example.com", "s", "b", ""),
+            line("é@example.com", "s", "b", ""),
+            line("a@-example.com", "s", "b", ""),
+            line("a@example-.com", "s", "b", ""),
+            line("a@example..com", "s", "b", ""),
+            line("a@example.com.", "s", "b", ""),
+            line(&format!("{}@example.com", "a".repeat(65)), "s", "b", ""),
+            line(&format!("a@{}.com", "b".repeat(64)), "s", "b", ""),
+            line(&format!("a@{}com", "b.".repeat(125)), "s", "b", ""),
+            // The reply form is for replies only.
+            line("external:a@example.com", "s", "b", ""),
+            line("external:a", "s", "b", ",\"replyTo\":\"p\""),
         ] {
             assert!(parse(&format!("{first}{bad}")).is_err(), "{bad}");
         }
