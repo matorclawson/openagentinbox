@@ -69,7 +69,14 @@ fn locked_file<T>(
 }
 
 pub(crate) fn locked<T>(path: &Path, wait: bool, f: impl FnOnce() -> Result<T>) -> Result<T> {
-    locked_file(path, wait, |_| f())
+    locked_file(path, wait, |file| {
+        let done = f();
+        // Closing alone leaves the lock held while a child that another thread is starting still has
+        // a copy of the descriptor. Should this fail, closing still releases it.
+        // SAFETY: the descriptor is open for as long as `file` lives.
+        unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
+        done
+    })
 }
 
 /// The program a bare name stands for: the first executable of that name on `path`. A relative entry,
@@ -1056,6 +1063,37 @@ pub fn run(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_lock_is_free_again_although_a_forked_child_still_has_the_descriptor() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("oai-fork-{}-{stamp}", std::process::id()));
+        // As a child that another thread is starting does until it execs.
+        let child = super::locked(&path, false, || {
+            // SAFETY: the child calls only async-signal-safe functions.
+            let child = unsafe { libc::fork() };
+            if child == 0 {
+                unsafe {
+                    libc::sleep(30);
+                    libc::_exit(0);
+                }
+            }
+            assert!(child > 0);
+            Ok(child)
+        })
+        .unwrap();
+        let again = super::locked(&path, false, || Ok(()));
+        // SAFETY: the process id is the child forked above, which has not been waited for.
+        unsafe {
+            libc::kill(child, libc::SIGKILL);
+            libc::waitpid(child, std::ptr::null_mut(), 0);
+        }
+        std::fs::remove_file(&path).unwrap();
+        again.unwrap();
+    }
+
     #[test]
     fn a_seat_is_named_by_its_short_form_before_and_after_the_move() {
         let stamp = std::time::SystemTime::now()
