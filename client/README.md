@@ -33,7 +33,8 @@ Two things the Go client does not have:
 
 `OPENAGENTINBOX_SEATS_DIR` names the directory `--seat NAME` reads profiles from. When it is set and there is no `--seat`
 or `OPENAGENTINBOX_PROFILE`, the agent is the one named by the tmux session this process runs in: the client looks for
-a pane among its own ancestors, not at variables it inherited, and refuses if it finds none or no profile of that name.
+a pane among its own ancestors, not at variables it inherited, and refuses if it finds none, a pane that several
+sessions share, or no profile of that name.
 It does the same, using `seats/` in the configuration directory, when there is no `agent.json`. `bind` and `join`
 write a profile, so they never guess.
 

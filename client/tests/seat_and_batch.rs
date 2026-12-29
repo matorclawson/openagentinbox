@@ -142,11 +142,16 @@ fn the_tmux_session_names_the_seat_and_nothing_else_does() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("use --seat NAME"));
     // In the session named beta it is beta. The pane's shell stays as the client's parent.
     let done = home.join("done");
+    let go = home.join("go");
+    let linked = home.join("linked");
     let script = format!(
-        "HOME='{}' OPENAGENTINBOX_SEATS_DIR='{}' '{CLIENT}' whoami >/dev/null 2>&1; echo $? >'{}'",
+        "export HOME='{0}' OPENAGENTINBOX_SEATS_DIR='{1}'; '{CLIENT}' whoami >/dev/null 2>&1; echo $? >'{2}'; \
+         while [ ! -e '{3}' ]; do sleep 0.05; done; '{CLIENT}' whoami >/dev/null 2>'{4}'; echo $? >>'{4}'",
         home.display(),
         seats.display(),
-        done.display()
+        done.display(),
+        go.display(),
+        linked.display()
     );
     let tmux = |words: &[&str]| {
         Command::new("tmux")
@@ -166,16 +171,26 @@ fn the_tmux_session_names_the_seat_and_nothing_else_does() {
         &script,
     ];
     assert!(tmux(&session).success());
-    let mut status = String::new();
-    for _ in 0..200 {
-        status = std::fs::read_to_string(&done).unwrap_or_default();
-        if status.ends_with('\n') {
-            break;
+    let wait = |file: &Path, end: &str| {
+        let mut said = String::new();
+        for _ in 0..200 {
+            said = std::fs::read_to_string(file).unwrap_or_default();
+            if said.ends_with(end) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
+        said
+    };
+    let status = wait(&done, "\n");
+    // The same pane, now held by alpha too, names neither.
+    assert!(tmux(&["new-session", "-d", "-s", "alpha", "sleep 60"]).success());
+    assert!(tmux(&["link-window", "-s", "beta:", "-t", "alpha:9"]).success());
+    std::fs::write(&go, "").unwrap();
+    let refused = wait(&linked, "1\n");
     let _ = tmux(&["kill-server"]);
     assert_eq!(status, "0\n");
+    assert!(refused.contains("shared by several"), "{refused}");
     let requests = serving.join().unwrap();
     assert!(requests[0].contains(&"b".repeat(43)), "{}", requests[0]);
     std::fs::remove_dir_all(home).unwrap();

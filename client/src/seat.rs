@@ -46,23 +46,36 @@ fn sockets() -> Vec<PathBuf> {
     found
 }
 
-/// The session of every pane, by the pane's process.
-fn panes() -> HashMap<u32, String> {
+/// The session of every pane, by the pane's process. A window linked into several sessions, or shared
+/// by a session group, lists its pane once for each: such a pane names none of them.
+type Panes = HashMap<u32, Option<String>>;
+
+fn add(panes: &mut Panes, listed: &str) {
+    for line in listed.lines() {
+        if let Some((pid, session)) = line.split_once(' ') {
+            if let Ok(pid) = pid.parse() {
+                let held = panes
+                    .entry(pid)
+                    .or_insert_with(|| Some(session.to_string()));
+                if held.as_deref() != Some(session) {
+                    *held = None;
+                }
+            }
+        }
+    }
+}
+
+fn panes() -> Panes {
     let tmux = tmux();
-    let mut panes = HashMap::new();
+    let mut panes = Panes::new();
     for socket in sockets() {
         let listed = Command::new(&tmux)
             .arg("-S")
             .arg(&socket)
             .args(["list-panes", "-a", "-F", "#{pane_pid} #{session_name}"])
             .output();
-        let Ok(listed) = listed else { continue };
-        for line in String::from_utf8_lossy(&listed.stdout).lines() {
-            if let Some((pid, session)) = line.split_once(' ') {
-                if let Ok(pid) = pid.parse() {
-                    panes.insert(pid, session.to_string());
-                }
-            }
+        if let Ok(listed) = listed {
+            add(&mut panes, &String::from_utf8_lossy(&listed.stdout));
         }
     }
     panes
@@ -76,15 +89,16 @@ fn parent_of(pid: u32) -> Option<u32> {
     String::from_utf8_lossy(&out.stdout).trim().parse().ok()
 }
 
-/// The session of the nearest process, from this one upwards, that started a pane.
+/// The nearest process, from this one upwards, that started a pane: its session, or `None` for a pane
+/// that more than one session holds. The search never passes such a pane for one further up.
 fn session(
-    panes: &HashMap<u32, String>,
+    panes: &Panes,
     mut pid: u32,
     parent: impl Fn(u32) -> Option<u32>,
-) -> Option<&str> {
+) -> Option<Option<&str>> {
     for _ in 0..DEPTH {
         if let Some(session) = panes.get(&pid) {
-            return Some(session);
+            return Some(session.as_deref());
         }
         pid = parent(pid).filter(|&p| p > 1)?;
     }
@@ -96,12 +110,18 @@ pub fn detect(seats: &Path) -> Result<String> {
     let panes = panes();
     let found = session(&panes, std::process::id(), parent_of);
     match found {
-        Some(name) if text::safe_name(name) && seats.join(format!("{name}.json")).is_file() => {
+        Some(Some(name))
+            if text::safe_name(name) && seats.join(format!("{name}.json")).is_file() =>
+        {
             Ok(name.to_string())
         }
         _ => Err(format!(
             "cannot tell which agent this is (tmux session {}, profiles in {}); use --seat NAME",
-            found.map_or_else(|| "not found".into(), |n| format!("{n:?}")),
+            match found {
+                Some(Some(name)) => format!("{name:?}"),
+                Some(None) => "shared by several".into(),
+                None => "not found".into(),
+            },
             seats.display()
         )
         .into()),
@@ -114,7 +134,8 @@ mod tests {
 
     #[test]
     fn the_nearest_pane_above_the_process_names_the_session() {
-        let panes = HashMap::from([(10, "outer".to_string()), (20, "inner".to_string())]);
+        let mut panes = Panes::new();
+        add(&mut panes, "10 outer\n20 inner\n");
         let parent = |pid| match pid {
             40 => Some(30),
             30 => Some(20),
@@ -122,10 +143,25 @@ mod tests {
             99 => Some(1),
             _ => None,
         };
-        assert_eq!(session(&panes, 40, parent), Some("inner"));
-        assert_eq!(session(&panes, 10, parent), Some("outer"));
+        assert_eq!(session(&panes, 40, parent), Some(Some("inner")));
+        assert_eq!(session(&panes, 10, parent), Some(Some("outer")));
         assert_eq!(session(&panes, 99, parent), None);
         assert_eq!(session(&panes, 50, parent), None);
         assert_eq!(session(&panes, 7, |pid| Some(pid + 100)), None);
+    }
+
+    #[test]
+    fn a_pane_that_two_sessions_hold_names_neither_in_either_order() {
+        for listed in ["20 alpha\n20 beta\n", "20 beta\n20 alpha\n20 beta\n"] {
+            let mut panes = Panes::new();
+            add(&mut panes, "10 outer\n");
+            add(&mut panes, listed);
+            // Not the other session's, and not that of a pane further up.
+            assert_eq!(session(&panes, 30, |_| Some(20)), Some(None), "{listed:?}");
+            assert_eq!(session(&panes, 20, |_| Some(10)), Some(None));
+        }
+        let mut panes = Panes::new();
+        add(&mut panes, "20 alpha\n20 alpha\n");
+        assert_eq!(session(&panes, 20, |_| None), Some(Some("alpha")));
     }
 }
