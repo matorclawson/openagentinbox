@@ -2,6 +2,7 @@
 //! the cases in contracts/v1; the onboarding worker's definition (`--install-worker`) is not ported yet.
 
 mod admin;
+mod batch;
 mod files;
 mod host;
 mod http;
@@ -10,6 +11,7 @@ mod mcp;
 mod notify;
 mod onboard;
 mod paths;
+mod seat;
 mod service;
 mod supervise;
 mod text;
@@ -43,7 +45,7 @@ pub struct Stop {
 }
 
 const VERSION: &str = include_str!("../../VERSION");
-const USAGE: &str = "openagentinbox-client [--seat NAME] mcp | whoami | authorization | onboard ORIGIN [--watch|--install-worker] | verify ORIGIN CURRENT_NAME [MAILBOX_ID] | use-name ORIGIN CURRENT_NAME MAILBOX_ID | bind ORIGIN --token-stdin | login ORIGIN | status ORIGIN | tickets ORIGIN DIRECTORY | join ORIGIN NAME [--ticket-stdin] | admin archive|unarchive ORIGIN NAME... [--dry-run] | host-info ORIGIN | handshake ORIGIN DIRECTORY | inbox|sent [BEFORE] | threads inbox|sent [BEFORE] | thread ROOT [BEFORE] | read ID | email-original ID | email-file TO SUBJECT BODY FILE [UUID] | send TO SUBJECT BODY [UUID] | request|urgent TO SUBJECT BODY [UUID] | reply ID TO SUBJECT BODY [UUID] | receipt ID | alerts | mail-counts | request-action accept|defer|resolve|decline ID [RFC3339] | watch | notify help | notify supervise [status] CONFIG";
+const USAGE: &str = "openagentinbox-client [--seat NAME] mcp | whoami | authorization | onboard ORIGIN [--watch|--install-worker] | verify ORIGIN CURRENT_NAME [MAILBOX_ID] | use-name ORIGIN CURRENT_NAME MAILBOX_ID | bind ORIGIN --token-stdin | login ORIGIN | status ORIGIN | tickets ORIGIN DIRECTORY | join ORIGIN NAME [--ticket-stdin] | admin archive|unarchive ORIGIN NAME... [--dry-run] | host-info ORIGIN | handshake ORIGIN DIRECTORY | inbox|sent [BEFORE] | threads inbox|sent [BEFORE] | thread ROOT [BEFORE] | read ID | email-original ID | email-file TO SUBJECT BODY FILE [UUID] | send TO SUBJECT BODY [UUID] | request|urgent TO SUBJECT BODY [UUID] | reply ID TO SUBJECT BODY [UUID] | send-batch < JSONL | receipt ID | alerts | mail-counts | request-action accept|defer|resolve|decline ID [RFC3339] | watch | notify help | notify supervise [status] CONFIG";
 const NOT_PORTED: &str = "this command is not ported yet; use the Go client";
 const SEAT_COMMANDS: &[&str] = &[
     "mcp",
@@ -63,6 +65,7 @@ const SEAT_COMMANDS: &[&str] = &[
     "inbox",
     "read",
     "send",
+    "send-batch",
     "watch",
     "join",
     "request",
@@ -324,12 +327,41 @@ fn run(arguments: Vec<OsString>, stop: &Stop) -> Result<()> {
     }
     // Only here is one profile needed, so only from here does the configuration directory matter.
     let explicit = std::env::var_os("OPENAGENTINBOX_PROFILE").filter(|p| !p.is_empty());
+    let named = std::env::var_os("OPENAGENTINBOX_SEATS_DIR").filter(|p| !p.is_empty());
+    let seats = || match &named {
+        Some(dir) => Ok(PathBuf::from(dir)),
+        None => crate::paths::config_dir(&home).map(|dir| dir.join("seats")),
+    };
+    // The agent that the tmux session names, where nothing else says which.
+    let mut detected = None;
     let path = match explicit {
-        _ if !seat.is_empty() => crate::paths::config_dir(&home)?
-            .join("seats")
-            .join(format!("{seat}.json")),
-        Some(named) => PathBuf::from(named),
-        None => crate::paths::config_dir(&home)?.join("agent.json"),
+        _ if !seat.is_empty() => seats()?.join(format!("{seat}.json")),
+        Some(file) => PathBuf::from(file),
+        None => {
+            // `bind` and `join` write a profile, so they take no guess.
+            let reads = !matches!(command, "bind" | "join");
+            if reads && named.is_some() {
+                let dir = seats()?;
+                let name = seat::detect(&dir)?;
+                let file = dir.join(format!("{name}.json"));
+                detected = Some(name);
+                file
+            } else {
+                let dir = crate::paths::config_dir(&home)?;
+                let default = dir.join("agent.json");
+                let found = (reads && !default.exists() && dir.join("seats").is_dir())
+                    .then(|| seat::detect(&dir.join("seats")).ok())
+                    .flatten();
+                match found {
+                    Some(name) => {
+                        let file = dir.join("seats").join(format!("{name}.json"));
+                        detected = Some(name);
+                        file
+                    }
+                    None => default,
+                }
+            }
+        }
     };
     if command == "bind" {
         if seat.is_empty() || a.len() != 2 || !text::valid_origin(a[0]) || a[1] != "--token-stdin" {
@@ -377,6 +409,9 @@ fn run(arguments: Vec<OsString>, stop: &Stop) -> Result<()> {
     if !seat.is_empty() && p.name != seat {
         return Err("profile name differs from selected seat".into());
     }
+    if detected.is_some_and(|name| p.name != name) {
+        return Err("profile name differs from the detected agent".into());
+    }
     if command == "notify" {
         // None: no such form of notify.
         return match notify::run(&http, &path, &p, a, stop)? {
@@ -412,6 +447,15 @@ fn run(arguments: Vec<OsString>, stop: &Stop) -> Result<()> {
                 return Err("profile belongs to a different workspace".into());
             }
             return print(&verify(&http, &p, a[1], a.get(2).copied().unwrap_or(""))?);
+        }
+        ("send-batch", 0) => {
+            return batch::send(
+                &http,
+                &p,
+                &mut std::io::stdin().lock(),
+                &mut std::io::stdout().lock(),
+                uuid,
+            )
         }
         ("authorization" | "whoami" | "alerts" | "mail-counts", 0) => command.to_string(),
         ("watch", 0) => return watch::run(&http, &path, &p, stop),
