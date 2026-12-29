@@ -41,6 +41,8 @@ fn email(address: &str) -> bool {
     let Some((local, domain)) = address.split_once('@') else {
         return false;
     };
+    // Go lowercases the domain first, which turns these two letters into ASCII ones.
+    let domain = domain.replace('\u{212a}', "k").replace('\u{130}', "i");
     let label = |l: &str| {
         (1..=63).contains(&l.len())
             && !l.starts_with('-')
@@ -283,6 +285,7 @@ mod tests {
             line("a", "s", "b", &key(&id.replace('-', ""))),
             line("O'Neil+x.y@Mail-1.Example.co", "s", "b", ""),
             line("external:a@example.com", "s", "b", ",\"replyTo\":\"p\""),
+            line("a@\u{212a}.\u{130}o", "s", "b", ""),
         ] {
             assert!(parse(&format!("{first}{good}")).is_ok(), "{good}");
         }
@@ -307,6 +310,8 @@ mod tests {
             line("a.@example.com", "s", "b", ""),
             line("a b@example.com", "s", "b", ""),
             line("é@example.com", "s", "b", ""),
+            line("\u{212a}@example.com", "s", "b", ""),
+            line("a@é.com", "s", "b", ""),
             line("a@-example.com", "s", "b", ""),
             line("a@example-.com", "s", "b", ""),
             line("a@example..com", "s", "b", ""),
