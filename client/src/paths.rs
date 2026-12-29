@@ -224,7 +224,14 @@ fn any_link(dir: &Path) -> Result<Option<PathBuf>> {
 /// into the same files. Nothing to do gives nothing to say.
 fn move_logs(home: &Path) -> Result<Option<String>> {
     let (from, to) = (home.join(OLD_LOGS), home.join(LOGS));
-    if !kind(&from)?.is_some_and(|old| old.is_dir()) {
+    let old = kind(&from)?;
+    // A move that stopped between the rename and the link left only the new place.
+    if old.is_none() && kind(&to)?.is_some_and(|new| new.is_dir()) {
+        std::os::unix::fs::symlink(LOGS_LINK, &from)
+            .map_err(|e| format!("{}: {e}", from.display()))?;
+        return Ok(Some(format!("linked {} to {}", from.display(), to.display())));
+    }
+    if !old.is_some_and(|old| old.is_dir()) {
         return Ok(None);
     }
     if kind(&to)?.is_some() {
@@ -380,6 +387,10 @@ mod tests {
         let mut writer = std::fs::OpenOptions::new().append(true).open(old.join("a.log")).unwrap();
         assert!(migrate(&home).unwrap().contains("left a link"));
         std::io::Write::write_all(&mut writer, b" two").unwrap();
+        // A move that stopped before it left the link is finished by running it again.
+        std::fs::remove_file(&old).unwrap();
+        assert!(migrate(&home).unwrap().contains("linked"));
+        assert_eq!(std::fs::read(old.join("a.log")).unwrap(), b"one two");
         std::fs::write(old.join("b.log"), "b").unwrap();
         assert_eq!(std::fs::read(home.join(LOGS).join("a.log")).unwrap(), b"one two");
         assert_eq!(std::fs::read(home.join(LOGS).join("b.log")).unwrap(), b"b");
