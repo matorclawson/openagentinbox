@@ -11,6 +11,7 @@
 - Settings → Updates lists the last twenty upgrades the updater started, and how each ended.
 - A guide to [changing the public address](docs/change-origin.md) of a running workspace.
 - The Rust client, which is not yet the released one, can install, refresh and remove the mail wake service (`notify serve install`, `refresh`, `uninstall`).
+- The Rust client reads its files from `~/.config/ac.zeo/openagentinbox` when that exists, and `migrate-paths` moves them there, leaving a link at the old place and a checked copy. While both places hold files of their own, commands refuse and name both.
 
 ### Fixed
 - Two demo runs started at the same moment no longer both refuse to start.

@@ -903,13 +903,13 @@ pub fn supervise_status(config_path: &Path) -> Result<(String, bool)> {
 // ---- serve: one process wakes every agent configured for a user on a host. ----
 
 /// The directory under `home` that holds the profiles `serve` looks at.
-pub fn seats_dir(home: &Path) -> Buf {
-    home.join(".config/openagentinbox/seats")
+pub fn seats_dir(home: &Path) -> Result<Buf> {
+    Ok(crate::paths::config_dir(home)?.join("seats"))
 }
 
 /// `serve`'s files: the configuration, status and lock all start with this.
-pub fn serve_base(home: &Path) -> Buf {
-    home.join(".config/openagentinbox/serve")
+pub fn serve_base(home: &Path) -> Result<Buf> {
+    Ok(crate::paths::config_dir(home)?.join("serve"))
 }
 
 /// The seat files of a directory, in file-name order, each read as a profile.
@@ -937,7 +937,10 @@ pub fn read_seat_files(dir: &Path) -> Result<Vec<SeatFile>> {
 /// own path it is.
 pub fn paired_origins(home: &Path) -> Vec<String> {
     let mut found = Vec::new();
-    let Ok(entries) = std::fs::read_dir(home.join(".config/openagentinbox/hosts")) else {
+    let Ok(dir) = crate::paths::config_dir(home) else {
+        return found;
+    };
+    let Ok(entries) = std::fs::read_dir(dir.join("hosts")) else {
         return found;
     };
     let mut paths: Vec<Buf> = entries
@@ -947,7 +950,7 @@ pub fn paired_origins(home: &Path) -> Vec<String> {
     paths.sort();
     for path in paths {
         if let Ok(p) = crate::files::read_profile(&path) {
-            if crate::host::path(home, &p.origin) == path {
+            if crate::host::path(home, &p.origin).is_ok_and(|own| own == path) {
                 found.push(p.origin);
             }
         }
@@ -969,7 +972,7 @@ pub fn serve(
     onboard: Run,
     every: Duration,
 ) -> Result<()> {
-    let base = serve_base(home);
+    let base = serve_base(home)?;
     let (config_path, lock, status) = (
         Buf::from(format!("{}.json", base.display())),
         Buf::from(format!("{}.lock", base.display())),
@@ -1005,7 +1008,7 @@ pub fn serve(
                 current.tmux = crate::tmux::find_tmux();
             }
             let mut idle = std::collections::BTreeMap::new();
-            match read_seat_files(&seats_dir(home)) {
+            match seats_dir(home).and_then(|dir| read_seat_files(&dir)) {
                 Err(e) => problem = brief(&e),
                 Ok(files) => {
                     let found = if current.wake.is_empty() && !current.tmux.is_empty() {
@@ -1097,7 +1100,7 @@ pub fn serve(
 
 /// What `notify serve status` prints and returns.
 pub fn serve_status(home: &Path) -> Result<(String, bool)> {
-    let base = serve_base(home);
+    let base = serve_base(home)?;
     if !is_running(&Buf::from(format!("{}.lock", base.display())))? {
         return Err("notify serve is not running".into());
     }
@@ -1590,7 +1593,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let home = fresh_dir("serve");
         let _ = std::fs::remove_dir_all(&home);
-        let seats = seats_dir(&home);
+        let seats = seats_dir(&home).unwrap();
         std::fs::create_dir_all(&seats).unwrap();
         std::fs::set_permissions(&seats, std::fs::Permissions::from_mode(0o700)).unwrap();
         for (name, letter) in [("a.b", 'a'), ("one", 'c')] {
@@ -1608,7 +1611,7 @@ mod tests {
             std::fs::Permissions::from_mode(0o600),
         )
         .unwrap();
-        let config = serve_base(&home).with_extension("json");
+        let config = serve_base(&home).unwrap().with_extension("json");
         std::fs::write(&config, r#"{"wake":["/bin/wake"],"skip":["one"]}"#).unwrap();
         std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o600)).unwrap();
         let woken = Arc::new(Mutex::new(Vec::new()));

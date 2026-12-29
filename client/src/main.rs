@@ -9,6 +9,7 @@ mod json;
 mod mcp;
 mod notify;
 mod onboard;
+mod paths;
 mod service;
 mod supervise;
 mod text;
@@ -258,12 +259,6 @@ fn run(arguments: Vec<OsString>, stop: &Stop) -> Result<()> {
         .filter(|h| !h.is_empty())
         .map(PathBuf::from)
         .ok_or("$HOME is not defined")?;
-    let mut path = std::env::var_os("OPENAGENTINBOX_PROFILE")
-        .filter(|p| !p.is_empty())
-        .map_or_else(
-            || home.join(".config/openagentinbox/agent.json"),
-            PathBuf::from,
-        );
     let mut seat = "";
     if words[0] == "--seat" {
         if words.len() < 3 || !text::safe_name(words[1]) {
@@ -272,9 +267,6 @@ fn run(arguments: Vec<OsString>, stop: &Stop) -> Result<()> {
         seat = words[1];
         words.drain(..2);
         raw = &raw[2..];
-        path = home
-            .join(".config/openagentinbox/seats")
-            .join(format!("{seat}.json"));
         if !SEAT_COMMANDS.contains(&words[0]) {
             return Err("expected a seat command".into());
         }
@@ -283,6 +275,10 @@ fn run(arguments: Vec<OsString>, stop: &Stop) -> Result<()> {
     let a = &words[1..];
     let raw = &raw[1..];
     // These serve many agents, so they read no single profile first.
+    if seat.is_empty() && command == "migrate-paths" && a.is_empty() {
+        println!("{}", paths::migrate(&home)?);
+        return Ok(());
+    }
     if seat.is_empty() && command == "notify" && a.first() == Some(&"serve") {
         return service_serve(&home, &a[1..], stop);
     }
@@ -313,7 +309,7 @@ fn run(arguments: Vec<OsString>, stop: &Stop) -> Result<()> {
         ("login", 1) => return host::login(&http, &home, a[0], stop),
         ("status", 1) => {
             origin(a[0])?;
-            let p = files::read_profile(&host::path(&home, a[0]))?;
+            let p = files::read_profile(&host::path(&home, a[0])?)?;
             return print(&http.api(&p, "pair/status", None, None)?);
         }
         ("host-info", 1) => {
@@ -326,6 +322,15 @@ fn run(arguments: Vec<OsString>, stop: &Stop) -> Result<()> {
         }
         _ => {}
     }
+    // Only here is one profile needed, so only from here does the configuration directory matter.
+    let explicit = std::env::var_os("OPENAGENTINBOX_PROFILE").filter(|p| !p.is_empty());
+    let path = match explicit {
+        _ if !seat.is_empty() => crate::paths::config_dir(&home)?
+            .join("seats")
+            .join(format!("{seat}.json")),
+        Some(named) => PathBuf::from(named),
+        None => crate::paths::config_dir(&home)?.join("agent.json"),
+    };
     if command == "bind" {
         if seat.is_empty() || a.len() != 2 || !text::valid_origin(a[0]) || a[1] != "--token-stdin" {
             return Err("use --seat NAME bind ORIGIN --token-stdin".into());
@@ -346,13 +351,16 @@ fn run(arguments: Vec<OsString>, stop: &Stop) -> Result<()> {
         if !seat.is_empty() && a[1] != seat {
             return Err("join name differs from selected seat".into());
         }
+        // The pairing looked up below is in the configuration directory, also for a named profile:
+        // refuse before writing one.
+        crate::paths::config_dir(&home)?;
         let p = files::ensure(&path, a[0], a[1])?;
         // The owner sees which machine asks, and whether it is a paired client.
         let mut fields = vec![
             ("host", json::quote(&host::name()?)),
             ("name", json::quote(&p.name)),
         ];
-        let paired = files::read_profile(&host::path(&home, &p.origin))
+        let paired = files::read_profile(&host::path(&home, &p.origin)?)
             .ok()
             .filter(|h| h.origin == p.origin);
         if a.len() == 3 {

@@ -15,7 +15,17 @@ what it refuses and does with nothing installed. Its tmux wake and `notify super
 here but no case, so they are not shown to behave as the Go client does. Without a label, `install` and `uninstall` use `ac.zeo.openagentinbox.notify` (the macOS log is under
 `~/Library/Logs/ac.zeo/openagentinbox/`), where the Go client uses `openagentinbox-client`: remove a service the Go
 client installed with `notify serve uninstall openagentinbox-client`. Profiles to leave alone are listed under `skip`
-in `~/.config/openagentinbox/serve.json`. A signal ends `listen` at once, where the Go client lets a wake that is
+in `~/.config/openagentinbox/serve.json`.
+
+The client reads `~/.config/ac.zeo/openagentinbox` if it is there, and otherwise `~/.config/openagentinbox`, with a
+note that the old place is deprecated. `migrate-paths`, which the Go client does not have, moves the directory to the
+new place and leaves a link at the old one, so both clients go on using the same files. It first takes a checked,
+private copy, under `~/Library/Application Support/ac.zeo.openagentinbox/backups/` on macOS and
+`~/.local/share/ac.zeo/openagentinbox/backups/` elsewhere; the copy holds the agents' keys, so remove it once the new
+place is in use. It does not move logs or rename services. A new installation still starts
+in the old place, the only one the Go client reads. If both places are directories and the old one holds anything, a command
+that would have to pick one stops and names both; so does `join`, even with `OPENAGENTINBOX_PROFILE`, because it looks up
+this machine's pairing there. `migrate-paths` refuses, before moving anything, a link that would not lead to the same file from the new place. A signal ends `listen` at once, where the Go client lets a wake that is
 running finish and keep checking in.
 
 ```sh

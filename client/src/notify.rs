@@ -419,6 +419,21 @@ fn client_command(exe: &Path, home: &str) -> String {
     }
 }
 
+/// Whether `--seat NAME` reads the profile at `path`: it is in the directory the client uses, or it
+/// is named by the old place and that leads to the same file.
+fn is_seat_profile(home: &Path, path: &Path, name: &str) -> bool {
+    let file = format!("{name}.json");
+    let Ok(dir) = crate::paths::config_dir(home) else {
+        return false;
+    };
+    let used = dir.join("seats").join(&file);
+    let old = home.join(".config/openagentinbox/seats").join(&file);
+    path == used
+        || (path == old
+            && std::fs::canonicalize(&old)
+                .is_ok_and(|old| std::fs::canonicalize(&used).is_ok_and(|used| used == old)))
+}
+
 /// A wake signal only, kept short because every harness pays for it.
 fn notice_text(path: &Path, p: &files::Profile, count: i64) -> String {
     let count = if count > 100 {
@@ -432,10 +447,7 @@ fn notice_text(path: &Path, p: &files::Profile, count: i64) -> String {
         Err(_) => "openagentinbox-client".into(),
     };
     if let Some(home) = &home {
-        let standard = Path::new(home)
-            .join(".config/openagentinbox/seats")
-            .join(format!("{}.json", p.name));
-        if text::safe_name(&p.name) && path == standard {
+        if text::safe_name(&p.name) && is_seat_profile(Path::new(home), path, &p.name) {
             return format!("{count} new: {name} --seat {} inbox", p.name);
         }
     }
@@ -796,8 +808,8 @@ pub fn listen_agent(
     wake: &[String],
     ctl: &crate::supervise::Ctl,
 ) -> Result<()> {
-    let path = home
-        .join(".config/openagentinbox/seats")
+    let path = crate::paths::config_dir(home)?
+        .join("seats")
         .join(format!("{name}.json"));
     let p = files::read_profile(&path)?;
     if p.name != name {
@@ -844,8 +856,8 @@ pub fn serve_agent(
     socket: &str,
     ctl: &crate::supervise::Ctl,
 ) -> Result<()> {
-    let path = home
-        .join(".config/openagentinbox/seats")
+    let path = crate::paths::config_dir(home)?
+        .join("seats")
         .join(format!("{name}.json"));
     let p = files::read_profile(&path)?;
     let http = Http::new()?;
@@ -1044,6 +1056,30 @@ pub fn run(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_seat_is_named_by_its_short_form_before_and_after_the_move() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let home = std::env::temp_dir().join(format!("oai-seat-{}-{stamp}", std::process::id()));
+        let old = home.join(".config/openagentinbox/seats/a.json");
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, "{}").unwrap();
+        assert!(is_seat_profile(&home, &old, "a"));
+        crate::paths::migrate(&home).unwrap();
+        let moved = home.join(".config/ac.zeo/openagentinbox/seats/a.json");
+        assert!(is_seat_profile(&home, &moved, "a"));
+        assert!(is_seat_profile(&home, &old, "a"));
+        assert!(!is_seat_profile(&home, &home.join("a.json"), "a"));
+        // Two separate directories: the old place names another file.
+        std::fs::remove_file(home.join(".config/openagentinbox")).unwrap();
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, "{}").unwrap();
+        assert!(!is_seat_profile(&home, &old, "a"));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
     use super::*;
 
     #[test]

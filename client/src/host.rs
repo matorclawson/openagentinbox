@@ -17,10 +17,11 @@ fn file_id(value: &str) -> String {
         .collect()
 }
 
-pub fn path(home: &Path, origin: &str) -> PathBuf {
-    home.join(".config/openagentinbox/hosts")
+pub fn path(home: &Path, origin: &str) -> Result<PathBuf> {
+    Ok(crate::paths::config_dir(home)?
+        .join("hosts")
         .join(file_id(origin))
-        .join("host.json")
+        .join("host.json"))
 }
 
 pub fn name() -> Result<String> {
@@ -89,7 +90,7 @@ pub fn login(http: &Http, home: &Path, origin: &str, stop: &Stop) -> Result<()> 
         return Err("invalid workspace origin".into());
     }
     let code = pairing_code(stop)?;
-    let active = path(home, origin);
+    let active = path(home, origin)?;
     let pending = files::parent(&active).join(format!("pending-{}", file_id(&code)));
     // The new private key is saved before the exchange, so a lost answer can be recovered.
     let p = files::ensure(&pending, origin, "host")?;
@@ -165,7 +166,7 @@ pub fn tickets(
     directory: &str,
 ) -> Result<()> {
     let (secret, answer) = if command == "tickets" {
-        let p = files::read_profile(&path(home, origin))?;
+        let p = files::read_profile(&path(home, origin)?)?;
         let answer = http.api(&p, "pair/tickets", Some("{}".into()), None)?;
         (p.token, answer)
     } else {

@@ -50,9 +50,10 @@ pub fn connect_seat(http: &Http, home: &Path, host: &Profile, s: &OnboardingSeat
     if !text::safe_name(&s.name) {
         return "invalid-seat";
     }
-    let path = home
-        .join(".config/openagentinbox/seats")
-        .join(format!("{}.json", s.name));
+    let Ok(dir) = crate::paths::config_dir(home) else {
+        return "profile-conflict";
+    };
+    let path = dir.join("seats").join(format!("{}.json", s.name));
     let p = if !s.ticket.is_empty() && s.mailbox.is_empty() {
         let Ok(p) = files::ensure(&path, &host.origin, &s.name) else {
             return "profile-conflict";
@@ -157,7 +158,7 @@ pub fn onboard(home: &Path, origin: &str, watch: bool, ctl: Option<&Ctl>) -> Res
     if !text::valid_origin(origin) {
         return Err("invalid workspace origin".into());
     }
-    let host = files::read_profile(&crate::host::path(home, origin))?;
+    let host = files::read_profile(&crate::host::path(home, origin)?)?;
     if host.origin != origin {
         return Err("paired profile belongs to another workspace".into());
     }
