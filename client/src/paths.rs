@@ -203,6 +203,23 @@ fn keep_or_undo(legacy: &Path, current: &Path, check: impl FnOnce() -> Result<()
     Err(format!("{why}; the move was undone").into())
 }
 
+/// The first symbolic link under `dir`.
+fn any_link(dir: &Path) -> Result<Option<PathBuf>> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        if kind.is_symlink() {
+            return Ok(Some(entry.path()));
+        }
+        if kind.is_dir() {
+            if let Some(found) = any_link(&entry.path())? {
+                return Ok(Some(found));
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// Moves the older wake logs, leaving a link, so that a script that is still running goes on writing
 /// into the same files. Nothing to do gives nothing to say.
 fn move_logs(home: &Path) -> Result<Option<String>> {
@@ -215,6 +232,14 @@ fn move_logs(home: &Path) -> Result<Option<String>> {
             "left the logs in {}: {} exists",
             from.display(),
             to.display()
+        )));
+    }
+    // Logs need no links, and one could lead elsewhere from two directories deeper.
+    if let Some(link) = any_link(&from)? {
+        return Ok(Some(format!(
+            "left the logs in {}: {} is a link; remove it and run again",
+            from.display(),
+            link.display()
         )));
     }
     files::private_dir(&files::parent(&to))?;
@@ -344,6 +369,14 @@ mod tests {
         let old = home.join(OLD_LOGS);
         std::fs::create_dir_all(&old).unwrap();
         std::fs::write(old.join("a.log"), "one").unwrap();
+        // A link anywhere in the tree leaves the logs where they are.
+        std::fs::write(home.join("Library/Logs/shared.log"), "s").unwrap();
+        std::fs::create_dir(old.join("sub")).unwrap();
+        std::os::unix::fs::symlink("../../shared.log", old.join("sub/shared.log")).unwrap();
+        assert!(migrate(&home).unwrap().contains("is a link"));
+        assert!(!home.join(LOGS).exists());
+        assert_eq!(std::fs::read(old.join("sub/shared.log")).unwrap(), b"s");
+        std::fs::remove_file(old.join("sub/shared.log")).unwrap();
         let mut writer = std::fs::OpenOptions::new().append(true).open(old.join("a.log")).unwrap();
         assert!(migrate(&home).unwrap().contains("left a link"));
         std::io::Write::write_all(&mut writer, b" two").unwrap();
