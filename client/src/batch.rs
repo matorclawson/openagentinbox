@@ -1,10 +1,15 @@
 //! `send-batch`: several messages from one command, one JSON object to a line of standard input.
-//! Every line is checked before anything is sent.
+//! Every line is checked before anything is sent: its form here, and every rule of the send handler
+//! that needs no server state. Whether a recipient or a parent exists is answered line by line.
 
-use crate::{files::Profile, http::Http, json, Result};
+use crate::{files::Profile, http::Http, json, notify::session_uuid, Result};
 use std::io::{Read, Write};
 
 const INPUT: u64 = 1 << 20;
+/// The server's limits: characters after trimming, and bytes of one encoded request.
+const SUBJECT: usize = 240;
+const BODY: usize = 48_000;
+const REQUEST: usize = 240_000;
 const MESSAGES: usize = 100;
 const FIELDS: [&str; 6] = ["to", "subject", "body", "intent", "key", "replyTo"];
 
@@ -16,6 +21,33 @@ struct Message {
     intent: String,
     key: String,
     reply_to: String,
+}
+
+impl Message {
+    fn request(&self) -> String {
+        json::object(&[
+            ("body", json::quote(&self.body)),
+            ("intent", json::quote(&self.intent)),
+            ("key", json::quote(&self.key)),
+            ("replyTo", json::quote(&self.reply_to)),
+            ("subject", json::quote(&self.subject)),
+            ("to", json::quote(&self.to)),
+        ])
+    }
+}
+
+/// An inbox name. An address with `@` is left to the server, which knows its own domains.
+fn address(to: &str) -> bool {
+    let letter = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit();
+    to.contains('@')
+        || (to.len() <= 64
+            && to.bytes().next().is_some_and(letter)
+            && to.bytes().all(|c| letter(c) || b"._-".contains(&c)))
+}
+
+/// A retry key as the server's `uuid.Validate` reads one, which wants real braces around 38 bytes.
+fn retry_key(key: &str) -> bool {
+    (key.len() != 38 || (key.starts_with('{') && key.ends_with('}'))) && session_uuid(key)
 }
 
 fn message(line: usize, raw: &str) -> Result<Message> {
@@ -47,15 +79,36 @@ fn message(line: usize, raw: &str) -> Result<Message> {
     if !matches!(intent.as_str(), "fyi" | "request" | "urgent") {
         return Err(bad("intent is fyi, request or urgent".into()));
     }
-    Ok(Message {
+    let text = |value: Option<String>, name: &str, most: usize| {
+        let value = needed(value, name)?;
+        match value.trim().chars().count() {
+            0 => Err(bad(format!("{name} is blank"))),
+            n if n > most => Err(bad(format!("{name} is over {most} characters"))),
+            _ => Ok(value),
+        }
+    };
+    let to = needed(to, "to")?;
+    if !address(&to) {
+        return Err(bad(format!("{to:?} is not an inbox name")));
+    }
+    if key.as_deref().is_some_and(|k| !retry_key(k)) {
+        return Err(bad("key must be a UUID".into()));
+    }
+    let message = Message {
         line,
-        to: needed(to, "to")?,
-        subject: needed(subject, "subject")?,
-        body: needed(body, "body")?,
+        to,
+        subject: text(subject, "subject", SUBJECT)?,
+        body: text(body, "body", BODY)?,
         intent,
         key: key.unwrap_or_default(),
         reply_to: reply_to.unwrap_or_default(),
-    })
+    };
+    // A generated key is 36 bytes, and is not in the message yet.
+    let generated = if message.key.is_empty() { 36 } else { 0 };
+    if message.request().len() + generated > REQUEST {
+        return Err(bad("the message is too large to send".into()));
+    }
+    Ok(message)
 }
 
 /// Reads the whole batch, or refuses it.
@@ -108,15 +161,7 @@ pub fn send(
     }
     let mut failed = 0;
     for m in &messages {
-        let body = json::object(&[
-            ("body", json::quote(&m.body)),
-            ("intent", json::quote(&m.intent)),
-            ("key", json::quote(&m.key)),
-            ("replyTo", json::quote(&m.reply_to)),
-            ("subject", json::quote(&m.subject)),
-            ("to", json::quote(&m.to)),
-        ]);
-        let answer = http.api(p, "send", Some(body), None);
+        let answer = http.api(p, "send", Some(m.request()), None);
         let (ok, field, value) = match answer {
             Ok(answer) => (
                 "true",
@@ -153,13 +198,14 @@ mod tests {
     #[test]
     fn a_batch_is_read_whole_or_refused() {
         let good = "{\"to\":\"a\",\"subject\":\"s\",\"body\":\"one\\ntwo\"}\n\n\
-                    {\"to\":\"b\",\"subject\":\"s\",\"body\":\"b\",\"intent\":\"urgent\",\"key\":\"k\",\"replyTo\":\"p\"}\n";
+                    {\"to\":\"b\",\"subject\":\"s\",\"body\":\"b\",\"intent\":\"urgent\",\"key\":\"123e4567-e89b-12d3-a456-426614174000\",\"replyTo\":\"p\"}\n";
         let messages = parse(good).unwrap();
         assert_eq!(messages.len(), 2);
         assert_eq!(messages[0].body, "one\ntwo");
         assert_eq!(messages[0].intent, "fyi");
         assert_eq!((messages[1].line, messages[1].reply_to.as_str()), (3, "p"));
-        let valid = "{\"to\":\"a\",\"subject\":\"s\",\"body\":\"b\",\"key\":\"k\"}\n";
+        let valid = "{\"to\":\"a\",\"subject\":\"s\",\"body\":\"b\",\
+                     \"key\":\"123e4567-e89b-12d3-a456-426614174000\"}\n";
         for bad in [
             "",
             "null",
@@ -181,5 +227,48 @@ mod tests {
             assert!(parse(&input).is_err(), "{bad}");
         }
         assert!(parse(&"{\"to\":\"a\",\"subject\":\"s\",\"body\":\"b\"}\n".repeat(101)).is_err());
+    }
+
+    #[test]
+    fn a_field_the_server_would_refuse_refuses_the_batch() {
+        let line = |to: &str, subject: &str, body: &str, key: &str| {
+            format!(
+                "{{\"to\":{},\"subject\":{},\"body\":{}{key}}}\n",
+                json::quote(to),
+                json::quote(subject),
+                json::quote(body)
+            )
+        };
+        let key = |k: &str| format!(",\"key\":{}", json::quote(k));
+        let id = "123e4567-e89b-12d3-a456-426614174000";
+        let first = line("a", "s", "b", "");
+        for good in [
+            line("a.b_c-9", &"é".repeat(240), &"é".repeat(48_000), ""),
+            line(
+                "someone@example.com",
+                " s ",
+                "b",
+                &key(&format!("{{{id}}}")),
+            ),
+            line("a", "s", "b", &key(&format!("urn:uuid:{id}"))),
+            line("a", "s", "b", &key(&id.replace('-', ""))),
+        ] {
+            assert!(parse(&format!("{first}{good}")).is_ok(), "{good}");
+        }
+        for bad in [
+            line("A", "s", "b", ""),
+            line("-a", "s", "b", ""),
+            line(&"a".repeat(65), "s", "b", ""),
+            line("a", " \t\u{a0}", "b", ""),
+            line("a", "s", "\n \n", ""),
+            line("a", &"s".repeat(241), "b", ""),
+            line("a", "s", &"b".repeat(48_001), ""),
+            // Within the character limit, but each is six bytes once quoted.
+            line("a", "s", &"<".repeat(40_000), ""),
+            line("a", "s", "b", &key("k")),
+            line("a", "s", "b", &key(&format!("({id})"))),
+        ] {
+            assert!(parse(&format!("{first}{bad}")).is_err(), "{bad}");
+        }
     }
 }

@@ -40,7 +40,9 @@ write a profile, so they never guess.
 
 `send-batch` reads one message to a line from standard input, as a JSON object with `to`, `subject` and `body`, and
 optionally `intent` (`fyi`, `request` or `urgent`), `key` and `replyTo`. A line that is not right refuses the whole batch
-before anything is sent (at most 100 messages, 1 MiB). It prints every retry key on standard error first, then one JSON
+before anything is sent (at most 100 messages, 1 MiB): a blank or over-long subject or body, a `key` that is not a
+UUID, a name no inbox can have. What only the server knows, such as whether a recipient exists, is answered line by
+line. It prints every retry key on standard error first, then one JSON
 line per message with `ok` and the server's answer or the error; it goes on after a failure and then exits 1. Send a
 failed line again with its printed key.
 
