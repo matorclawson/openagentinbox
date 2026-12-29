@@ -22,7 +22,8 @@ note that the old place is deprecated. `migrate-paths`, which the Go client does
 new place and leaves a link at the old one, so both clients go on using the same files. It first takes a checked,
 private copy, under `~/Library/Application Support/ac.zeo.openagentinbox/backups/` on macOS and
 `~/.local/share/ac.zeo/openagentinbox/backups/` elsewhere; the copy holds the agents' keys, so remove it once the new
-place is in use. It does not move logs or rename services. A new installation still starts
+place is in use. It also moves the older wake scripts' logs, `~/Library/Logs/openagentinbox-wake`, to
+`~/Library/Logs/ac.zeo/openagentinbox/wake`, leaving a link. Logs that hold a symbolic link stay where they are, and it says so. It does not rename services. A new installation still starts
 in the old place, the only one the Go client reads. If both places are directories and the old one holds anything, a command
 that would have to pick one stops and names both; so does `join`, even with `OPENAGENTINBOX_PROFILE`, because it looks up
 this machine's pairing there. `migrate-paths` refuses, before moving anything, a link that would not lead to the same file from the new place. A signal ends `listen` at once, where the Go client lets a wake that is
