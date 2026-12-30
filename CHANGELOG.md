@@ -3,7 +3,7 @@
 ## Unreleased
 
 ### Changed
-- The updater looks for the release public key at `/etc/ac.zeo/trust/release-trust.pub`, then `/etc/ac.zeo/apps/ac.zeo.openagentinbox/release-trust.pub`, then the older `/etc/openagentinbox/release-trust.pub`. 0.16.0 reads only the last, as a regular file.
+- The updater looks for the release public key at `/etc/ac.zeo/trust/release-trust.pub`, then `/etc/ac.zeo/apps/ac.zeo.openagentinbox/release-trust.pub`, then the older `/etc/openagentinbox/release-trust.pub`. 0.16.0 reads only the last, as a regular file. A 0.16.0 host needs the key there to upgrade.
 
 ## [0.16.0] - unreleased
 

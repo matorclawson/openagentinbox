@@ -98,7 +98,14 @@ run it once and, if it starts on that host (it needs glibc 2.39 or newer as buil
 set up the units `openagentinbox-updates.service`, `openagentinbox-apply.path` and
 `openagentinbox-apply.service`. A new installation with the managed Caddy gets the two routes;
 an existing host or a custom proxy needs `/api/updates` and `/health` routed to
-`127.0.0.1:4311` by hand. The release key goes in `/etc/ac.zeo/trust/release-trust.pub`.
+`127.0.0.1:4311` by hand.
+
+Where the release key goes depends on the updater that is installed. 0.16.0 reads only
+`/etc/openagentinbox/release-trust.pub`, so on a 0.16.0 host put it there, or it cannot verify the
+release that reads the new place. Once a later updater is installed, or on a new installation of
+one, put it at `/etc/ac.zeo/trust/release-trust.pub`. Where both are present the later updater uses
+the `ac.zeo` one and 0.16.0 the older one: keep the same key in both, as regular files, and replace
+both when the key changes, so that a rollback to 0.16.0 still verifies.
 
 Build web release archives on ENG-UK. Test deployable Go services on their
 target OS and architecture. Run Darwin tools on ENG-UK. The small VPSes
