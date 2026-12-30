@@ -39,9 +39,9 @@ export function MailSetup({boxes,onChange}:{boxes:string[],onChange:()=>Promise<
  <details><summary>Custom mail hostname and DKIM selector</summary><label>Mail hostname<input name="mx" placeholder="Defaults to mx.your-domain"/></label><label>Signing key selector<input name="selector" placeholder="mail"/></label></details>
  <button disabled={busy}>Save domain</button>{failure("domain")}</form></details>
  {plan&&<><section className="card detail"><h2>2. Connect your mail server</h2>
- <p>{setup?.edge?"OpenAgentInbox’s local receiving socket is running.":"The mail transport is offline. On a fresh dedicated Debian or Ubuntu VPS with OpenAgentInbox already installed, run the command below as a server administrator."}</p>
- <p>Run this on the VPS that will receive email. It installs Postfix and a DKIM signer, configures the private connection and prints your public signing record. For an existing mail server, use the manual guide.</p>
- <pre>{'sudo bash /opt/openagentinbox/active/ui/setup-mail-edge.sh '+plan.domain+' '+plan.mx+' '+plan.selector}</pre><Copy value={'sudo bash /opt/openagentinbox/active/ui/setup-mail-edge.sh '+plan.domain+' '+plan.mx+' '+plan.selector}/>
+ <p>{setup?.edge?"OpenAgentInbox’s local receiving socket is running.":"The mail transport is offline. Ask your host operator to provision the relay through Nonlinear."}</p>
+ <p>Copy these public settings into the mail edge request. Store relay credentials in OpenPassword.</p>
+ <pre>{JSON.stringify({domain:plan.domain,mx:plan.mx,selector:plan.selector},null,2)}</pre><Copy value={JSON.stringify({domain:plan.domain,mx:plan.mx,selector:plan.selector})}/>
  <p><a href="/email-setup.md">Existing mail server instructions</a></p>
  <button disabled={busy} onClick={()=>void act("refresh",async()=>setSetup(await request("setup")))}>Refresh connection</button>{failure("refresh")}</section>
  {(setup?.edge||plan.active)&&<section className="card detail"><h2>3. Add records at your DNS provider</h2><p>Press Check DNS to list the records to add, with their names and values. Then open the site where you manage the domain, find DNS records and choose Add record. The listed names are full names. If your provider appends your zone automatically, enter only the part before that zone. Use the default TTL.</p>

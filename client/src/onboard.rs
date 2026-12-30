@@ -55,7 +55,10 @@ pub fn connect_seat(http: &Http, home: &Path, host: &Profile, s: &OnboardingSeat
     };
     let path = dir.join("seats").join(format!("{}.json", s.name));
     let p = if !s.ticket.is_empty() && s.mailbox.is_empty() {
-        let Ok(p) = files::ensure(&path, &host.origin, &s.name) else {
+        let Ok(target) = crate::paths::writable(&path) else {
+            return "profile-conflict";
+        };
+        let Ok(p) = files::ensure(&target, &host.origin, &s.name) else {
             return "profile-conflict";
         };
         let body = json::object(&[

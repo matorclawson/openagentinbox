@@ -114,9 +114,21 @@ impl Store {
         if !credential(bearer) {
             return Ok(None);
         }
-        match c.query_row("SELECT name FROM agents WHERE key=?", [hash(bearer)], |r| {
-            r.get(0)
-        }) {
+        // Older read-service databases predate managed leases.
+        let sql = if c.table_exists(None, "seat_instances")? {
+            "SELECT name FROM agents a WHERE a.key=?1
+                AND NOT EXISTS (SELECT 1 FROM seat_instances WHERE seat=a.name)
+                AND NOT EXISTS (SELECT 1 FROM archived_boxes WHERE box=a.name)
+             UNION ALL
+             SELECT i.seat FROM seat_instances i JOIN agents a ON a.name=i.seat
+             WHERE i.secret=?1 AND a.key IS NOT NULL AND (i.scopes & 1)=1
+                AND i.expires > (julianday('now')-2440587.5)*86400000
+                AND i.epoch=(SELECT max(epoch) FROM seat_instances WHERE seat=i.seat)
+                AND NOT EXISTS (SELECT 1 FROM archived_boxes WHERE box=i.seat)"
+        } else {
+            "SELECT name FROM agents WHERE key=?1"
+        };
+        match c.query_row(sql, [hash(bearer)], |r| r.get(0)) {
             Ok(name) => Ok(Some(name)),
             Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
             Err(e) => Err(e),
@@ -181,4 +193,32 @@ mod tests {
         assert!(Store::new(&dir.join("missing.sqlite")).check().is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
+}
+
+#[test]
+fn read_service_honors_leases_and_legacy_databases() {
+    let c = Connection::open_in_memory().unwrap();
+    let store = Store::new(Path::new("unused"));
+    let key = "a".repeat(43);
+    let lease = "b".repeat(43);
+    c.execute_batch("CREATE TABLE agents(name,key); INSERT INTO agents VALUES('seat',NULL);")
+        .unwrap();
+    c.execute("UPDATE agents SET key=?", [hash(&key)]).unwrap();
+    let allowed = |k: &str| store.agent(&c, k).unwrap().is_some();
+    assert!(allowed(&key));
+    c.execute_batch("CREATE TABLE archived_boxes(box); CREATE TABLE seat_instances(seat,secret,epoch,scopes,expires);").unwrap();
+    c.execute(
+        "INSERT INTO seat_instances VALUES('seat',?,1,1,9000000000000)",
+        [hash(&lease)],
+    )
+    .unwrap();
+    assert!(!allowed(&key) && allowed(&lease));
+    c.execute_batch("UPDATE seat_instances SET scopes=2")
+        .unwrap();
+    assert!(!allowed(&lease));
+    c.execute_batch("UPDATE seat_instances SET scopes=1, expires=1")
+        .unwrap();
+    assert!(!allowed(&lease) && !allowed(&key));
+    c.execute_batch("UPDATE seat_instances SET expires=9000000000000; INSERT INTO seat_instances VALUES('seat',NULL,2,1,0)").unwrap();
+    assert!(!allowed(&lease));
 }

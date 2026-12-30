@@ -1,0 +1,6 @@
+PASS expired lease cannot reactivate a durable seat key
+PASS 65536 inclusive boundary, 65537 overflow, replay, visibility and overflow FTS
+PASS large mail body, attachment and raw wire deduplicated across authorized reads
+PASS historical notice, external text filter, UUID visibility and invalid filter rejection
+PASS conflict fences only beta, gamma advances, beta successors stay unacknowledged
+PASS explicit repair, safe offline sweep, corrupt object refusal and standalone snapshot restore

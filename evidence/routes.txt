@@ -1,0 +1,12 @@
+✔ ROUTES.md is what the route registrations say, and names files that exist (12.878649ms)
+✔ every page the console links to or tests for is a listed one (5.616324ms)
+✔ earlier links become permalinks and keep what else they carried (1.282553ms)
+✔ the build writes each page, also from a checkout whose path has a space (122.158043ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 349.563675

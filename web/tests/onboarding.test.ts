@@ -9,14 +9,14 @@ import {service} from "./daemon.ts";
 test("paired host reconciles a mixed 73-seat roster using direct owner authority",async()=>{
  const dir=mkdtempSync(join(tmpdir(),"inbox-onboard-")),origin="https://inbox.example";
  const a=await service({dir,origin});
- const cli=resolve("../dist/ui/clients/"+process.platform+"-"+(process.arch==="x64"?"amd64":process.arch));
+ const cli=process.env.INBOX_DAEMON||resolve("../dist/ui/clients/"+process.platform+"-"+(process.arch==="x64"?"amd64":process.arch));
  const run=(args:string[],input?:string)=>spawnSync(cli,args,{env:{...process.env,HOME:dir},input,encoding:"utf8"});
  const post=(url:string,payload:object,headers:Record<string,string>={})=>a.inject({method:"POST",url,payload,headers:{origin,...headers}});
  try{
   const setup=await post("/api/setup",{username:"Rod",password:"temporary-test-password",code:readFileSync(join(dir,"setup-code"),"utf8")});
   const owner={cookie:setup.headers["set-cookie"].split(";")[0]};
   const names=Array.from({length:73},(_,i)=>"seat-"+i);
-  const profiles=join(dir,".config/openagentinbox/seats");mkdirSync(profiles,{recursive:true});
+  const profiles=join(dir,".config/ac.zeo/openagentinbox/seats");mkdirSync(profiles,{recursive:true});
   const store=(name:string,token:string)=>writeFileSync(join(profiles,name+".json"),JSON.stringify({name,token,origin:a.base}),{mode:0o600});
   const existing=(await post("/api/desk/agents",{name:names[0]},owner)).json().credential;
   store(names[0],existing);
@@ -28,10 +28,10 @@ test("paired host reconciles a mixed 73-seat roster using direct owner authority
     writeFileSync(join(bin,"systemctl"),'#!/bin/sh\nexit 0\n',{mode:0o700});
     for(let i=0;i<2;i++){
       const install=spawnSync(cli,["onboard",a.base,"--install-worker"],{env:{...process.env,HOME:dir,PATH:bin+":"+process.env.PATH},encoding:"utf8"});
-      assert.equal(install.status,0,install.stderr);
+      assert.notEqual(install.status,0);
+      assert.match(install.stderr,/Nonlinear/);
     }
-    const units=join(dir,".config/systemd/user"),files=readdirSync(units);
-    assert.equal(files.length,1);assert.ok(readFileSync(join(units,files[0]),"utf8").includes('onboard "'+a.base+'" --watch'));
+    assert.equal(existsSync(join(dir,".config/systemd/user")),false);
   }
   const watcher=spawn(cli,["onboard",a.base,"--watch"],{env:{...process.env,HOME:dir},stdio:"ignore"});
   try{

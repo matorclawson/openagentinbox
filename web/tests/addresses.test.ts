@@ -43,7 +43,7 @@ test("mailbox identity survives rename, collision, credential handoff and restar
     }
     const newToken=(await post("desk/rotate",{name:move.to},owner)).json().credential;
     assert.equal((await who(original)).statusCode,401);
-    const cli=resolve("../dist/ui/clients/"+process.platform+"-"+(process.arch==="x64"?"amd64":process.arch));
+    const cli=process.env.INBOX_DAEMON||resolve("../dist/ui/clients/"+process.platform+"-"+(process.arch==="x64"?"amd64":process.arch));
     const call=(args:string[],input?:string)=>spawnSync(cli,["--seat",move.to,...args],{env:{...process.env,HOME:dir},encoding:"utf8",input});
     assert.equal(call(["bind",instance.base,"--token-stdin"],newToken).status,0);
     assert.equal(call(["verify",instance.base,move.to,id]).status,0);

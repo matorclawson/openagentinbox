@@ -1,0 +1,106 @@
+test batch::tests::a_batch_is_read_whole_or_refused ... ok
+test batch::tests::a_field_the_server_would_refuse_refuses_the_batch ... ok
+test http::tests::bytes_after_the_last_member_are_refused ... ok
+test http::tests::every_member_of_an_answer_is_read ... ok
+test json::tests::leading_ids ... ok
+test json::tests::members_and_fields ... ok
+test json::tests::names_fold_as_go_folds_them ... ok
+test json::tests::validity_follows_go ... ok
+test json::tests::writing_matches_go ... ok
+test notify::tests::a_heartbeat_keeps_a_supervised_agent_connected ... ok
+test notify::tests::a_lock_is_free_again_although_a_forked_child_still_has_the_descriptor ... ok
+test notify::tests::a_seat_is_named_by_its_short_form_before_and_after_the_move ... ok
+test notify::tests::durations ... ok
+test notify::tests::notices_are_held_as_the_preferences_say ... ok
+test notify::tests::only_listed_exit_statuses_are_refusals ... ok
+test notify::tests::session_uuids ... ok
+test notify::tests::state_round_trip ... ok
+test onboard::tests::a_seat_with_an_unsafe_name_is_refused_before_anything_else ... ok
+test onboard::tests::a_status_line_is_one_json_object ... ok
+test onboard::tests::an_invalid_origin_or_a_missing_host_profile_fails_at_once ... ok
+test onboard::tests::no_seats_is_an_empty_list_and_a_wrong_shape_is_refused ... ok
+test onboard::tests::the_work_answer_is_read_without_regard_to_case ... ok
+test paths::tests::a_check_that_fails_to_run_undoes_the_move ... ok
+test paths::tests::a_directory_that_was_there_is_not_taken ... ok
+test paths::tests::a_relative_link_out_of_the_directory_stops_the_move ... ok
+test paths::tests::migrating_keeps_both_names_on_the_same_files_and_can_be_repeated ... ok
+test paths::tests::the_new_place_is_read_first_and_the_old_one_until_it_exists ... ok
+test paths::tests::the_older_wake_logs_move_once_and_writers_still_reach_them ... ok
+test paths::write_targets_reject_legacy_ancestors_and_links ... ok
+test seat::tests::a_pane_that_two_sessions_hold_names_neither_in_either_order ... ok
+test seat::tests::the_nearest_pane_above_the_process_names_the_session ... ok
+test supervise::tests::a_changed_spec_stops_the_task_and_starts_its_replacement_only_after_it_ended ... ok
+test supervise::tests::a_file_that_others_can_write_is_refused ... ok
+test supervise::tests::a_good_supervise_report_has_no_disconnected_and_a_config_error_makes_it_bad ... ok
+test supervise::tests::a_panic_ends_one_run_not_the_task ... ok
+test supervise::tests::a_profile_is_left_idle_with_a_reason ... ok
+test supervise::tests::a_profile_is_watched_when_one_tmux_session_carries_its_name ... ok
+test supervise::tests::a_status_file_round_trips_and_omits_what_is_empty ... ok
+test supervise::tests::a_status_is_written_whole_and_replaced ... ok
+test supervise::tests::a_wake_command_replaces_tmux_and_a_changed_token_changes_the_spec ... ok
+test supervise::tests::an_unwanted_task_is_stopped_and_dropped ... ok
+test supervise::tests::brief_is_one_short_line_on_a_character_boundary ... ok
+test supervise::tests::serve_defaults_and_refusals ... ok
+test supervise::tests::serve_finds_profiles_runs_them_reports_the_idle_and_stops ... ok
+test supervise::tests::stop_all_aborts_what_does_not_drain ... ok
+test supervise::tests::supervise_needs_something_to_watch_and_a_wake_command ... ok
+test supervise::tests::supervise_refuses_repeats_bad_names_unknown_fields_and_trailing_data ... ok
+test supervise::tests::the_serve_report_counts_what_it_watches_and_lists_what_it_does_not ... ok
+test supervise::tests::the_supervise_report_names_what_is_not_connected ... ok
+test supervise::tests::the_supervisor_runs_each_agent_reports_status_holds_alone_and_stops ... ok
+test supervise::tests::two_profiles_for_one_session_name_are_both_idle_until_one_is_skipped ... ok
+test text::tests::a_unix_time_is_written_as_go_writes_rfc3339 ... ok
+test text::tests::origins ... ok
+test text::tests::the_same_host_may_differ_in_port_only ... ok
+test text::tests::times ... ok
+test tmux::tests::a_box_that_could_be_read_two_ways_is_not_recognized ... ok
+test tmux::tests::a_busy_marker_does_not_count_as_delivery_while_the_notice_is_in_the_box ... ok
+test tmux::tests::a_faint_suggestion_is_not_typed_text ... ok
+test tmux::tests::a_notice_left_on_the_prompt_line_is_seen ... ok
+test tmux::tests::a_notice_typed_and_not_taken_is_left_and_reported_unless_the_box_is_seen_empty ... ok
+test tmux::tests::a_session_that_does_not_exist_is_no_session_and_sessions_are_listed_per_socket ... ok
+test tmux::tests::agy_is_typed_into_only_when_idle_and_empty ... ok
+test tmux::tests::an_aborted_wake_that_typed_says_its_notice_may_be_left ... ok
+test tmux::tests::claude_box_empty_ours_and_theirs ... ok
+test tmux::tests::codex_box ... ok
+test tmux::tests::go_cases_an_empty_prompt_is_typed_at ... ok
+test tmux::tests::go_cases_nothing_is_pressed_once_the_screen_has_changed ... ok
+test tmux::tests::go_cases_nothing_is_typed_into_a_pane_that_cannot_take_it ... ok
+test tmux::tests::go_cases_the_notice_is_typed_once_and_then_only_enter_is_pressed ... ok
+test tmux::tests::go_cases_the_whole_input_box_is_read ... ok
+test tmux::tests::prompt_lines ... ok
+test tmux::tests::refusals_read_the_foot_of_the_screen ... ok
+test tmux::tests::the_count_does_not_make_another_notice ... ok
+test tmux::tests::wake_types_at_an_empty_prompt_and_nothing_into_a_busy_one ... ok
+test tmux::tests::wake_types_once_and_then_only_presses_enter ... ok
+test result: ok. 75 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.91s
+test a_policy_allows_only_what_it_names ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test config::tests::origins ... ok
+test export::tests::queries ... ok
+test export::tests::times ... ok
+test identity::tests::addresses ... ok
+test json::tests::quoting_matches_go ... ok
+test server::tests::a_waiting_read_does_not_stall_other_requests ... ok
+test store::read_service_honors_leases_and_legacy_databases ... ok
+test store::tests::a_store_without_the_tables_is_refused ... ok
+test store::tests::hashes_and_credentials ... ok
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.43s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test manifest::tests::signed_bundle_rejects_tamper_and_extras ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test email::mime_boundary ... ok
+test fingerprint::all_go_vectors ... ok
+test identity::tests::pinned_identity_rejects_replay_and_wrong_audience ... ok
+test mail::grouped_search_resumes_without_duplicate_threads ... ok
+test watchdog::slow_is_not_fatal ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+test migration_refuses_and_names_both_places ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test a_batch_sends_each_line_and_reports_the_one_refused ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.01s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

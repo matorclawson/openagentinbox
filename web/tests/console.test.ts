@@ -327,7 +327,7 @@ test("MCP uses the enrolled identity, the HTTP mailbox and the same retry key", 
  assert.equal((await rpc("tools/call",{name:"read",arguments:{id}})).json().result.isError,false);
  const incoming=(await post(a,"/api/desk/send",{...msg,to:"researcher"},owner)).json().id;
  const profile=join(dir,"agent.json");writeFileSync(profile,JSON.stringify({name:"researcher",token,origin:a.base}),{mode:0o600});
- const child=spawn(process.execPath,["out/openagentinbox.mjs","mcp"],{env:{...process.env,OPENAGENTINBOX_PROFILE:profile}});
+ const child=spawn(process.env.INBOX_DAEMON||"../target/release/openagentinbox",["mcp"],{env:{...process.env,OPENAGENTINBOX_PROFILE:profile}});
  const frames=[{id:1,method:"initialize",params:{protocolVersion:"2025-11-25"}},{method:"notifications/initialized"},{id:2,method:"tools/call",params:{name:"inbox",arguments:{}}},{id:3,method:"tools/call",params:{name:"read",arguments:{id:incoming}}}];
  const exited=new Promise(resolve=>child.on("close",resolve));
  child.stdin.end(frames.map(q=>JSON.stringify({jsonrpc:"2.0",...q})).join("\n")+"\n");let output="";for await(const part of child.stdout)output+=part;assert.equal(await exited,0);

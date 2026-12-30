@@ -29,7 +29,7 @@ export type Live = {
   clients: [string,string,number,number,number][];
   roster: [string,number,number,string,string][];
 };
-export function useWorkspace(owner?: string|null) {
+export function useWorkspace(owner?: string|null, seat?: string) {
   const [data,setData]=useState<Live|null>(null);
   const [connection,setConnection]=useState("Connecting");
   useEffect(()=>{
@@ -41,7 +41,7 @@ export function useWorkspace(owner?: string|null) {
       while (!abort.signal.aborted) {
         try {
           if(Date.now()>=expiry)cursor="";
-          const r=await fetch("/api/desk/live?compact=1&overdue=0&after="+encodeURIComponent(cursor),{signal:abort.signal,cache:"no-store"});
+          const r=await fetch("/api/desk/live?compact=1&overdue=0&after="+encodeURIComponent(cursor)+(seat?"&seat="+encodeURIComponent(seat):""),{signal:abort.signal,cache:"no-store"});
           if(r.status===401){setData(null);setConnection("Session ended");return}
           if(!r.ok) throw Error("disconnected");
           const snapshot:Live & {unchanged?:boolean}=await r.json();
@@ -52,7 +52,7 @@ export function useWorkspace(owner?: string|null) {
       }
     }
     void listen();return ()=>abort.abort();
-  },[owner]);
+  },[owner,seat]);
   return {data,connection};
 }
 type Sample = {count:number;p95_upper_ms:number};

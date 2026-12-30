@@ -5,6 +5,18 @@ import {follow as followed,notesLink,parse,releaseDate,shortCommit,updater,upgra
 import {Monitor,Sun,Moon,Server} from "lucide-react";
 
 const choices=[["system","System",Monitor],["light","Light",Sun],["dark","Dark",Moon]] as const;
+function Security(){
+  const [info,setInfo]=useState<{linked?:boolean;openpassword?:boolean}|null>(null);
+  const [error,setError]=useState(false);
+  useEffect(()=>{void ask("/api/session").then(r=>{if(r.status===200)setInfo(parse(r.body));else setError(true)})},[]);
+  return <><div className="card installation"><h2><Server size={18}/>Workspace identity</h2>
+   <div><span>OpenPassword</span><output>{error?"Unavailable":!info?"Checking…":info.openpassword?"Configured":"Awaiting client configuration"}</output></div>
+   <div><span>Owner account</span><output>{!info?"—":info.linked?"Linked":"Local"}</output></div>
+   <p>Link your account from the identity menu after the operator has configured OpenPassword.</p>
+   <p><a href="/login/reset">Recover access</a></p></div>
+   <section className="card detail"><h2>Agent access</h2><p>Replace a compromised token or revoke access from the agent’s settings. For routine work, issue a short-lived lease with only the required scopes.</p>
+   <a href="/agents">Manage agent credentials</a></section></>;
+}
 function Appearance(){
   const [theme,setTheme]=useState("system");
   useEffect(()=>{
@@ -117,9 +129,11 @@ function Updates(){
       {shortCommit(about.commit) && <div><span>Commit</span><output>{shortCommit(about.commit)}</output></div>}
       {releaseDate(about.releasedAt) && <div><span>Released</span><output>{releaseDate(about.releasedAt)}</output></div>}
       {offer && <div><span>Latest release</span><output>{offer.latest}{releaseDate(offer.releasedAt) && " · "+releaseDate(offer.releasedAt)}</output></div>}
-      {offer?.sha256 && <div className="checksum"><span>Installer SHA-256</span><output>{offer.sha256}</output></div>}
+      {offer?.sha256 && <div className="checksum"><span>Release SHA-256</span><output>{offer.sha256}</output></div>}
       {offer && notesLink(offer.latest) && <p><a href={notesLink(offer.latest)} target="_blank" rel="noopener noreferrer">Release notes for {offer.latest}</a></p>}
       {state?.kind==="absent" && <p>Upgrading from here is not set up on this server.</p>}
+      <p>Nonlinear verifies the release and checks host drift before activation. This source candidate cannot deploy to a host.</p>
+      <button disabled title="Awaiting signed release history and Nonlinear approval">Roll back to previous verified release</button>
       <div role="status">
         {progress?.step==="working" ? <p>{state?.kind==="unreachable" || !version ? "Restarting. Reconnecting…" : target ? "Upgrading to "+target+"…" : "An upgrade is in progress…"}</p>
           : progress?.step==="done" ? <p>Upgraded to {target}. <button onClick={()=>location.reload()}>Reload</button></p>
@@ -175,6 +189,7 @@ export function SettingsPage({section, follow, boxes, onChange}: {
       {settingsSections.map(({id, label, href}) => <a key={id} href={href}
         onClick={follow} aria-current={active === id ? "page" : undefined}>{label}</a>)}
     </nav>
+    {active === "security" && <Security/>}
     {active === "general" && <Appearance/>}
     {active === "updates" && <Updates/>}
     {active === "about" && <About follow={follow}/>}

@@ -42,6 +42,7 @@ pub fn peek(c: &Connection, actor: &str, id: &str) -> rusqlite::Result<Option<St
         Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(None),
         Err(e) => return Err(e),
     };
+    let body = crate::blob::body(c, id)?.unwrap_or(body);
     let mut fields = vec![
         ("id", json::quote(id)),
         ("thread", json::quote(&thread)),

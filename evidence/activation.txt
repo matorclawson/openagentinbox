@@ -1,0 +1,3 @@
+PASS default build blocks all 22 tested operational entry points before side effects
+PASS one regular 0555 executable, no duplicates, aliases, traversal, writable files or links
+PASS single Cargo binary, host boundary, installation path and Go checks

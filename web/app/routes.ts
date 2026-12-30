@@ -5,12 +5,15 @@
 export const settingsSections = [
   { id: "about", label: "About", href: "/settings/about" },
   { id: "updates", label: "Updates", href: "/settings/updates" },
+  { id: "security", label: "Security", href: "/settings/security" },
   { id: "general", label: "General", href: "/settings/general" },
   { id: "mail", label: "Mail & Domains", href: "/settings/mail" },
 ] as const;
 
 // `api` names requests another file makes for the page, and `also` a file whose requests it shares.
 export const pages: { path: string; view: string; from?: string[]; also?: string[]; api?: string[] }[] = [
+  { path: "/login/reset", view: "page.tsx" },
+  { path: "/settings/security", view: "settings.tsx" },
   { path: "/activity", view: "live.tsx", from: ["/", "/settings?tab=activity"] },
   { path: "/inboxes/{seat}", view: "page.tsx" },
   { path: "/inboxes/{seat}/sent", view: "page.tsx" },
@@ -27,7 +30,7 @@ export const pages: { path: string; view: string; from?: string[]; also?: string
 ];
 
 /** Paths below the root that are loaded directly, each served as a copy of the console's page. */
-export const staticPages = ["/settings", ...settingsSections.map(section => section.href), "/agents", "/agents/new"];
+export const staticPages = ["/login/reset","/settings", ...settingsSections.map(section => section.href), "/agents", "/agents/new"];
 
 /** The permalink for `path` (with any query and fragment): earlier links keep working. */
 export function canonical(path: string): string {

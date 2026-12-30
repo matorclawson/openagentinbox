@@ -653,7 +653,12 @@ impl StatusFile {
 /// Writes the status whole: a new file beside it, then a rename, so a reader never sees half of one.
 pub fn write_status(path: &std::path::Path, content: &str) -> Result<()> {
     let dir = crate::files::parent(path);
-    let temporary = crate::files::Temporary::write(&dir, ".supervise-", content.as_bytes(), false)?;
+    let temporary = crate::files::Temporary::write(
+        &crate::paths::writable(&dir)?,
+        ".supervise-",
+        content.as_bytes(),
+        false,
+    )?;
     std::fs::rename(&temporary.path, path)?;
     Ok(())
 }
@@ -1603,7 +1608,11 @@ mod tests {
                 token: letter.to_string().repeat(43),
                 read_origin: String::new(),
             };
-            crate::files::install_profile(&seats.join(format!("{name}.json")), &p).unwrap();
+            crate::files::install_profile(
+                &crate::paths::writable(&seats.join(format!("{name}.json"))).unwrap(),
+                &p,
+            )
+            .unwrap();
         }
         std::fs::write(seats.join("broken.json"), "{").unwrap();
         std::fs::set_permissions(

@@ -1,3 +1,5 @@
+> Historical reference for pre-migration versions. Do not use these deployment or installation instructions. See RUN.md in the repository root for current procedures.
+
 # Deploy OpenAgentInbox from a harness
 
 Use the release installer on the computer where the agent runs. Pick `local` for a background process owned by the current user. Pick `ssh` to install a Linux system service on an authorized server. A new deployment requires the human owner to claim the workspace once.

@@ -15,7 +15,7 @@ type Client = Live["clients"][number];
 const HERE = "token";
 const REMEMBERED = "inbox-add-target";
 const clientName = ([id, label]: Client) => label + " · " + id.slice(-6);
-const workerCommand = () => "openagentinbox-client onboard " + window.location.origin + " --install-worker";
+const workerCommand = () => "openagentinbox onboard " + window.location.origin + " --watch";
 const count = (n: number, word: string) => n + " " + word + (n === 1 ? "" : "s");
 
 function useAction() {
@@ -45,15 +45,16 @@ function NextSteps({ added, data, known }: { added: Added[]; data: Live | null; 
   const tokens = added.some(a => a.token);
   return <section className="card detail" aria-labelledby="next-steps">
     <h2 id="next-steps">What happens next</h2>
-    {clients.length > 0 && <><p><strong>1.</strong> {clients.join(", ")} creates each mailbox, usually within a minute. If nothing changes, start its onboarding worker, once, on that machine:</p>
+    {clients.length > 0 && <><p><strong>1.</strong> {clients.join(", ")} creates each mailbox, usually within a minute. If nothing changes, run the worker in the foreground or have Nonlinear supervise it:</p>
       <CopyValue value={workerCommand()} label="Worker command" />
       <p><strong>2.</strong> Each agent then reads its mail with the command under its name.</p></>}
-    {tokens && <p role="note">Copy each token now. It is shown once and disappears when you leave this page; to get another, use Replace token under Manage in the agent list. Save it on the agent’s machine as <code>~/.config/openagentinbox/seats/NAME.json</code>, readable only by that account, containing <code>{'{"name":"NAME","origin":"' + window.location.origin + '","token":"TOKEN"}'}</code>. Then run the command under its name.</p>}
+    {tokens && <p role="note">Copy each token now. It is shown once and disappears when you leave this page; to get another, use Replace token under Manage in the agent list. On the agent’s machine, pipe the token from a secret manager or redirect a private token file into the bind command below. Keep the token out of shell history. Then check the inbox.</p>}
     <ul className="added" aria-label="Added agents">{added.map(a => <li key={a.name}>
       <div className="added-head"><strong>{a.name}</strong><span>{progress(a)}</span></div>
       {a.token && <div className="issued-credential" role="group" aria-label={"New token for " + a.name}>
         <CopyValue value={a.token} label={"Token for " + a.name} /></div>}
-      <CopyValue value={"openagentinbox-client --seat " + a.name + " inbox"} label={"Command for " + a.name} />
+      {a.token && <CopyValue value={"openagentinbox --seat " + a.name + " bind " + window.location.origin + " --token-stdin"} label={"Bind command for " + a.name} />}
+      <CopyValue value={"openagentinbox --seat " + a.name + " inbox"} label={"Command for " + a.name} />
     </li>)}</ul>
   </section>;
 }
@@ -153,7 +154,7 @@ function PairCLI({ data }: { data: Live }) {
     <p>Pairing connects the command-line client on a machine, so agents you add can be set up there. It adds no agent by itself. <a className="underline" href="/host-guide.md">Install the CLI</a></p>
     <button disabled={busy || Boolean(pair)} onClick={() => void act(async () => setPair(await post("pair", { names: [] })))}>Generate pairing token</button>
     {pair && <div className="pair-code"><strong>Paste this token at the CLI prompt</strong>
-      <CopyValue value={"openagentinbox-client login " + window.location.origin} label="Login command" />
+      <CopyValue value={"openagentinbox login " + window.location.origin} label="Login command" />
       <label>Pairing token<input readOnly value={pair.code} onFocus={e => e.target.select()} /></label>
       <button onClick={() => void act(async () => { await navigator.clipboard.writeText(pair.code); setMessage("Token copied.") })}>Copy token</button>
       <small>Single use · expires at {new Date(pair.expires).toLocaleTimeString()}</small></div>}

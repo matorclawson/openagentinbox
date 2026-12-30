@@ -1,0 +1,83 @@
+{
+ "about": "Refuse every host lifecycle action without modifying existing units.",
+ "platform": "linux",
+ "steps": [
+  {
+   "run": [
+    "notify",
+    "serve",
+    "status"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "notify",
+    "serve",
+    "refresh"
+   ],
+   "exit": 1,
+   "stderr_has": "Nonlinear"
+  },
+  {
+   "run": [
+    "notify",
+    "serve",
+    "install",
+    "a label"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "notify",
+    "serve",
+    "uninstall",
+    "../elsewhere"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "notify",
+    "serve",
+    "uninstall",
+    "missing"
+   ],
+   "exit": 1
+  },
+  {
+   "write": ".config/systemd/user/foreign.service",
+   "text": "[Unit]\nDescription=Something else\n",
+   "mode": "0600"
+  },
+  {
+   "keep": [
+    ".config/systemd/user/foreign.service"
+   ]
+  },
+  {
+   "run": [
+    "notify",
+    "serve",
+    "install",
+    "foreign"
+   ],
+   "exit": 1
+  },
+  {
+   "run": [
+    "notify",
+    "serve",
+    "uninstall",
+    "foreign"
+   ],
+   "exit": 1
+  },
+  {
+   "kept": [
+    ".config/systemd/user/foreign.service"
+   ]
+  }
+ ]
+}

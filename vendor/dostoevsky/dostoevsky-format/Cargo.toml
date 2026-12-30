@@ -1,0 +1,21 @@
+[package]
+name = "dostoevsky-format"
+description = "On-disk encodings: frames, checkpoints, sidecars, the journal encoding, and the Go-compatible JSON reader and writer. No I/O."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = "README.md"
+
+[lints]
+workspace = true
+
+[dependencies]
+
+[package.metadata.docs.rs]
+# The core is Unix only.
+targets = ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"]

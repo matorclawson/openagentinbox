@@ -1,0 +1,83 @@
+Original method and route	Original handler	Rust scope	Evidence or limitation
+/mcp	internal/console/mcp.go	Ported subset	src/mcp.rs, nine v1 tools plus optional extensions
+GET /.well-known/openagentinbox.json	internal/console/enroll.go	Ported subset	Nonlinear provisioning and API discovery only
+GET /api/agent/alerts	internal/console/tracking.go	Ported subset	src/main.rs and src/mail.rs, handler present, edge behavior can differ
+GET /api/agent/authorization	internal/console/onboard.go	Ported subset	src/host.rs and src/desk.rs, local deployment, no remote peer trust
+GET /api/agent/email-original/{id}	internal/console/email.go	Ported subset	src/main.rs and src/mail.rs, handler present, edge behavior can differ
+GET /api/agent/inbox	internal/console/mail.go	Ported subset	src/main.rs and src/mail.rs, handler present, edge behavior can differ
+GET /api/agent/mail-counts	internal/console/counts.go	Ported subset	src/main.rs and src/mail.rs, handler present, edge behavior can differ
+GET /api/agent/message/{id}	internal/console/mail.go	Ported subset	src/main.rs and src/mail.rs, handler present, edge behavior can differ
+GET /api/agent/notice	internal/console/mail.go	Ported subset	src/main.rs and src/mail.rs, handler present, edge behavior can differ
+GET /api/agent/pair/status	internal/console/pair.go	Ported subset	src/host.rs and src/desk.rs, local deployment, no remote peer trust
+GET /api/agent/peer	internal/console/live.go	Missing	No trusted proxy peer discovery or wake problem reporting
+GET /api/agent/probe/{op}	internal/console/probe.go	Ported subset	src/host.rs and src/desk.rs, local deployment, no remote peer trust
+GET /api/agent/receipt/{id}	internal/console/tracking.go	Ported subset	src/main.rs and src/mail.rs, handler present, edge behavior can differ
+GET /api/agent/threads/{root}	internal/console/threads.go	Ported subset	src/main.rs and src/mail.rs, handler present, edge behavior can differ
+GET /api/agent/threads	internal/console/threads.go	Ported subset	src/main.rs and src/mail.rs, handler present, edge behavior can differ
+GET /api/agent/watch	internal/console/live.go	Ported subset	src/main.rs and src/mail.rs, handler present, edge behavior can differ
+GET /api/agent/whoami	internal/console/mail.go	Ported subset	src/main.rs and src/mail.rs, handler present, edge behavior can differ
+GET /api/callback	internal/console/connect.go	Ported subset	src/identity.rs OIDC candidate, old delegation unsupported
+GET /api/desk/accounts	internal/console/mail.go	Ported subset	src/desk.rs and shared handlers, original UI retained
+GET /api/desk/alerts	internal/console/tracking.go	Ported subset	src/desk.rs and shared handlers, original UI retained
+GET /api/desk/email-original/{id}	internal/console/email.go	Ported subset	src/desk.rs and shared handlers, original UI retained
+GET /api/desk/email/addresses	internal/console/mail_setup.go	Ported subset	Local plans, names or new queue only. No managed edge
+GET /api/desk/email/setup	internal/console/mail_setup.go	Ported subset	Local plans, names or new queue only. No managed edge
+GET /api/desk/email/uncertain	internal/console/email.go	Ported subset	Local plans, names or new queue only. No managed edge
+GET /api/desk/enrollment/{code}	internal/console/enroll.go	Ported subset	src/desk.rs and shared handlers, original UI retained
+GET /api/desk/list	internal/console/mail.go	Ported subset	src/desk.rs and shared handlers, original UI retained
+GET /api/desk/live	internal/console/live.go	Ported subset	src/desk.rs and shared handlers, original UI retained
+GET /api/desk/message/{id}	internal/console/mail.go	Ported subset	src/desk.rs and shared handlers, original UI retained
+GET /api/desk/overdue-requests	internal/console/expire.go	Ported subset	src/desk.rs and shared handlers, original UI retained
+GET /api/desk/performance	internal/console/server.go	Ported subset	src/desk.rs and shared handlers, original UI retained
+GET /api/desk/receipt/{id}	internal/console/tracking.go	Ported subset	src/desk.rs and shared handlers, original UI retained
+GET /api/desk/threads/{root}	internal/console/threads.go	Ported subset	src/desk.rs and shared handlers, original UI retained
+GET /api/desk/threads	internal/console/threads.go	Ported subset	src/desk.rs and shared handlers, original UI retained
+GET /api/health	internal/console/server.go	Ported subset	src/main.rs and src/mail.rs, handler present, edge behavior can differ
+GET /api/session	internal/console/server.go	Ported subset	src/auth.rs, local owner only
+GET /api/updates	updater/src/serve.rs	Ported subset	src/main.rs reads blocked status, mutation refused
+GET /health	updater/src/serve.rs	Ported subset	Liveness only
+POST /api/admin/archive	internal/console/archive.go	Ported subset	Local operator bearer only, no upstream delegation
+POST /api/admin/unarchive	internal/console/archive.go	Ported subset	Local operator bearer only, no upstream delegation
+POST /api/agent/enroll	internal/console/enroll.go	Ported subset	src/main.rs and src/mail.rs, handler present, edge behavior can differ
+POST /api/agent/handshake	internal/console/live.go	Ported subset	src/host.rs and src/desk.rs, local deployment, no remote peer trust
+POST /api/agent/listener	internal/console/probe.go	Ported subset	src/main.rs and src/mail.rs, handler present, edge behavior can differ
+POST /api/agent/onboarding/confirm	internal/console/onboard.go	Ported subset	src/host.rs and src/desk.rs, local deployment, no remote peer trust
+POST /api/agent/onboarding/problem	internal/console/onboard.go	Ported subset	src/host.rs and src/desk.rs, local deployment, no remote peer trust
+POST /api/agent/onboarding/work	internal/console/onboard.go	Ported subset	src/host.rs and src/desk.rs, local deployment, no remote peer trust
+POST /api/agent/pair/tickets	internal/console/pair.go	Ported subset	src/host.rs and src/desk.rs, local deployment, no remote peer trust
+POST /api/agent/pair	internal/console/pair.go	Ported subset	src/host.rs and src/desk.rs, local deployment, no remote peer trust
+POST /api/agent/probe/confirm	internal/console/pair.go	Ported subset	src/host.rs and src/desk.rs, local deployment, no remote peer trust
+POST /api/agent/request	internal/console/tracking.go	Ported subset	src/main.rs and src/mail.rs, handler present, edge behavior can differ
+POST /api/agent/send	internal/console/mail.go	Ported subset	src/main.rs and src/mail.rs, handler present, edge behavior can differ
+POST /api/agent/wake-problem	internal/console/wake.go	Missing	No trusted proxy peer discovery or wake problem reporting
+POST /api/connect	internal/console/connect.go	Ported subset	src/identity.rs OIDC candidate, old delegation unsupported
+POST /api/desk/addresses	internal/console/addresses.go	Ported subset	src/desk.rs and shared handlers, original UI retained
+POST /api/desk/agents	internal/console/mail.go	Ported subset	src/desk.rs and shared handlers, original UI retained
+POST /api/desk/batch	internal/console/live.go	Ported subset	src/desk.rs and shared handlers, original UI retained
+POST /api/desk/close-request	internal/console/expire.go	Ported subset	src/desk.rs and shared handlers, original UI retained
+POST /api/desk/email/aliases	internal/console/mail_setup.go	Ported subset	Local plans, names or new queue only. No managed edge
+POST /api/desk/email/domains/{domain}/activate	internal/console/mail_setup.go	Missing	No DNS verification, activation or managed sender policy
+POST /api/desk/email/domains/{domain}/check	internal/console/mail_setup.go	Missing	No DNS verification, activation or managed sender policy
+POST /api/desk/email/domains/{domain}/primary	internal/console/mail_setup.go	Missing	No DNS verification, activation or managed sender policy
+POST /api/desk/email/domains	internal/console/mail_setup.go	Ported subset	Local plans, names or new queue only. No managed edge
+POST /api/desk/email/reconcile	internal/console/email.go	Replacement	POST /api/admin/reconcile handles new queue only
+POST /api/desk/email/sender	internal/console/mail_setup.go	Missing	No DNS verification, activation or managed sender policy
+POST /api/desk/enrollment	internal/console/enroll.go	Ported subset	src/desk.rs and shared handlers, original UI retained
+POST /api/desk/expire-requests	internal/console/expire.go	Ported subset	src/desk.rs and shared handlers, original UI retained
+POST /api/desk/mail-counts-access	internal/console/counts.go	Ported subset	src/desk.rs and shared handlers, original UI retained
+POST /api/desk/message/{id}/share	internal/console/mail.go	Ported subset	src/desk.rs and shared handlers, original UI retained
+POST /api/desk/onboarding	internal/console/onboard.go	Ported subset	src/host.rs and src/desk.rs, local deployment, no remote peer trust
+POST /api/desk/pair/revoke	internal/console/pair.go	Ported subset	src/host.rs and src/desk.rs, local deployment, no remote peer trust
+POST /api/desk/pair/roster	internal/console/pair.go	Ported subset	src/host.rs and src/desk.rs, local deployment, no remote peer trust
+POST /api/desk/pair	internal/console/pair.go	Ported subset	src/host.rs and src/desk.rs, local deployment, no remote peer trust
+POST /api/desk/request	internal/console/tracking.go	Ported subset	src/desk.rs and shared handlers, original UI retained
+POST /api/desk/revoke-batch	internal/console/revoke_batch.go	Ported subset	src/desk.rs and shared handlers, original UI retained
+POST /api/desk/revoke	internal/console/mail.go	Ported subset	src/desk.rs and shared handlers, original UI retained
+POST /api/desk/roster/cancel	internal/console/live.go	Ported subset	src/host.rs and src/desk.rs, local deployment, no remote peer trust
+POST /api/desk/roster	internal/console/live.go	Ported subset	src/host.rs and src/desk.rs, local deployment, no remote peer trust
+POST /api/desk/rotate	internal/console/mail.go	Ported subset	src/desk.rs and shared handlers, original UI retained
+POST /api/desk/send	internal/console/mail.go	Ported subset	src/desk.rs and shared handlers, original UI retained
+POST /api/login	internal/console/server.go	Ported subset	src/auth.rs, local owner only
+POST /api/logout	internal/console/server.go	Ported subset	src/auth.rs, local owner only
+POST /api/setup	internal/console/server.go	Ported subset	src/auth.rs, local owner only
+POST /api/updates	updater/src/serve.rs	Ported subset	src/main.rs reads blocked status, mutation refused

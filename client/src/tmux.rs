@@ -705,7 +705,10 @@ pub fn user_sockets() -> Vec<String> {
     let base = std::env::var("TMUX_TMPDIR")
         .ok()
         .filter(|b| !b.is_empty())
-        .unwrap_or_else(|| "/tmp".into());
+        .unwrap_or_default();
+    if base.is_empty() {
+        return Vec::new();
+    }
     // SAFETY: geteuid has no preconditions.
     let dir = std::path::Path::new(&base).join(format!("tmux-{}", unsafe { libc::geteuid() }));
     let mut found: Vec<String> = std::fs::read_dir(dir)

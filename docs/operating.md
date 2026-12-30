@@ -1,3 +1,5 @@
+> Historical reference for pre-migration versions. Do not use these deployment or installation instructions. See RUN.md in the repository root for current procedures.
+
 # Operating a workspace
 
 ## Follow a request through to a reply

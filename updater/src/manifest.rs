@@ -7,7 +7,7 @@ use std::{fmt, fs, io::Read, os::unix::fs::OpenOptionsExt, path::Path};
 
 const SCHEMA: &str = "zeo.release-manifest/v1";
 const PRODUCT: &str = "openagentinbox";
-const PLATFORMS: [&str; 2] = ["linux-amd64", "linux-arm64"];
+const PLATFORMS: [&str; 4] = ["linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64"];
 /// DER of an Ed25519 SubjectPublicKeyInfo, up to the 32 key bytes.
 const SPKI: [u8; 12] = [
     0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
@@ -16,29 +16,9 @@ const SPKI: [u8; 12] = [
 /// Far above what a release holds; a larger file is not one.
 const MANIFEST_LIMIT: u64 = 64 * 1024;
 const SIGNATURE_LIMIT: u64 = 1024;
-const INSTALLER_LIMIT: u64 = 512 * 1024 * 1024;
+const TARBALL_LIMIT: u64 = 512 * 1024 * 1024;
 
 pub type Result<T> = std::result::Result<T, String>;
-
-#[derive(Debug)]
-pub struct Release {
-    pub version: String,
-    pub commit: String,
-    pub released_at: String,
-    pub platforms: Vec<String>,
-    digests: Vec<String>,
-}
-
-impl Release {
-    /// The SHA-256 the manifest gives for the installer. Every platform names the one installer.
-    pub fn digest(&self) -> &str {
-        &self.digests[0]
-    }
-
-    pub fn installer(&self) -> String {
-        format!("openagentinbox-install-{}.sh", self.version)
-    }
-}
 
 fn base64(text: &str) -> Result<Vec<u8>> {
     let bad = || "not base64".to_string();
@@ -119,17 +99,6 @@ pub fn version(value: &str) -> bool {
             .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
-fn instant(value: &str) -> bool {
-    value.len() == 20
-        && value.bytes().enumerate().all(|(i, b)| match i {
-            4 | 7 => b == b'-',
-            10 => b == b'T',
-            13 | 16 => b == b':',
-            19 => b == b'Z',
-            _ => b.is_ascii_digit(),
-        })
-}
-
 /// A regular file, not a link to one, opened for reading. The open follows no link and does not wait
 /// on a pipe, and the type is that of what was opened, so nothing can be swapped in between.
 pub fn open(path: &Path) -> Result<fs::File> {
@@ -181,7 +150,7 @@ pub fn read_text(path: &Path) -> Result<String> {
 
 pub fn sha256(path: &Path) -> Result<String> {
     let mut hash = digest::Context::new(&digest::SHA256);
-    each_chunk(path, INSTALLER_LIMIT, |chunk| hash.update(chunk))?;
+    each_chunk(path, TARBALL_LIMIT, |chunk| hash.update(chunk))?;
     Ok(hash
         .finish()
         .as_ref()
@@ -243,103 +212,113 @@ impl<'de> Visitor<'de> for UniqueVisitor {
     }
 }
 
-/// Check the manifest in `dir`, then every artifact it lists.
-pub fn verify(dir: &Path, key: &[u8]) -> Result<Release> {
-    let release = manifest(dir, key)?;
-    let installer = release.installer();
-    let actual = sha256(&dir.join(&installer))?;
-    if release.digest() != actual {
-        return Err(format!("{installer}: the SHA-256 does not match"));
+pub fn verify_release(dir: &Path) -> Result<Value> {
+    use std::os::unix::fs::MetadataExt;
+    let trust = Path::new("/etc/ac.zeo/trust/release-trust.pub");
+    let m = fs::symlink_metadata(trust).map_err(|_| "release trust key unavailable")?;
+    if !m.is_file() || m.uid() != 0 || m.mode() & 0o022 != 0 {
+        return Err("unsafe trust key ownership or permissions".into());
     }
-    let statement = format!(
-        "openagentinbox.release.1\n{installer}\n{}\n{}\n{actual}\n",
-        release.version, release.commit
-    );
+    inspect(dir, &public_key(&read_text(trust)?)?)
+}
+fn inspect(dir: &Path, key: &[u8]) -> Result<Value> {
+    let raw = read(&dir.join("MANIFEST.json"), MANIFEST_LIMIT)?;
     signed(
         key,
-        statement.as_bytes(),
-        &read_text(&dir.join(format!("{installer}.sig")))?,
-        &installer,
+        &raw,
+        &read_text(&dir.join("MANIFEST.json.sig"))?,
+        "MANIFEST.json",
     )?;
-    Ok(release)
-}
-
-/// The manifest alone, parsed only after its signature over the exact bytes verifies.
-pub fn manifest(dir: &Path, key: &[u8]) -> Result<Release> {
-    let bytes = read(&dir.join("MANIFEST.json"), MANIFEST_LIMIT)?;
-    let sig = read_text(&dir.join("MANIFEST.json.sig"))?;
-    signed(key, &bytes, &sig, "MANIFEST.json")?;
-    let Unique(value) = serde_json::from_slice(&bytes)
-        .map_err(|e| format!("the manifest is not acceptable JSON: {e}"))?;
-    let names = [
-        "schema",
-        "product",
-        "version",
-        "commit",
-        "released_at",
-        "artifacts",
-    ];
-    let m = members(&value, &names, "the manifest")?;
-    if text(m, "schema")? != SCHEMA {
-        return Err("unknown manifest version".into());
-    }
-    if text(m, "product")? != PRODUCT {
-        return Err("the manifest is for another product".into());
-    }
-    let release = text(m, "version")?;
-    let commit = text(m, "commit")?;
-    let released_at = text(m, "released_at")?;
-    if !version(release) || !hex(commit, 40) || !instant(released_at) {
-        return Err("version, commit or released_at is not valid".into());
+    let Unique(v) = serde_json::from_slice(&raw).map_err(|_| "invalid or ambiguous manifest")?;
+    let m = members(
+        &v,
+        &["schema", "product", "version", "artifacts"],
+        "manifest",
+    )?;
+    let ver = text(m, "version")?;
+    if text(m, "schema")? != SCHEMA
+        || text(m, "product")? != PRODUCT
+        || !version(ver)
+        || ver.len() > 48
+        || ver.split('.').any(|p| p.len() > 1 && p.starts_with('0'))
+    {
+        return Err("unexpected schema, product or version".into());
     }
     let artifacts = m["artifacts"]
         .as_object()
         .filter(|a| !a.is_empty())
-        .ok_or("the manifest lists no artifact")?;
-    let installer = format!("openagentinbox-install-{release}.sh");
-    let mut digests = Vec::new();
+        .ok_or("missing artifacts")?;
+    let mut expected = std::collections::BTreeSet::from([
+        "MANIFEST.json".to_string(),
+        "MANIFEST.json.sig".to_string(),
+    ]);
     for (platform, entry) in artifacts {
         if !PLATFORMS.contains(&platform.as_str()) {
-            return Err(format!("unknown platform: {platform}"));
+            return Err("unsupported target".into());
         }
-        let a = members(entry, &["file", "sha256", "sig_file"], platform)?;
-        let sig_file = format!("{installer}.sig");
-        if text(a, "file")? != installer || text(a, "sig_file")? != sig_file {
-            return Err(format!(
-                "{platform} does not name {installer} and its signature"
-            ));
+        let entry = members(entry, &["file", "sha256"], "tarball")?;
+        let file = format!("{PRODUCT}-{ver}-{platform}.tar.gz");
+        let hash = text(entry, "sha256")?;
+        if text(entry, "file")? != file || !hex(hash, 64) || sha256(&dir.join(&file))? != hash {
+            return Err(format!("invalid artifact for {platform}"));
         }
-        let expected = text(a, "sha256")?;
-        if !hex(expected, 64) {
-            return Err(format!("{platform}: sha256 is not valid"));
-        }
-        // One installer serves every platform, so it has one digest, and `check` can show it.
-        if digests.first().is_some_and(|d| d != expected) {
-            return Err(format!(
-                "{platform}: a different SHA-256 for the same installer"
-            ));
-        }
-        digests.push(expected.to_string());
+        expected.insert(file);
     }
-    Ok(Release {
-        version: release.into(),
-        commit: commit.into(),
-        released_at: released_at.into(),
-        platforms: artifacts.keys().cloned().collect(),
-        digests,
-    })
+    for file in fs::read_dir(dir).map_err(|e| e.to_string())? {
+        let name = file
+            .map_err(|e| e.to_string())?
+            .file_name()
+            .into_string()
+            .map_err(|_| "invalid filename")?;
+        if !expected.remove(&name) {
+            return Err("unlisted artifact".into());
+        }
+    }
+    if !expected.is_empty() {
+        return Err("missing artifact".into());
+    }
+    Ok(
+        serde_json::json!({"product":PRODUCT,"version":ver,"verifiedArtifacts":artifacts,"activation":false}),
+    )
 }
-
 #[cfg(test)]
 mod tests {
-    use super::base64;
-
+    use super::*;
+    use ring::signature::{Ed25519KeyPair, KeyPair};
     #[test]
-    fn base64_takes_only_the_canonical_spelling() {
-        assert_eq!(base64("AA==").unwrap(), [0]);
-        assert_eq!(base64("AAA=").unwrap(), [0, 0]);
-        for other in ["AB==", "AAB=", "A===", "AA=A", "AA"] {
-            assert!(base64(other).is_err(), "{other}");
+    fn signed_bundle_rejects_tamper_and_extras() {
+        let d = std::env::temp_dir().join(format!("release-{}", std::process::id()));
+        fs::create_dir(&d).unwrap();
+        let pair = Ed25519KeyPair::from_seed_unchecked(&[42; 32]).unwrap();
+        let name = "openagentinbox-1.2.3-linux-amd64.tar.gz";
+        let file = d.join(name);
+        fs::write(&file, b"fixture").unwrap();
+        let raw=serde_json::to_vec(&serde_json::json!({"schema":SCHEMA,"product":PRODUCT,"version":"1.2.3","artifacts":{"linux-amd64":{"file":name,"sha256":sha256(&file).unwrap()}}})).unwrap();
+        fs::write(d.join("MANIFEST.json"), &raw).unwrap();
+        let sig = pair.sign(&raw);
+        let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut encoded = vec![];
+        for c in sig.as_ref().chunks(3) {
+            let n = (u32::from(c[0]) << 16)
+                | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
+                | u32::from(*c.get(2).unwrap_or(&0));
+            for i in 0..4 {
+                encoded.push(if i > c.len() {
+                    b'='
+                } else {
+                    alphabet[((n >> (18 - 6 * i)) & 63) as usize]
+                })
+            }
         }
+        fs::write(d.join("MANIFEST.json.sig"), encoded).unwrap();
+        let check = || inspect(&d, pair.public_key().as_ref());
+        check().unwrap();
+        assert!(inspect(&d, &[1; 32]).is_err());
+        fs::write(d.join("helper"), b"x").unwrap();
+        assert!(check().is_err());
+        fs::remove_file(d.join("helper")).unwrap();
+        fs::write(file, b"altered").unwrap();
+        assert!(check().is_err());
+        fs::remove_dir_all(d).unwrap();
     }
 }

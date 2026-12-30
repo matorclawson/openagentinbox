@@ -8,7 +8,7 @@ use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const HELP: &str = "notify status | start-now | available | focus DURATION | mute | digest DURATION | hook | hooks-config | run -- HARNESS ARGS... | listen codex|claude SESSION_UUID | listen -- WAKE_COMMAND ARGS... | serve [status | install [LABEL] | refresh | uninstall [LABEL]] | supervise [status] CONFIG";
+pub const HELP: &str = "notify status | start-now | available | focus DURATION | mute | digest DURATION | hook | hooks-config | run -- HARNESS ARGS... | listen codex|claude SESSION_UUID | listen -- WAKE_COMMAND ARGS... | serve [status] | supervise [status] CONFIG";
 
 fn now() -> i128 {
     SystemTime::now()
@@ -293,7 +293,7 @@ fn state_at<T>(path: &Path, f: impl FnOnce(&mut State) -> Result<T>) -> Result<T
             // A signal waits here until the new state is in place.
             let _held = COMMIT.lock().map_err(|_| "lock poisoned")?;
             let made = files::Temporary::write(
-                &files::parent(&path),
+                &crate::paths::writable(&files::parent(&path))?,
                 ".notify-",
                 s.encode().as_bytes(),
                 true,
@@ -405,14 +405,6 @@ fn plain(s: &str) -> bool {
 
 /// How a notice names the running client: a path, never a name looked up in PATH.
 fn client_command(exe: &Path, home: &str) -> String {
-    let mut exe = exe.to_path_buf();
-    let alias = files::parent(&exe).join("oai");
-    if let (Ok(a), Ok(b)) = (fs::metadata(&exe), fs::metadata(&alias)) {
-        use std::os::unix::fs::MetadataExt;
-        if a.dev() == b.dev() && a.ino() == b.ino() {
-            exe = alias;
-        }
-    }
     let exe = exe.to_string_lossy().into_owned();
     if let Some(rest) = exe.strip_prefix(&format!("{home}/")) {
         if !home.is_empty() && plain(rest) {
@@ -434,7 +426,7 @@ fn is_seat_profile(home: &Path, path: &Path, name: &str) -> bool {
         return false;
     };
     let used = dir.join("seats").join(&file);
-    let old = home.join(".config/openagentinbox/seats").join(&file);
+    let old = crate::paths::legacy_seat(home, &file);
     path == used
         || (path == old
             && std::fs::canonicalize(&old)
@@ -451,7 +443,7 @@ fn notice_text(path: &Path, p: &files::Profile, count: i64) -> String {
     let home = std::env::var("HOME").ok().filter(|h| !h.is_empty());
     let name = match std::env::current_exe() {
         Ok(exe) => client_command(&exe, home.as_deref().unwrap_or("")),
-        Err(_) => "openagentinbox-client".into(),
+        Err(_) => "openagentinbox".into(),
     };
     if let Some(home) = &home {
         if text::safe_name(&p.name) && is_seat_profile(Path::new(home), path, &p.name) {

@@ -163,6 +163,11 @@ fn item(c: &Connection, seat: &str, seq: i64, bodies: bool) -> rusqlite::Result<
             ))
         },
     )?;
+    let body = if bodies {
+        crate::blob::body(c, &id)?.unwrap_or(body)
+    } else {
+        body
+    };
     let rank = ordered(&record);
     let mut query = c.prepare(
         "SELECT d.seat,coalesce(d.delivered_at,0),coalesce(d.noticed_at,0),coalesce(d.answered_at,0),d.record_json,coalesce(r.opened,0),coalesce(r.replied,0),coalesce(r.state,'fyi'),coalesce(r.due,0) FROM deliveries d LEFT JOIN mail_receipts r ON r.id=?1 AND r.seat=d.seat WHERE d.seq=?2 AND (?3=?4 OR d.seat=?4) ORDER BY d.seat",

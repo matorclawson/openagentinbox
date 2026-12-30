@@ -1,0 +1,46 @@
+✔ mailbox identity survives rename, collision, credential handoff and restart (1138.048143ms)
+✔ setup, idempotent conversations, agent isolation, revocation and restart (1098.456678ms)
+﹣ OpenPassword 0.2.0 consent, exchange, browser binding and upstream logout (0.29229ms) # SKIP
+✔ self enrollment needs owner consent, survives retries and cannot seize a seat (316.707538ms)
+✔ 0.2.x upgrade preserves the owner, agent key, retry identity, pagination and recovery copy (280.944537ms)
+✔ MCP uses the enrolled identity, the HTTP mailbox and the same retry key (198.516512ms)
+✔ recipient detail records a first open, linked replies close the request atomically (203.703656ms)
+✔ performance diagnostics count successful operations and keep concurrent opens idempotent (138.824925ms)
+✔ a composed request shares one delivery ID and deadline across inboxes (196.157635ms)
+✔ a taken port is never mistaken for the daemon under test (414.77263ms)
+✔ a daemon that cannot be run is an ordinary failed start (65.042222ms)
+✔ a daemon that never answers and ignores the stop signal is killed (3533.549039ms)
+✔ full ordinary queue, one handshake for 76 agents, scoped wake and atomic review (1154.335443ms)
+✔ activity and listener evidence cover every listed mailbox beyond 512 (261.668021ms)
+✔ fuzzy search needs every character in order and ranks direct matches first (2.218332ms)
+✔ a seat that stopped checking in shows Offline, not its last mode (0.943211ms)
+✔ a snapshot is fetched again within 30 seconds, or sooner when something in it expires (0.855539ms)
+✔ names may be separated by commas, spaces or new lines (2.301917ms)
+✔ a repeated name counts once (0.255645ms)
+✔ names the server would refuse are reported, not sent (0.325711ms)
+✔ busy seat survives listener restart and receives one coalesced wake; hooks respect focus and mute (10504.335112ms)
+✔ paired host reconciles a mixed 73-seat roster using direct owner authority (1628.551071ms)
+✔ owner-issued code pairs exactly one CLI and revocation removes its outstanding tickets (597.10208ms)
+✔ reviewed list revokes 50 old credentials together and preserves history and replacements (1224.029106ms)
+✔ ROUTES.md is what the route registrations say, and names files that exist (17.616275ms)
+✔ every page the console links to or tests for is a listed one (11.092499ms)
+✔ earlier links become permalinks and keep what else they carried (1.820452ms)
+✔ the build writes each page, also from a checkout whose path has a space (175.623369ms)
+✔ module identities normalize root without changing sibling or path case (2.402899ms)
+✔ loader queries reject raw roots and nested escapes without rejecting subsequent loader paths (1.519609ms)
+✔ webpack hook assigns path-independent IDs and rejects unknown and duplicate IDs (2.196017ms)
+✔ a server without an updater is told apart from one that is restarting (1.820572ms)
+✔ an offer and a failed check are read (0.362136ms)
+✔ an upgrade ends on the updater's outcome, not on the version that is answering (0.493974ms)
+✔ a request made elsewhere is followed by the version the updater runs (0.283277ms)
+✔ a commit and a date are shown only when they are ones (18.279244ms)
+✔ the upgrade history is read, and an entry that says too little is left out (0.360092ms)
+✔ a checksum and a notes link are shown only when they are ones (0.336096ms)
+ℹ tests 38
+ℹ suites 0
+ℹ pass 37
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 1
+ℹ todo 0
+ℹ duration_ms 10880.235558

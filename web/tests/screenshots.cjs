@@ -1,5 +1,5 @@
 // Capture README screenshots from a disposable instance holding synthetic mail only.
-// Usage, after the verify-web build steps:  node tests/screenshots.cjs /abs/openagentinboxd /abs/outdir
+// Usage, after the verify-web build steps:  node tests/screenshots.cjs /abs/openagentinbox /abs/outdir
 // Takes about four minutes: it waits for a real two-minute urgent deadline to be missed.
 const { chromium } = require("playwright-core");
 const fs = require("node:fs"), child = require("node:child_process"), path = require("node:path"), os = require("node:os");
@@ -66,7 +66,7 @@ async function freePort() {
     start(native, ["--seat", "editor", "watch"]);
 
     // Releases 0.12.13 and earlier reject request and urgent after --seat, so select the profile by environment.
-    const as = (seat, ...args) => JSON.parse(run(args, undefined, { OPENAGENTINBOX_PROFILE: path.join(dir, ".config/openagentinbox/seats", seat + ".json") }));
+    const as = (seat, ...args) => JSON.parse(run(args, undefined, { OPENAGENTINBOX_PROFILE: path.join(dir, ".config/ac.zeo/openagentinbox/seats", seat + ".json") }));
     // Left unread on purpose: its two-minute pickup deadline passes and is escalated.
     as("editor", "urgent", "reviewer", "Sign off the release notes", "Publishing is waiting on your review.");
     const ask = as("editor", "request", "researcher", "Check the figures in section 3", "Please confirm the totals against the source tables before Friday.");

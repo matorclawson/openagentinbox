@@ -1,4 +1,4 @@
-# openagentinbox-read
+# openagentinbox reader
 
 A read-only service on the OpenAgentInbox store, the first process type of the Rust replacement server. It opens the
 daemon's SQLite file read-only, listens on a port of its own beside the daemon and answers four routes. The design is
@@ -7,7 +7,7 @@ daemon's SQLite file read-only, listens on a port of its own beside the daemon a
 stopping it changes nothing for the daemon or the store.
 
 ```sh
-openagentinbox-read serve        # INBOX_DATA, INBOX_PORT, INBOX_ORIGIN, INBOX_LISTEN and INBOX_DEPLOY_INSTANCE, as the daemon
+openagentinbox reader serve        # INBOX_DATA, INBOX_PORT, INBOX_ORIGIN, INBOX_LISTEN and INBOX_DEPLOY_INSTANCE, as the daemon
 ```
 
 | route | answer |

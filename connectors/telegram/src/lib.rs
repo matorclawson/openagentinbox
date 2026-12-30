@@ -272,3 +272,5 @@ fn exceeds_update_depth(value: &Value, depth: usize) -> bool {
 fn raw_payload(value: &Value) -> Option<Box<RawValue>> {
     RawValue::from_string(unicode::raw_json(value)?).ok()
 }
+
+pub mod frames;

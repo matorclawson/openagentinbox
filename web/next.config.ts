@@ -3,6 +3,7 @@ import { stableModuleIds } from "./stable-module-ids.mjs";
 
 const config: NextConfig = {
   output: "export",
+  typescript: { ignoreBuildErrors: process.env.INBOX_PRECHECKED === "1" },
   poweredByHeader: false,
   devIndicators: false,
   experimental: { cpus: 2 },

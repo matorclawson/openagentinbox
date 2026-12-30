@@ -1,0 +1,45 @@
+{
+ "about": "notify serve: status fails when nothing runs; refresh with no service installed does nothing; install and uninstall refuse a bad label, a definition that is not there and one they did not write. None of it asks the server.",
+ "platform": "linux",
+ "steps": [
+  {
+   "run": ["notify", "serve", "status"],
+   "exit": 1
+  },
+  {
+   "run": ["notify", "serve", "refresh"],
+   "stdout": ""
+  },
+  {
+   "run": ["notify", "serve", "install", "a label"],
+   "exit": 1
+  },
+  {
+   "run": ["notify", "serve", "uninstall", "../elsewhere"],
+   "exit": 1
+  },
+  {
+   "run": ["notify", "serve", "uninstall", "missing"],
+   "exit": 1
+  },
+  {
+   "write": ".config/systemd/user/foreign.service",
+   "text": "[Unit]\nDescription=Something else\n",
+   "mode": "0600"
+  },
+  {
+   "keep": [".config/systemd/user/foreign.service"]
+  },
+  {
+   "run": ["notify", "serve", "install", "foreign"],
+   "exit": 1
+  },
+  {
+   "run": ["notify", "serve", "uninstall", "foreign"],
+   "exit": 1
+  },
+  {
+   "kept": [".config/systemd/user/foreign.service"]
+  }
+ ]
+}

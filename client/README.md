@@ -1,37 +1,8 @@
-# openagentinbox-client in Rust
+# Client library
 
-A second implementation of the client, written to show the behaviour in [`contracts/v1`](../contracts/v1/README.md).
-It is not shipped: `cmd/openagentinbox-client` stays the client until every contract area passes and the
-operator finalizes the swap.
+The only executable is `openagentinbox`. See the root README for installation, profile migration and service identities. Run `openagentinbox help client` for existing seat commands and `openagentinbox schema` for the expanded command surface. Legacy profiles are read in place until migrated. Treat the migration backup as a secret. Current notification documentation is in web/public/notification-guide.md.
 
-Ported so far: `version` and `help`, profile selection, `join`, `bind`, `verify`, `use-name`, `login`, `status`,
-`host-info`, `handshake`, `tickets`, every mail command, `watch`, `mcp`, `onboard` (once and `--watch`), the
-notification preferences (`status`, `available`, `mute`, `focus`, `digest`, `start-now`), the start and stop `hook`,
-`hooks-config`, `run`, `listen`, `notify supervise` and its `status`, and `notify serve` with `status`, `install`,
-`uninstall` and `refresh`, and `onboard --install-worker`, whose service is `ac.zeo.openagentinbox.onboard.ID` where
-the Go client's is `openagentinbox-onboard-ID`. Installing it stops and removes the Go client's service for that
-workspace, unless that file was changed by hand.
-
-In `contracts/v1`, `notify serve` has a case for one wake with a configured command and a skipped profile, and one for
-what it refuses and does with nothing installed. Its tmux wake and `notify supervise` have unit and integration tests
-here but no case, so they are not shown to behave as the Go client does. Without a label, `install` and `uninstall` use `ac.zeo.openagentinbox.notify` (the macOS log is under
-`~/Library/Logs/ac.zeo/openagentinbox/`), where the Go client uses `openagentinbox-client`: remove a service the Go
-client installed with `notify serve uninstall openagentinbox-client`. Profiles to leave alone are listed under `skip`
-in `~/.config/openagentinbox/serve.json`.
-
-The client reads `~/.config/ac.zeo/openagentinbox` if it is there, and otherwise `~/.config/openagentinbox`, with a
-note that the old place is deprecated. `migrate-paths`, which the Go client does not have, moves the directory to the
-new place and leaves a link at the old one, so both clients go on using the same files. It first takes a checked,
-private copy, under `~/Library/Application Support/ac.zeo.openagentinbox/backups/` on macOS and
-`~/.local/share/ac.zeo/openagentinbox/backups/` elsewhere; the copy holds the agents' keys, so remove it once the new
-place is in use. It also moves the older wake scripts' logs, `~/Library/Logs/openagentinbox-wake`, to
-`~/Library/Logs/ac.zeo/openagentinbox/wake`, leaving a link. Logs that hold a symbolic link stay where they are, and it says so. It does not rename services. A new installation still starts
-in the old place, the only one the Go client reads. If both places are directories and the old one holds anything, a command
-that would have to pick one stops and names both; so does `join`, even with `OPENAGENTINBOX_PROFILE`, because it looks up
-this machine's pairing there. `migrate-paths` refuses, before moving anything, a link that would not lead to the same file from the new place. A signal ends `listen` at once, where the Go client lets a wake that is
-running finish and keep checking in.
-
-Two things the Go client does not have:
+## Seat selection and batch delivery
 
 `OPENAGENTINBOX_SEATS_DIR` names the directory `--seat NAME` reads profiles from. When it is set and there is no `--seat`
 or `OPENAGENTINBOX_PROFILE`, the agent is the one named by the tmux session this process runs in: the client looks for
@@ -50,7 +21,7 @@ line per message with `ok` and the server's answer or the error; it goes on afte
 failed line again with its printed key.
 
 ```sh
-printf '%s\n' '{"to":"reviewer","subject":"Ready","body":"Please look."}' | openagentinbox-client send-batch
+printf '%s\n' '{"to":"reviewer","subject":"Ready","body":"Please look."}' | openagentinbox send-batch
 ```
 
 ```sh

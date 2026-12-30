@@ -1,6 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.17.0-alpha.8 (source candidate)
+
+- Consolidate the Rust engine, reader, client and connectors under openagentinbox with the original TypeScript console.
+- Persist delivery and receipt events in Dostoevsky. Keep transactional state in SQLite pending full migration.
+- Add scoped leases, indexed triage, search continuation, verified backup objects and draft conflict handling.
+- Retire direct installers and host mutation. Production activation is blocked. See RUN.md.
+
+## Previous development history
+
+
+### Earlier unreleased work
 
 ### Added
 - The Rust client's `onboard --install-worker` installs the onboarding watcher as `ac.zeo.openagentinbox.onboard.ID`, and removes the Go client's `openagentinbox-onboard-ID` service for that workspace. A service file changed by hand is left in place. If the new service does not start, the earlier one is put back as it was.
