@@ -55,12 +55,6 @@ fn busy(foot: &str) -> Option<&'static str> {
     )
 }
 
-pub fn working(foot: &str) -> bool {
-    let tail = last_two(foot);
-    find_any(foot, &["esc to interrupt", "Working ("]).is_some()
-        || tail.contains("esc to cancel") && !tail.contains("Navigate")
-}
-
 /// The end of a foot, where agy keeps its status line and a menu's keys.
 fn last_two(foot: &str) -> &str {
     match foot.rmatch_indices('\n').nth(1) {
@@ -424,81 +418,46 @@ pub enum After {
 }
 
 pub fn after_enter(lines: &[PaneLine], line: &str) -> After {
-    if working(&foot(lines)) {
-        return After::Taken;
-    }
+    // A notice still in the input was not taken, whatever else the screen says: a turn that began
+    // for another reason shows the same marker.
     if input(lines, line) == Input::OurNotice {
         return match refused(lines) {
             Some(_) => After::NotSubmitted("typed, then the screen refused"),
             None => After::StillWaiting,
         };
     }
-    // A notice still on the prompt line with more around it is theirs to send; otherwise it was taken.
+    // A notice still on the prompt line with more around it is theirs to send.
     if holds_notice(lines) {
-        After::NotSubmitted("text added after the notice")
-    } else {
-        After::Taken
+        return After::NotSubmitted("text added after the notice");
     }
+    After::Taken
 }
 
-/// Where the cursor is and how wide the pane is.
+/// Where the cursor is.
 #[derive(Clone, Copy)]
-struct Geometry {
+struct Cursor {
     column: usize,
     row: usize,
-    width: usize,
 }
 
 fn columns(s: &str) -> usize {
     s.chars().count()
 }
 
-/// Whether the box holds this notice and not one character more or less. Capture trims the end of
-/// every row, so whitespace a person adds after the notice shows only as the cursor sitting past the
-/// last character: a box whose cursor is anywhere else is not ours to erase. A row break is trusted
-/// only where the row is as wide as the pane lets it be. `from` is the pane row of `lines[0]`.
-fn only_notice(from: usize, lines: &[PaneLine], notice: &str, cursor: Geometry) -> bool {
-    let (Some(first), Some(rows)) = (prompt_row(lines), editor(lines)) else {
+/// Whether the box holds this notice and not one character more or less. Only a box of one row can
+/// be told: a harness draws its own wrapping, so a second row may as well be a line break someone
+/// typed. Capture trims the end of the row, so whitespace added after the notice shows only as the
+/// cursor sitting past the last character. `from` is the pane row of `lines[0]`.
+fn only_notice(from: usize, lines: &[PaneLine], notice: &str, cursor: Cursor) -> bool {
+    let (Some(first), Some([row])) = (prompt_row(lines), editor(lines)) else {
         return false;
     };
-    let mut rest = notice;
-    for (i, row) in rows.iter().enumerate() {
-        let text = if i == 0 {
-            match prompt_text(&row.solid).or_else(|| agy_text(&row.solid)) {
-                Some(t) => t,
-                None => return false,
-            }
-        } else {
-            // The indent of a continuation row is the harness's own.
-            row.solid.trim_start_matches(' ')
-        };
-        let part = text.trim_end_matches(char::is_whitespace);
-        let Some(after) = rest.strip_prefix(part).filter(|_| !part.is_empty()) else {
-            return false;
-        };
-        rest = after;
-        let width = columns(row.text.trim_end_matches(char::is_whitespace));
-        if i == rows.len() - 1 {
-            // The notice ends here, and the cursor sits right after it, on this row and not just in
-            // the same column of an earlier one.
-            return rest.is_empty() && cursor.row == from + first + i && cursor.column == width;
-        }
-        // A break inside the notice swallows at most one space, and only where the next word or
-        // character no longer fits on this row.
-        if let Some(next) = rest.strip_prefix(' ') {
-            rest = next;
-            let word = next.split(' ').next().unwrap_or("");
-            if width + 1 + columns(word) <= cursor.width {
-                return false;
-            }
-        } else if width < cursor.width {
-            return false;
-        }
-        if rest.is_empty() {
-            return false;
-        }
-    }
-    false
+    let Some(text) = prompt_text(&row.solid).or_else(|| agy_text(&row.solid)) else {
+        return false;
+    };
+    text.trim_end_matches(char::is_whitespace) == notice
+        && cursor.row == from + first
+        && cursor.column == columns(row.text.trim_end_matches(char::is_whitespace))
 }
 
 // ---- The wake: tmux commands, and the order in which the decisions above are used. ----
@@ -605,20 +564,20 @@ impl Tmux {
         ])?))
     }
 
-    /// The cursor's place and the pane's width, if tmux answers in a form that can be trusted.
-    fn cursor(&self, pane: &str) -> Option<Geometry> {
+    /// The cursor's place, if tmux answers in a form that can be trusted.
+    fn cursor(&self, pane: &str) -> Option<Cursor> {
         let out = self
             .run(&[
                 "display-message",
                 "-p",
                 "-t",
                 pane,
-                "#{cursor_x} #{cursor_y} #{pane_width}",
+                "#{cursor_x} #{cursor_y}",
             ])
             .ok()?;
         let mut fields = out.split_whitespace().map(|f| f.parse::<usize>().ok());
-        let (column, row, width) = (fields.next()??, fields.next()??, fields.next()??);
-        (fields.next().is_none() && width > 0).then_some(Geometry { column, row, width })
+        let (column, row) = (fields.next()??, fields.next()??);
+        fields.next().is_none().then_some(Cursor { column, row })
     }
 
     /// Takes back a notice that this wake typed and could not submit, pressing no key unless the box
@@ -640,7 +599,7 @@ impl Tmux {
         if !exact {
             return input(&lines, notice) != Input::Empty;
         }
-        // Backspaces rather than C-u, which leaves all but one row of a wrapped line.
+        // Backspaces rather than C-u, which clears only what is before the cursor on its line.
         let count = columns(notice).to_string();
         if self
             .run(&["send-keys", "-t", pane, "-N", &count, "BSpace"])
@@ -871,7 +830,6 @@ mod tests {
         );
         let running = agy("Running command...", "> ", "esc to cancel    auto · medium");
         assert_eq!(refused(&running), Some(("busy", "esc to cancel")));
-        assert!(working(&foot(&running)));
         // Enter is pressed on the notice whatever the status line says, unless it says busy.
         assert!(may_press(
             &agy("output", "> [mail] 1 new: x", "auto"),
@@ -976,7 +934,6 @@ mod tests {
         assert_eq!(refused(&blocked), Some(("blocked", "Please run /login")));
         let busy = lines("x\n✻ Working (3s · esc to interrupt)\n");
         assert_eq!(refused(&busy), Some(("busy", "Working (")));
-        assert!(working(&foot(&busy)));
         assert_eq!(refused(&lines(&claude("❯ "))), None);
         // Only the last six lines with anything in them count.
         let old = format!("Please run /login\n{}", "line\n".repeat(7));
@@ -1176,7 +1133,7 @@ case $1 in
 list-sessions) cat "$dir/sessions" 2>/dev/null || exit 1 ;;
 display-message)
 	case $5 in
-	*cursor_x*) if [ -e "$dir/cursor" ]; then cat "$dir/cursor"; else echo "$(cat "$dir/cursorx" 2>/dev/null || echo 0) $(awk '/^(❯|›)/{r=NR-1} END{print r+0}' "$dir/screen") 80"; fi ;;
+	*cursor_x*) if [ -e "$dir/cursor" ]; then cat "$dir/cursor"; else echo "$(cat "$dir/cursorx" 2>/dev/null || echo 0) $(awk '/^(❯|›)/{r=NR-1} END{print r+0}' "$dir/screen")"; fi ;;
 	*) echo %0 ;;
 	esac ;;
 capture-pane) cat "$dir/screen" ;;
@@ -1191,6 +1148,7 @@ send-keys)
 		if [ -e "$dir/then" ]; then sed "s|NOTICE|$6|" "$dir/then" > "$dir/screen"; fi
 	else
 		echo "$4" >> "$dir/pressed"
+		if [ -e "$dir/after" ]; then cp "$dir/after" "$dir/screen"; fi
 		if [ -e "$dir/takes" ]; then printf 'esc to interrupt\n❯ \n' > "$dir/screen"; fi
 	fi ;;
 esac
@@ -1266,7 +1224,6 @@ esac
     fn a_notice_typed_and_not_taken_is_erased_only_when_the_box_holds_exactly_it() {
         let notice = "[mail] 1 new: client inbox";
         let at = |s: &str| boxed("NOTICE").replace("NOTICE", s);
-        let wrapped = boxed("[mail] 1 new: cli\n  ent inbox");
         let left = ", notice may be left at the prompt";
         let changed = "the screen changed before Enter";
         let taken = "typed and not taken";
@@ -1281,26 +1238,20 @@ esac
                 false,
                 1,
             ),
+            // A wrapped row cannot be told from a line break someone typed.
             (
-                "wrapped",
-                Some(wrapped.clone()),
-                Some("11 3 19"),
-                taken,
-                false,
-                1,
-            ),
-            (
-                "cursor on an earlier row",
-                Some(wrapped),
-                Some("11 2 19"),
+                "more than one row",
+                Some(boxed("[mail] 1 new: cli\n  ent inbox")),
+                Some("11 3"),
                 taken,
                 true,
                 0,
             ),
+            ("cursor on another row", None, Some("28 0"), taken, true, 0),
             (
                 "a space after it",
                 Some(at("NOTICE ")),
-                Some("29 2 80"),
+                Some("29 2"),
                 taken,
                 true,
                 0,
@@ -1383,6 +1334,32 @@ esac
             );
             std::fs::remove_dir_all(dir).unwrap();
         }
+    }
+
+    #[test]
+    fn a_busy_marker_does_not_count_as_delivery_while_the_notice_is_in_the_box() {
+        let notice = "[mail] 1 new: client inbox";
+        let busy = |s: &str| screen(&format!("esc to interrupt\n{}", boxed(s)));
+        let refused = After::NotSubmitted("typed, then the screen refused");
+        let added = After::NotSubmitted("text added after the notice");
+        assert_eq!(after_enter(&busy(notice), notice), refused);
+        assert_eq!(
+            after_enter(&busy(&format!("{notice} and mine")), notice),
+            added
+        );
+        assert_eq!(after_enter(&busy(""), notice), After::Taken);
+
+        // The marker first appears after Enter.
+        let (pane, dir) = fake_pane("busy-after-enter", &boxed(""));
+        let after = format!("esc to interrupt\n{}", boxed(notice));
+        std::fs::write(dir.join("after"), after).unwrap();
+        let (detail, outcome) = pane.wake("one", "1 new: client inbox", &quick(), None);
+        assert_eq!(
+            (detail.as_str(), reason(&outcome)),
+            ("typed, then the screen refused", Some("not-submitted"))
+        );
+        assert_eq!(file_lines(dir.join("erased")).len(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
