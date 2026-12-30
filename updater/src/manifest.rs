@@ -215,11 +215,20 @@ impl<'de> Visitor<'de> for UniqueVisitor {
 pub fn verify_release(dir: &Path) -> Result<Value> {
     use std::os::unix::fs::MetadataExt;
     let trust = Path::new("/etc/ac.zeo/trust/release-trust.pub");
-    let m = fs::symlink_metadata(trust).map_err(|_| "release trust key unavailable")?;
-    if !m.is_file() || m.uid() != 0 || m.mode() & 0o022 != 0 {
+    // Check and read one descriptor, so the checked file is the one that supplies the key.
+    let file = open(trust).map_err(|_| "release trust key unavailable")?;
+    let m = file.metadata().map_err(|_| "release trust key unavailable")?;
+    if m.uid() != 0 || m.mode() & 0o022 != 0 {
         return Err("unsafe trust key ownership or permissions".into());
     }
-    inspect(dir, &public_key(&read_text(trust)?)?)
+    let mut key = String::new();
+    file.take(SIGNATURE_LIMIT + 1)
+        .read_to_string(&mut key)
+        .map_err(|_| "release trust key unavailable")?;
+    if key.len() as u64 > SIGNATURE_LIMIT {
+        return Err("release trust key too large".into());
+    }
+    inspect(dir, &public_key(&key)?)
 }
 fn inspect(dir: &Path, key: &[u8]) -> Result<Value> {
     let raw = read(&dir.join("MANIFEST.json"), MANIFEST_LIMIT)?;
