@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useRef,useState,type MouseEvent} from "react";
 import {MailSetup} from "./mail-setup";
 import {settingsSections} from "./routes";
-import {follow as followed,parse,releaseDate,shortCommit,updater,upgrade,type Updater} from "./updates";
+import {follow as followed,notesLink,parse,releaseDate,shortCommit,updater,upgrade,type Updater} from "./updates";
 import {Monitor,Sun,Moon,Server} from "lucide-react";
 
 const choices=[["system","System",Monitor],["light","Light",Sun],["dark","Dark",Moon]] as const;
@@ -117,6 +117,8 @@ function Updates(){
       {shortCommit(about.commit) && <div><span>Commit</span><output>{shortCommit(about.commit)}</output></div>}
       {releaseDate(about.releasedAt) && <div><span>Released</span><output>{releaseDate(about.releasedAt)}</output></div>}
       {offer && <div><span>Latest release</span><output>{offer.latest}{releaseDate(offer.releasedAt) && " · "+releaseDate(offer.releasedAt)}</output></div>}
+      {offer?.sha256 && <div className="checksum"><span>Installer SHA-256</span><output>{offer.sha256}</output></div>}
+      {offer && notesLink(offer.latest) && <p><a href={notesLink(offer.latest)} target="_blank" rel="noopener noreferrer">Release notes for {offer.latest}</a></p>}
       {state?.kind==="absent" && <p>Upgrading from here is not set up on this server.</p>}
       <div role="status">
         {progress?.step==="working" ? <p>{state?.kind==="unreachable" || !version ? "Restarting. Reconnecting…" : target ? "Upgrading to "+target+"…" : "An upgrade is in progress…"}</p>

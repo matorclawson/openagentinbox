@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added
+- Settings → Updates shows the offered release's installer SHA-256, as the signed manifest gives it, and links to its release notes.
+
 ### Changed
 - The updater looks for the release public key at `/etc/ac.zeo/trust/release-trust.pub`, then `/etc/ac.zeo/apps/ac.zeo.openagentinbox/release-trust.pub`, then the older `/etc/openagentinbox/release-trust.pub`. 0.16.0 reads only the last, as a regular file. A 0.16.0 host needs the key there to upgrade.
 
