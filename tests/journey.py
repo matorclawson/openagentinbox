@@ -73,6 +73,8 @@ def browser():
     page.screenshot(path=str(Path(shots)/(name+".png")))
   page.set_viewport_size({'width':1340,'height':880})
   page.locator(".post-row").filter(has_text="Review the release notes").wait_for()
+  # The sidebar button that opened the list keeps focus; the list keys must still work from it.
+  button("Inbox").focus()
   page.keyboard.press("j")
   assert page.locator(".post-row:focus").count()==1
   page.keyboard.press("j")

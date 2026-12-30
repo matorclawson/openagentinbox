@@ -6,6 +6,7 @@
 - Persist delivery and receipt events in Dostoevsky. Keep transactional state in SQLite pending full migration.
 - Add scoped leases, indexed triage, search continuation, verified backup objects and draft conflict handling.
 - Retire direct installers and host mutation. Production activation is blocked. See RUN.md.
+- Fix `j` and `k` doing nothing while a sidebar button, such as Inbox or Sent, holds focus.
 
 ## Previous development history
 

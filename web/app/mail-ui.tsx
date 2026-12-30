@@ -96,7 +96,7 @@ export function MailList({rows,box,sent,inThread,query,now,follow}:{query:string
   useEffect(()=>{
     function move(e:KeyboardEvent){
       if(!["j","k"].includes(e.key) || e.defaultPrevented || e.isComposing || e.metaKey || e.altKey || e.ctrlKey || e.shiftKey || document.querySelector("dialog[open]")) return;
-      if(e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.closest("textarea,input,select,aside,[role=menu]")))return;
+      if(e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.closest("textarea,input,select,[role=menu]")))return;
       const links=Array.from(document.querySelectorAll<HTMLAnchorElement>(".post-list a.post-row"));
       if(!links.length)return;
       const index=links.findIndex(link=>link===document.activeElement);
