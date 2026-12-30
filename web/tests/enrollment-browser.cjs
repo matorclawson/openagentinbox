@@ -29,7 +29,7 @@ async function freePort() {
   const daemon = process.argv[2];
   if (!daemon || !path.isAbsolute(daemon)) throw Error("Supply the absolute path of the built fixture daemon");
   const arch = process.arch === "x64" ? "amd64" : process.arch;
-  const native = path.resolve(__dirname, "../../dist/ui/clients", process.platform + "-" + arch);
+  const native = daemon;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "oai-enroll-"));
   const env = { HOME: dir, TMPDIR: dir, PATH: "/usr/bin:/bin" };
   const data = path.join(dir, "data");
