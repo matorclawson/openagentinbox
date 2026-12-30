@@ -20,6 +20,18 @@ The stress driver now uses the same histogram algorithm. Use the same driver for
 
 Dostoevsky's journal PublishBatch can persist a prefix on an unsuccessful batch. OpenAgentInbox requires messages, deliveries, idempotency records, linked replies and deadlines to share a database transaction. SQLite provides that transaction. The new journal backup, retention, recovery and dynamic-topic features apply to deployments of the Dostoevsky journal. OpenAgentInbox continues to back up its authoritative SQLite database. Approximations are used only for telemetry.
 
+## Moving to the Rust library
+
+The Rust port is to use the Rust `dostoevsky` crate from the same repository, in place of the Go module. The crate is not on crates.io. A release of OpenAgentInbox takes it at the qualified `v0.6.0`; `v0.6.0-alpha.2` is for development and staging only.
+
+| Used today | In the Rust crate | What changes |
+| --- | --- | --- |
+| Keyed notifications | `notify::{Notifications, Subscription}` | A subscription is not a channel: it has `fired()` and `wait(timeout)`, and dropping it releases it. Code that selects on channels has to be reshaped. |
+| Batch reader types | `batch::{BatchReader, Limits, Page}`, with `Record` and `Partition` in `node` | Not yet compiled against this application. |
+| Sketches | `sketch::latency::LatencyHistogram`, `sketch::hll::HyperLogLog` | `observe` takes nanoseconds as `i64`. A `HyperLogLog` of precision 10 has the same bytes as in Go. |
+
+The crate is for Unix only and needs Rust 1.89 or newer. No journal is opened, so the storage boundary above does not change. The Go daemon stays on `v0.4.0` until the Rust server replaces it.
+
 ## Verify
 
 Run go test ./... and go vet ./... in the project root. Run the web tests with the new daemon and client assets. The release includes comparable JSONL measurements from 76 disposable inboxes with 10,000 historical messages each run. Use the stress driver's requests scenario for deadline workflows and burst for simultaneous arrivals. Production ARM64 disk latency and long-duration memory behavior need measurement on the target VPS.
