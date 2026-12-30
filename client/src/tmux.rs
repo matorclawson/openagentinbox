@@ -622,7 +622,8 @@ impl Tmux {
     }
 
     /// Takes back a notice that this wake typed and could not submit, pressing no key unless the box
-    /// holds exactly that notice. Returns whether the notice may still be there. A person typing
+    /// holds exactly that notice. Returns whether the notice may still be there: it may, unless a
+    /// recognized box is seen empty. A person typing
     /// between the look and the keys can lose as many characters as are erased: tmux cannot do both
     /// at once.
     fn erase(&self, pane: &str, notice: &str, pause: Duration) -> bool {
@@ -637,7 +638,7 @@ impl Tmux {
                 .cursor(pane)
                 .is_some_and(|c| only_notice(from, &lines, notice, c));
         if !exact {
-            return input(&lines, notice) == Input::OurNotice;
+            return input(&lines, notice) != Input::Empty;
         }
         // Backspaces rather than C-u, which leaves all but one row of a wrapped line.
         let count = columns(notice).to_string();
@@ -668,7 +669,7 @@ impl Tmux {
         let (mut detail, outcome) = self.attempt(session, notice, timing, abort, &mut typed);
         if let (Err(_), Some(pane)) = (&outcome, typed) {
             if self.erase(&pane, &notice_line(notice), timing.type_pause) {
-                detail.push_str(", notice left at the prompt");
+                detail.push_str(", notice may be left at the prompt");
             }
         }
         (detail, outcome)
@@ -1266,7 +1267,7 @@ esac
         let notice = "[mail] 1 new: client inbox";
         let at = |s: &str| boxed("NOTICE").replace("NOTICE", s);
         let wrapped = boxed("[mail] 1 new: cli\n  ent inbox");
-        let left = ", notice left at the prompt";
+        let left = ", notice may be left at the prompt";
         let changed = "the screen changed before Enter";
         let taken = "typed and not taken";
         // name, screen after typing, cursor, detail, whether it is left, erases
@@ -1309,7 +1310,7 @@ esac
                 Some(at("NOTICE and mine")),
                 None,
                 changed,
-                false,
+                true,
                 0,
             ),
             (
@@ -1345,11 +1346,19 @@ esac
                 0,
             ),
             (
+                "an unrecognized screen",
+                Some("output\n".into()),
+                None,
+                changed,
+                true,
+                0,
+            ),
+            (
                 "a question instead",
                 Some("Do you want to proceed?\n❯ 1. Yes\n".into()),
                 None,
                 changed,
-                false,
+                true,
                 0,
             ),
         ] {
@@ -1381,7 +1390,10 @@ esac
         let (pane, dir) = fake_pane("stuck", &boxed(""));
         std::fs::write(dir.join("stuck"), "").unwrap();
         let (detail, _) = pane.wake("one", "1 new: client inbox", &quick(), None);
-        assert_eq!(detail, "typed and not taken, notice left at the prompt");
+        assert_eq!(
+            detail,
+            "typed and not taken, notice may be left at the prompt"
+        );
         std::fs::remove_dir_all(dir).unwrap();
 
         let (pane, dir) = fake_pane("aborted", &boxed(""));
