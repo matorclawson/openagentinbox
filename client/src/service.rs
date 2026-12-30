@@ -170,7 +170,8 @@ struct State {
 
 /// What this host's service manager does with one user service.
 trait Manager {
-    fn state(&self, id: &str) -> Result<State>;
+    /// Fails when the service manager gives no clear answer.
+    fn state(&mut self, id: &str) -> Result<State>;
     fn start(&mut self, id: &str, path: &Path) -> Result<()>;
     /// Stops the service and takes it out of the login set.
     fn stop(&mut self, id: &str) -> Result<()>;
@@ -180,31 +181,73 @@ trait Manager {
 
 struct Host(Platform);
 
+/// `launchctl print` exits with this when no service has the name.
+const NO_SUCH_SERVICE: i32 = 113;
+
+/// Whether launchd has the job loaded, from the exit code of `launchctl print`.
+fn launchd_loaded(code: Option<i32>) -> Result<bool> {
+    match code {
+        Some(0) => Ok(true),
+        Some(NO_SUCH_SERVICE) => Ok(false),
+        _ => Err("launchctl print did not say whether the service is loaded".into()),
+    }
+}
+
+fn loaded(id: &str) -> Result<bool> {
+    let status = Command::new("launchctl")
+        .args(["print", &format!("{}/{id}", domain())])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    launchd_loaded(status.code())
+}
+
+/// The state that `systemctl show` reports. A state that restoring could not bring back is refused.
+fn systemd_state(answered: bool, output: &str) -> Result<State> {
+    let value = |key: &str| {
+        output
+            .lines()
+            .find_map(|line| line.strip_prefix(key)?.strip_prefix('='))
+            .filter(|_| answered)
+    };
+    // A watcher waiting to be restarted is `activating`, and counts as running.
+    let running = match value("ActiveState") {
+        Some("active" | "activating" | "reloading") => true,
+        Some("inactive" | "failed") => false,
+        other => return Err(unclear("ActiveState", other)),
+    };
+    let enabled = match value("UnitFileState") {
+        Some("enabled") => true,
+        Some("disabled") => false,
+        other => return Err(unclear("UnitFileState", other)),
+    };
+    Ok(State { running, enabled })
+}
+
+fn unclear(key: &str, value: Option<&str>) -> Box<dyn std::error::Error + Send + Sync> {
+    match value {
+        Some(value) => {
+            format!("the service is in a state this command cannot restore: {key}={value}")
+        }
+        None => format!("systemctl show did not report {key}"),
+    }
+    .into()
+}
+
 impl Manager for Host {
-    fn state(&self, id: &str) -> Result<State> {
+    fn state(&mut self, id: &str) -> Result<State> {
         if self.0 == Platform::Darwin {
             // A loaded agent is what launchd runs, now and at the next login.
-            let loaded = quiet(&["print", &format!("{}/{id}", domain())]);
+            let loaded = loaded(id)?;
             return Ok(State {
                 running: loaded,
                 enabled: loaded,
             });
         }
-        let ask = |args: &[&str]| -> Result<String> {
-            let out = Command::new("systemctl")
-                .arg("--user")
-                .args(args)
-                .output()?;
-            Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
-        };
-        // A watcher waiting to be restarted is `activating`, and counts as running.
-        Ok(State {
-            running: matches!(
-                ask(&["show", "--property=ActiveState", "--value", id])?.as_str(),
-                "active" | "activating" | "reloading"
-            ),
-            enabled: ask(&["is-enabled", id])? == "enabled",
-        })
+        let out = Command::new("systemctl")
+            .args(["--user", "show", "--property=ActiveState,UnitFileState", id])
+            .output()?;
+        systemd_state(out.status.success(), &String::from_utf8_lossy(&out.stdout))
     }
 
     fn start(&mut self, id: &str, path: &Path) -> Result<()> {
@@ -215,9 +258,8 @@ impl Manager for Host {
         if self.0 == Platform::Linux {
             return run("systemctl", &["--user", "disable", "--now", id]);
         }
-        let job = format!("{}/{id}", domain());
-        if quiet(&["print", &job]) {
-            run("launchctl", &["bootout", &job])?;
+        if loaded(id)? {
+            run("launchctl", &["bootout", &format!("{}/{id}", domain())])?;
         }
         Ok(())
     }
@@ -652,7 +694,8 @@ mod tests {
     }
 
     impl Manager for Fake {
-        fn state(&self, id: &str) -> Result<State> {
+        fn state(&mut self, id: &str) -> Result<State> {
+            self.call(format!("state {id}"))?;
             Ok(self.services.get(id).copied().unwrap_or_default())
         }
         fn start(&mut self, id: &str, path: &Path) -> Result<()> {
@@ -706,6 +749,20 @@ mod tests {
                 assert_eq!(std::fs::read_to_string(&go_path).unwrap(), go_body);
                 assert!(!path.exists());
             }
+
+            // With no clear answer about a service, nothing is changed.
+            for asked in [&go_id, &id] {
+                if asked == &id {
+                    put(&path, ".t-", &body).unwrap();
+                }
+                fake.fail = vec![format!("state {asked}")];
+                assert!(replace_worker(platform, &home, "/opt/newer", origin, &mut fake).is_err());
+                assert!(fake.fail.is_empty());
+                assert_eq!(fake.state(&go_id).unwrap(), RUNNING);
+                assert_eq!(std::fs::read_to_string(&go_path).unwrap(), go_body);
+            }
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), body);
+            std::fs::remove_file(&path).unwrap();
 
             // A restore that fails is reported.
             fake.fail = vec![format!("start {id}"), format!("restore {go_id}")];
@@ -786,6 +843,34 @@ mod tests {
         assert!(!ours(Platform::Darwin, "custom", added.as_bytes()));
         assert!(!ours(Platform::Darwin, "another", plist.as_bytes()));
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn only_a_clear_answer_counts_as_a_service_state() {
+        assert!(launchd_loaded(Some(0)).unwrap());
+        assert!(!launchd_loaded(Some(NO_SUCH_SERVICE)).unwrap());
+        for code in [Some(1), Some(5), None] {
+            assert!(launchd_loaded(code).is_err(), "{code:?}");
+        }
+        let state = |active: &str, file: &str| {
+            systemd_state(
+                true,
+                &format!("ActiveState={active}\nUnitFileState={file}\n"),
+            )
+        };
+        assert_eq!(state("activating", "enabled").unwrap(), RUNNING);
+        assert_eq!(state("failed", "disabled").unwrap(), State::default());
+        for (active, file) in [
+            ("", "enabled"),
+            ("deactivating", "enabled"),
+            ("active", ""),
+            ("active", "masked"),
+            ("active", "enabled-runtime"),
+        ] {
+            assert!(state(active, file).is_err(), "{active} {file}");
+        }
+        assert!(systemd_state(false, "ActiveState=inactive\nUnitFileState=disabled\n").is_err());
+        assert!(systemd_state(true, "").is_err());
     }
 
     #[test]
