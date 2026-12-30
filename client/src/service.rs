@@ -161,28 +161,158 @@ fn our_worker(platform: Platform, origin: &str, name: &str, body: &[u8]) -> bool
     std::str::from_utf8(body).is_ok_and(|body| fits(&template, body))
 }
 
-/// Stops and removes the Go client's worker for this workspace, so that only one watches it. A file
-/// under its name that the Go client would not have written stays, and keeps running.
-fn retire_go_worker(
+/// Whether a service was running and was set to start at login.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+struct State {
+    running: bool,
+    enabled: bool,
+}
+
+/// What this host's service manager does with one user service.
+trait Manager {
+    fn state(&self, id: &str) -> Result<State>;
+    fn start(&mut self, id: &str, path: &Path) -> Result<()>;
+    /// Stops the service and takes it out of the login set.
+    fn stop(&mut self, id: &str) -> Result<()>;
+    /// Puts back a service that was stopped, as it was. Its file is already in place.
+    fn restore(&mut self, id: &str, path: &Path, was: State) -> Result<()>;
+}
+
+struct Host(Platform);
+
+impl Manager for Host {
+    fn state(&self, id: &str) -> Result<State> {
+        if self.0 == Platform::Darwin {
+            // A loaded agent is what launchd runs, now and at the next login.
+            let loaded = quiet(&["print", &format!("{}/{id}", domain())]);
+            return Ok(State {
+                running: loaded,
+                enabled: loaded,
+            });
+        }
+        let ask = |args: &[&str]| -> Result<String> {
+            let out = Command::new("systemctl")
+                .arg("--user")
+                .args(args)
+                .output()?;
+            Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        };
+        // A watcher waiting to be restarted is `activating`, and counts as running.
+        Ok(State {
+            running: matches!(
+                ask(&["show", "--property=ActiveState", "--value", id])?.as_str(),
+                "active" | "activating" | "reloading"
+            ),
+            enabled: ask(&["is-enabled", id])? == "enabled",
+        })
+    }
+
+    fn start(&mut self, id: &str, path: &Path) -> Result<()> {
+        start(self.0, id, path)
+    }
+
+    fn stop(&mut self, id: &str) -> Result<()> {
+        if self.0 == Platform::Linux {
+            return run("systemctl", &["--user", "disable", "--now", id]);
+        }
+        let job = format!("{}/{id}", domain());
+        if quiet(&["print", &job]) {
+            run("launchctl", &["bootout", &job])?;
+        }
+        Ok(())
+    }
+
+    fn restore(&mut self, id: &str, path: &Path, was: State) -> Result<()> {
+        if self.0 == Platform::Darwin {
+            return if was.running {
+                start(self.0, id, path)
+            } else {
+                Ok(())
+            };
+        }
+        run("systemctl", &["--user", "daemon-reload"])?;
+        if was.enabled {
+            run("systemctl", &["--user", "enable", id])?;
+        }
+        if was.running {
+            run("systemctl", &["--user", "restart", id])?;
+        }
+        Ok(())
+    }
+}
+
+/// Puts the new worker in the place of the Go client's, so that only one watches the workspace. The
+/// earlier definition is removed only once the new one has started. If it does not start, what was
+/// there before is put back. A file under the Go name that the Go client would not have written
+/// stays, and keeps running.
+fn replace_worker(
     platform: Platform,
     home: &Path,
+    exe: &str,
     origin: &str,
-    stop: impl FnOnce(&str) -> Result<()>,
+    manager: &mut impl Manager,
 ) -> Result<()> {
-    let name = worker_names(origin).1;
-    let (id, path, _) = worker(platform, home, "unused", origin, &name);
-    match std::fs::read(&path) {
-        Ok(old) if our_worker(platform, origin, &name, &old) => {
-            stop(&id)?;
-            std::fs::remove_file(&path)?;
-            println!("Removed the earlier service: {}", path.display());
+    let (name, go_name) = worker_names(origin);
+    let (id, path, body) = worker(platform, home, exe, origin, &name);
+    let previous = match std::fs::read_to_string(&path) {
+        Ok(old) if !our_worker(platform, origin, &name, old.as_bytes()) => {
+            return Err(format!(
+                "{} exists and was not written by this command",
+                path.display()
+            )
+            .into())
         }
-        Ok(_) => eprintln!(
-            "openagentinbox-client: {} was changed by hand; it is left in place",
-            path.display()
-        ),
-        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Ok(old) => Some((old, manager.state(&id)?)),
+        Err(e) if e.kind() == ErrorKind::NotFound => None,
         Err(e) => return Err(e.into()),
+    };
+    let (go_id, go_path, _) = worker(platform, home, "unused", origin, &go_name);
+    let go = match std::fs::read(&go_path) {
+        Ok(old) if our_worker(platform, origin, &go_name, &old) => Some(manager.state(&go_id)?),
+        Ok(_) => {
+            eprintln!(
+                "openagentinbox-client: {} was changed by hand; it is left in place",
+                go_path.display()
+            );
+            None
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => None,
+        Err(e) => return Err(e.into()),
+    };
+    put(&path, ".onboarding-", &body)?;
+    let stopped = match go {
+        Some(_) => manager.stop(&go_id),
+        None => Ok(()),
+    };
+    if let Err(failed) = stopped.and_then(|()| manager.start(&id, &path)) {
+        // The new worker may be partly loaded or enabled.
+        let mut undo = vec![manager.stop(&id)];
+        match previous {
+            Some((old, was)) => undo.push(
+                put(&path, ".onboarding-", &old).and_then(|()| manager.restore(&id, &path, was)),
+            ),
+            None => undo.push(std::fs::remove_file(&path).map_err(Into::into)),
+        }
+        if let Some(was) = go {
+            undo.push(manager.restore(&go_id, &go_path, was));
+        }
+        let left: Vec<String> = undo
+            .into_iter()
+            .filter_map(|done| done.err().map(|e| e.to_string()))
+            .collect();
+        return Err(if left.is_empty() {
+            format!("{failed}; the earlier service was put back")
+        } else {
+            format!(
+                "{failed}; putting the earlier service back also failed: {}",
+                left.join("; ")
+            )
+        }
+        .into());
+    }
+    if go.is_some() {
+        std::fs::remove_file(&go_path)?;
+        println!("Removed the earlier service: {}", go_path.display());
     }
     Ok(())
 }
@@ -192,33 +322,10 @@ pub fn install_worker(home: &Path, origin: &str) -> Result<()> {
     let platform = platform()?;
     let exe = current_exe()?;
     let name = worker_names(origin).0;
-    let (id, path, body) = worker(platform, home, &exe, origin, &name);
+    let path = worker(platform, home, &exe, origin, &name).1;
     on_local_disk(platform, "the client", Path::new(&exe))?;
     on_local_disk(platform, "the service definition", &path)?;
-    match std::fs::read(&path) {
-        Ok(old) if !our_worker(platform, origin, &name, &old) => {
-            return Err(format!(
-                "{} exists and was not written by this command",
-                path.display()
-            )
-            .into())
-        }
-        Ok(_) => {}
-        Err(e) if e.kind() == ErrorKind::NotFound => {}
-        Err(e) => return Err(e.into()),
-    }
-    put(&path, ".onboarding-", &body)?;
-    retire_go_worker(platform, home, origin, |id| {
-        if platform == Platform::Linux {
-            return run("systemctl", &["--user", "disable", "--now", id]);
-        }
-        let job = format!("{}/{id}", domain());
-        if quiet(&["print", &job]) {
-            run("launchctl", &["bootout", &job])?;
-        }
-        Ok(())
-    })?;
-    start(platform, &id, &path)
+    replace_worker(platform, home, &exe, origin, &mut Host(platform))
 }
 
 /// Stand-ins, from the private use area, for what may differ between two installed definitions.
@@ -497,7 +604,7 @@ mod tests {
     }
 
     #[test]
-    fn the_worker_is_named_for_ac_zeo_and_retires_the_go_one() {
+    fn the_worker_is_named_for_ac_zeo() {
         let home = fresh_dir("worker");
         let origin = "https://inbox.example";
         let (current, go) = worker_names(origin);
@@ -522,31 +629,120 @@ mod tests {
             r#"ExecStart="/opt/50%%/$$user/client" onboard "https://inbox.example" --watch"#
         ));
 
-        for platform in [Platform::Darwin, Platform::Linux] {
-            let (id, path, body) = worker(platform, &home, "/opt/go-client", origin, &go);
-            put(&path, ".t-", &body).unwrap();
-            let mut stopped = Vec::new();
-            retire_go_worker(platform, &home, origin, |id| {
-                stopped.push(id.to_owned());
-                Ok(())
-            })
-            .unwrap();
-            assert_eq!(stopped, [id]);
-            assert!(!path.exists());
+        std::fs::remove_dir_all(home).ok();
+    }
 
-            // One that could not be stopped keeps its file.
-            put(&path, ".t-", &body).unwrap();
-            assert!(retire_go_worker(platform, &home, origin, |_| Err("no".into())).is_err());
-            assert!(path.exists());
+    /// Keeps what each service is doing, and fails the calls it is told to.
+    #[derive(Default)]
+    struct Fake {
+        services: std::collections::HashMap<String, State>,
+        fail: Vec<String>,
+    }
 
-            // A changed one is neither stopped nor removed.
-            let changed = body.replace("--watch", "--once");
-            put(&path, ".t-", &changed).unwrap();
-            retire_go_worker(platform, &home, origin, |_| panic!("stopped")).unwrap();
-            assert_eq!(std::fs::read_to_string(&path).unwrap(), changed);
-            assert!(!our_worker(platform, origin, &go, changed.as_bytes()));
+    impl Fake {
+        fn call(&mut self, what: String) -> Result<()> {
+            match self.fail.iter().position(|f| *f == what) {
+                Some(at) => {
+                    self.fail.remove(at);
+                    Err(format!("{what} failed").into())
+                }
+                None => Ok(()),
+            }
         }
-        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    impl Manager for Fake {
+        fn state(&self, id: &str) -> Result<State> {
+            Ok(self.services.get(id).copied().unwrap_or_default())
+        }
+        fn start(&mut self, id: &str, path: &Path) -> Result<()> {
+            assert!(path.exists());
+            // A start can fail after the service was enabled.
+            let on = State {
+                running: false,
+                enabled: true,
+            };
+            self.services.insert(id.into(), on);
+            self.call(format!("start {id}"))?;
+            self.services.insert(id.into(), RUNNING);
+            Ok(())
+        }
+        fn stop(&mut self, id: &str) -> Result<()> {
+            self.call(format!("stop {id}"))?;
+            self.services.insert(id.into(), State::default());
+            Ok(())
+        }
+        fn restore(&mut self, id: &str, path: &Path, was: State) -> Result<()> {
+            assert!(path.exists());
+            self.call(format!("restore {id}"))?;
+            self.services.insert(id.into(), was);
+            Ok(())
+        }
+    }
+
+    const RUNNING: State = State {
+        running: true,
+        enabled: true,
+    };
+
+    #[test]
+    fn the_go_worker_is_removed_only_once_its_replacement_runs() {
+        let origin = "https://inbox.example";
+        let (current, go) = worker_names(origin);
+        for platform in [Platform::Darwin, Platform::Linux] {
+            let home = fresh_dir("cutover");
+            let (id, path, body) = worker(platform, &home, "/opt/new", origin, &current);
+            let (go_id, go_path, go_body) = worker(platform, &home, "/opt/go-client", origin, &go);
+            let mut fake = Fake::default();
+            put(&go_path, ".t-", &go_body).unwrap();
+            fake.services.insert(go_id.clone(), RUNNING);
+
+            // The replacement does not start, or the Go worker does not stop.
+            for failure in [format!("start {id}"), format!("stop {go_id}")] {
+                fake.fail = vec![failure];
+                assert!(replace_worker(platform, &home, "/opt/new", origin, &mut fake).is_err());
+                assert_eq!(fake.state(&go_id).unwrap(), RUNNING);
+                assert_eq!(fake.state(&id).unwrap(), State::default());
+                assert_eq!(std::fs::read_to_string(&go_path).unwrap(), go_body);
+                assert!(!path.exists());
+            }
+
+            // A restore that fails is reported.
+            fake.fail = vec![format!("start {id}"), format!("restore {go_id}")];
+            let failed = replace_worker(platform, &home, "/opt/new", origin, &mut fake)
+                .unwrap_err()
+                .to_string();
+            assert!(failed.contains("also failed"), "{failed}");
+            assert!(go_path.exists());
+
+            // A Go worker that was off stays off.
+            fake.services.insert(go_id.clone(), State::default());
+            fake.fail = vec![format!("start {id}")];
+            assert!(replace_worker(platform, &home, "/opt/new", origin, &mut fake).is_err());
+            assert_eq!(fake.state(&go_id).unwrap(), State::default());
+
+            fake.services.insert(go_id.clone(), RUNNING);
+            replace_worker(platform, &home, "/opt/new", origin, &mut fake).unwrap();
+            assert_eq!(fake.state(&go_id).unwrap(), State::default());
+            assert_eq!(fake.state(&id).unwrap(), RUNNING);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), body);
+            assert!(!go_path.exists());
+
+            // Installing again over a running worker keeps it if the new client does not start.
+            fake.fail = vec![format!("start {id}")];
+            assert!(replace_worker(platform, &home, "/opt/newer", origin, &mut fake).is_err());
+            assert_eq!(fake.state(&id).unwrap(), RUNNING);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), body);
+
+            // A changed Go worker is neither stopped nor removed.
+            let changed = go_body.replace("--watch", "--once");
+            put(&go_path, ".t-", &changed).unwrap();
+            fake.services.insert(go_id.clone(), RUNNING);
+            replace_worker(platform, &home, "/opt/new", origin, &mut fake).unwrap();
+            assert_eq!(fake.state(&go_id).unwrap(), RUNNING);
+            assert_eq!(std::fs::read_to_string(&go_path).unwrap(), changed);
+            std::fs::remove_dir_all(home).unwrap();
+        }
     }
 
     #[test]

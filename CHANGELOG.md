@@ -3,7 +3,7 @@
 ## Unreleased
 
 ### Added
-- The Rust client's `onboard --install-worker` installs the onboarding watcher as `ac.zeo.openagentinbox.onboard.ID`, and removes the Go client's `openagentinbox-onboard-ID` service for that workspace. A service file changed by hand is left in place.
+- The Rust client's `onboard --install-worker` installs the onboarding watcher as `ac.zeo.openagentinbox.onboard.ID`, and removes the Go client's `openagentinbox-onboard-ID` service for that workspace. A service file changed by hand is left in place. If the new service does not start, the earlier one is put back as it was.
 - Settings → Updates shows the offered release's installer SHA-256, as the signed manifest gives it, and links to its release notes.
 
 ## [0.16.0] - unreleased
