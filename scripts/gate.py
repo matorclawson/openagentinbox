@@ -14,12 +14,13 @@ for tool in ['cargo','rustc','node','npm']:
         sys.exit(f'expected pinned {tool}')
 with os.fdopen(os.open(runner/'host.lock',os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600),'r+') as lock:
     fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-    with tempfile.TemporaryDirectory(dir=runner,prefix='ac.zeo.openagentinbox-') as work:
+    with tempfile.TemporaryDirectory(dir=runner,prefix='ac.zeo.oai-') as work:
         root=Path(work)
         env={'PATH':os.environ['PATH'],'HOME':work,'LANG':'C.UTF-8','NEXT_TELEMETRY_DISABLED':'1',
              'CHROME_PATH':os.environ['CHROME_PATH'],'TEST_PROFILE':'release','INBOX_PRECHECKED':'1'}
         for var in ['TMPDIR','CARGO_TARGET_DIR','CARGO_HOME','npm_config_cache','XDG_CACHE_HOME','TMUX_TMPDIR']:
-            d=root/var
+            # Chromium puts a socket below TMPDIR, and the whole path must stay under 108 bytes.
+            d=root/('t' if var=='TMPDIR' else var)
             d.mkdir(mode=0o700)
             env[var]=str(d)
         exe=root/'CARGO_TARGET_DIR/release/openagentinbox'
