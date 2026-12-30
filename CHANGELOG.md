@@ -8,6 +8,9 @@
 ### Changed
 - The updater looks for the release public key at `/etc/ac.zeo/trust/release-trust.pub`, then `/etc/ac.zeo/apps/ac.zeo.openagentinbox/release-trust.pub`, then the older `/etc/openagentinbox/release-trust.pub`. 0.16.0 reads only the last, as a regular file. A 0.16.0 host needs the key there to upgrade.
 
+### Fixed
+- The Rust client, which is not yet the released one, says when a mail notice that a tmux wake typed and could not submit may be left at the prompt. It does not erase it, because tmux cannot do that without risking text someone is typing. A busy marker no longer counts as delivery while the notice is still at the prompt.
+
 ## [0.16.0] - unreleased
 
 ### Added

@@ -55,12 +55,6 @@ fn busy(foot: &str) -> Option<&'static str> {
     )
 }
 
-pub fn working(foot: &str) -> bool {
-    let tail = last_two(foot);
-    find_any(foot, &["esc to interrupt", "Working ("]).is_some()
-        || tail.contains("esc to cancel") && !tail.contains("Navigate")
-}
-
 /// The end of a foot, where agy keeps its status line and a menu's keys.
 fn last_two(foot: &str) -> &str {
     match foot.rmatch_indices('\n').nth(1) {
@@ -419,21 +413,19 @@ pub enum After {
 }
 
 pub fn after_enter(lines: &[PaneLine], line: &str) -> After {
-    if working(&foot(lines)) {
-        return After::Taken;
-    }
+    // A notice still in the input was not taken, whatever else the screen says: a turn that began
+    // for another reason shows the same marker.
     if input(lines, line) == Input::OurNotice {
         return match refused(lines) {
             Some(_) => After::NotSubmitted("typed, then the screen refused"),
             None => After::StillWaiting,
         };
     }
-    // A notice still on the prompt line with more around it is theirs to send; otherwise it was taken.
+    // A notice still on the prompt line with more around it is theirs to send.
     if holds_notice(lines) {
-        After::NotSubmitted("text added after the notice")
-    } else {
-        After::Taken
+        return After::NotSubmitted("text added after the notice");
     }
+    After::Taken
 }
 
 // ---- The wake: tmux commands, and the order in which the decisions above are used. ----
@@ -540,15 +532,43 @@ impl Tmux {
         ])?))
     }
 
+    /// Whether a notice that this wake typed may still be waiting: it may, unless a recognized box
+    /// is seen empty. It is only looked at. tmux cannot check the box and delete from it in one step,
+    /// so keys that erase could take what a person typed in between.
+    fn may_be_left(&self, pane: &str, notice: &str) -> bool {
+        self.capture(pane)
+            .map_or(true, |l| input(&l, notice) != Input::Empty)
+    }
+
     /// Types the notice and presses Enter, looking at the screen again before every key. A notice still
     /// waiting in the input is only ever sent with Enter, never retyped. The detail is a fixed marker,
-    /// never screen content. An abort ends the wake at its next step.
+    /// never screen content. An abort ends the wake at its next step. When a wake that typed fails, aborted
+    /// or not, the detail says if its notice may be left at the prompt. Nothing is erased.
     pub fn wake(
         &self,
         session: &str,
         notice: &str,
         timing: &Timing,
         abort: Option<&AtomicBool>,
+    ) -> (String, Result<()>) {
+        let mut typed = None;
+        let (mut detail, outcome) = self.attempt(session, notice, timing, abort, &mut typed);
+        if let (Err(_), Some(pane)) = (&outcome, typed) {
+            if self.may_be_left(&pane, &notice_line(notice)) {
+                detail.push_str(", notice may be left at the prompt");
+            }
+        }
+        (detail, outcome)
+    }
+
+    /// One wake. `typed` is set to the pane once this wake has typed into it.
+    fn attempt(
+        &self,
+        session: &str,
+        notice: &str,
+        timing: &Timing,
+        abort: Option<&AtomicBool>,
+        typed: &mut Option<String>,
     ) -> (String, Result<()>) {
         let refuse = |why: &'static str, detail: &str| -> (String, Result<()>) {
             (detail.to_string(), Err(Box::new(WakeRefusal(why))))
@@ -583,6 +603,7 @@ impl Tmux {
             Err(r) => return refuse(r.reason, r.detail),
             Ok(First::PressOnly) => detail = "an earlier notice was waiting in the input".into(),
             Ok(First::Type) => {
+                *typed = Some(pane.clone());
                 if let Err(e) = self.run(&["send-keys", "-t", &pane, "-l", "--", &line]) {
                     return ("typing failed".into(), Err(e));
                 }
@@ -736,7 +757,6 @@ mod tests {
         );
         let running = agy("Running command...", "> ", "esc to cancel    auto · medium");
         assert_eq!(refused(&running), Some(("busy", "esc to cancel")));
-        assert!(working(&foot(&running)));
         // Enter is pressed on the notice whatever the status line says, unless it says busy.
         assert!(may_press(
             &agy("output", "> [mail] 1 new: x", "auto"),
@@ -841,7 +861,6 @@ mod tests {
         assert_eq!(refused(&blocked), Some(("blocked", "Please run /login")));
         let busy = lines("x\n✻ Working (3s · esc to interrupt)\n");
         assert_eq!(refused(&busy), Some(("busy", "Working (")));
-        assert!(working(&foot(&busy)));
         assert_eq!(refused(&lines(&claude("❯ "))), None);
         // Only the last six lines with anything in them count.
         let old = format!("Please run /login\n{}", "line\n".repeat(7));
@@ -1048,6 +1067,7 @@ send-keys)
 		if [ -e "$dir/then" ]; then sed "s|NOTICE|$6|" "$dir/then" > "$dir/screen"; fi
 	else
 		echo "$4" >> "$dir/pressed"
+		if [ -e "$dir/after" ]; then cp "$dir/after" "$dir/screen"; fi
 		if [ -e "$dir/takes" ]; then printf 'esc to interrupt\n❯ \n' > "$dir/screen"; fi
 	fi ;;
 esac
@@ -1116,6 +1136,93 @@ esac
         assert!(outcome.is_ok(), "{outcome:?}");
         assert_eq!(file_lines(dir.join("typed")).len(), 1);
         assert_eq!(file_lines(dir.join("pressed")).len(), 3);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_notice_typed_and_not_taken_is_left_and_reported_unless_the_box_is_seen_empty() {
+        let left = ", notice may be left at the prompt";
+        let changed = "the screen changed before Enter";
+        // name, screen after typing, detail, whether it may be left
+        for (name, then, detail, stays) in [
+            ("never taken", None, "typed and not taken", true),
+            (
+                "words after it",
+                Some(boxed("NOTICE and mine")),
+                changed,
+                true,
+            ),
+            (
+                "an unrecognized screen",
+                Some("output\n".into()),
+                changed,
+                true,
+            ),
+            (
+                "an empty box under a login screen",
+                Some(format!("Please run /login\n{}", boxed(""))),
+                changed,
+                false,
+            ),
+        ] {
+            let (pane, dir) = fake_pane(&format!("left-{}", name.replace(' ', "-")), &boxed(""));
+            if let Some(then) = then {
+                std::fs::write(dir.join("then"), then).unwrap();
+            }
+            let (got, outcome) = pane.wake("one", "1 new: client inbox", &quick(), None);
+            let want = format!("{detail}{}", if stays { left } else { "" });
+            assert_eq!(
+                (got, reason(&outcome)),
+                (want, Some("not-submitted")),
+                "{name}"
+            );
+            // Nothing but Enter is ever pressed.
+            assert!(
+                file_lines(dir.join("pressed")).iter().all(|k| k == "Enter"),
+                "{name}"
+            );
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_busy_marker_does_not_count_as_delivery_while_the_notice_is_in_the_box() {
+        let notice = "[mail] 1 new: client inbox";
+        let busy = |s: &str| screen(&format!("esc to interrupt\n{}", boxed(s)));
+        let refused = After::NotSubmitted("typed, then the screen refused");
+        let added = After::NotSubmitted("text added after the notice");
+        assert_eq!(after_enter(&busy(notice), notice), refused);
+        assert_eq!(
+            after_enter(&busy(&format!("{notice} and mine")), notice),
+            added
+        );
+        assert_eq!(after_enter(&busy(""), notice), After::Taken);
+
+        // The marker first appears after Enter.
+        let (pane, dir) = fake_pane("busy-after-enter", &boxed(""));
+        let after = format!("esc to interrupt\n{}", boxed(notice));
+        std::fs::write(dir.join("after"), after).unwrap();
+        let (detail, outcome) = pane.wake("one", "1 new: client inbox", &quick(), None);
+        assert_eq!(
+            (detail.as_str(), reason(&outcome)),
+            (
+                "typed, then the screen refused, notice may be left at the prompt",
+                Some("not-submitted")
+            )
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_aborted_wake_that_typed_says_its_notice_may_be_left() {
+        let (pane, dir) = fake_pane("aborted", &boxed(""));
+        let abort = AtomicBool::new(true);
+        let (detail, outcome) = pane.wake("one", "1 new: client inbox", &quick(), Some(&abort));
+        assert!(outcome.is_err());
+        assert!(
+            detail.ends_with(", notice may be left at the prompt"),
+            "{detail}"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
