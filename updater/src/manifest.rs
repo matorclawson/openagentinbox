@@ -30,6 +30,11 @@ pub struct Release {
 }
 
 impl Release {
+    /// The SHA-256 the manifest gives for the installer. Every platform names the one installer.
+    pub fn digest(&self) -> &str {
+        &self.digests[0]
+    }
+
     pub fn installer(&self) -> String {
         format!("openagentinbox-install-{}.sh", self.version)
     }

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added
+- Settings → Updates shows the offered release's installer SHA-256, as the signed manifest gives it, and links to its release notes.
+
 ## [0.16.0] - unreleased
 
 ### Added

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { follow, parse, shortCommit, releaseDate, updater, upgrade } from "../app/updates.ts";
+import { follow, notesLink, parse, shortCommit, releaseDate, updater, upgrade } from "../app/updates.ts";
 
 const answer = (over: object = {}) => JSON.stringify({
   current: "0.16.0", latest: "0.16.1", commit: "a".repeat(40), released_at: "2026-12-28T10:00:00Z",
@@ -60,4 +60,16 @@ test("the upgrade history is read, and an entry that says too little is left out
   assert.deepEqual(found.history, [{ from: "0.16.0", to: "0.16.1", result: "updated", at: 1798500000 }]);
   const without = updater(200, answer({ history: "none" }));
   assert.ok(without.kind === "answer" && without.history.length === 0);
+});
+
+test("a checksum and a notes link are shown only when they are ones", () => {
+  const sum = (sha256?: string) => {
+    const found = updater(200, answer({ sha256 }));
+    return found.kind === "answer" ? found.offer?.sha256 : undefined;
+  };
+  assert.equal(sum("b".repeat(64)), "b".repeat(64));
+  assert.equal(sum("<script>"), "");
+  assert.equal(sum(), "");
+  assert.equal(notesLink("0.17.0"), "https://github.com/rodriveracom/openagentinbox/releases/tag/v0.17.0");
+  assert.equal(notesLink("0.17.0/../x"), "");
 });
