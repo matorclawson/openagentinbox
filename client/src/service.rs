@@ -1,4 +1,5 @@
-//! Installing notify serve as one user service, and installing it again after an upgrade.
+//! Installing notify serve as one user service, and installing it again after an upgrade. Also
+//! installing the onboarding watcher of a paired workspace.
 
 use crate::files::{self, Temporary};
 use crate::{text, Result};
@@ -109,6 +110,117 @@ pub fn definition(
     }
 }
 
+/// The onboarding watcher's identifier, its file and the file's text. `name` is the service's name
+/// without the `.service` that systemd adds.
+fn worker(
+    platform: Platform,
+    home: &Path,
+    exe: &str,
+    origin: &str,
+    name: &str,
+) -> (String, PathBuf, String) {
+    match platform {
+        Platform::Darwin => {
+            let args: String = [exe, "onboard", origin, "--watch"].map(xml_arg).concat();
+            let body = format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict><key>Label</key>{}<key>ProgramArguments</key><array>{args}</array><key>RunAtLoad</key><true/><key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict><key>ThrottleInterval</key><integer>60</integer></dict></plist>",
+                xml_arg(name)
+            );
+            let path = home
+                .join("Library/LaunchAgents")
+                .join(format!("{name}.plist"));
+            (name.into(), path, body)
+        }
+        Platform::Linux => {
+            let body = format!(
+                "[Unit]\nDescription=OpenAgentInbox paired host onboarding\n[Service]\nExecStart={} onboard {} --watch\nRestart=on-failure\nRestartSec=60\nUMask=0077\n[Install]\nWantedBy=default.target\n",
+                unit_arg(exe),
+                unit_arg(origin)
+            );
+            let id = format!("{name}.service");
+            let path = home.join(".config/systemd/user").join(&id);
+            (id, path, body)
+        }
+    }
+}
+
+/// The first 16 digits of the origin's digest end the name, one worker to a workspace.
+fn worker_names(origin: &str) -> (String, String) {
+    let digest = crate::host::file_id(origin);
+    let short = &digest[..16];
+    (
+        format!("ac.zeo.openagentinbox.onboard.{short}"),
+        // The Go client's name.
+        format!("openagentinbox-onboard-{short}"),
+    )
+}
+
+/// Whether `body` is this worker's definition under `name`, with any client path.
+fn our_worker(platform: Platform, origin: &str, name: &str, body: &[u8]) -> bool {
+    let template = worker(platform, Path::new(""), &EXE.to_string(), origin, name).2;
+    std::str::from_utf8(body).is_ok_and(|body| fits(&template, body))
+}
+
+/// Stops and removes the Go client's worker for this workspace, so that only one watches it. A file
+/// under its name that the Go client would not have written stays, and keeps running.
+fn retire_go_worker(
+    platform: Platform,
+    home: &Path,
+    origin: &str,
+    stop: impl FnOnce(&str) -> Result<()>,
+) -> Result<()> {
+    let name = worker_names(origin).1;
+    let (id, path, _) = worker(platform, home, "unused", origin, &name);
+    match std::fs::read(&path) {
+        Ok(old) if our_worker(platform, origin, &name, &old) => {
+            stop(&id)?;
+            std::fs::remove_file(&path)?;
+            println!("Removed the earlier service: {}", path.display());
+        }
+        Ok(_) => eprintln!(
+            "openagentinbox-client: {} was changed by hand; it is left in place",
+            path.display()
+        ),
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    Ok(())
+}
+
+/// Installs and starts the onboarding watcher of one workspace. The caller has checked the pairing.
+pub fn install_worker(home: &Path, origin: &str) -> Result<()> {
+    let platform = platform()?;
+    let exe = current_exe()?;
+    let name = worker_names(origin).0;
+    let (id, path, body) = worker(platform, home, &exe, origin, &name);
+    on_local_disk(platform, "the client", Path::new(&exe))?;
+    on_local_disk(platform, "the service definition", &path)?;
+    match std::fs::read(&path) {
+        Ok(old) if !our_worker(platform, origin, &name, &old) => {
+            return Err(format!(
+                "{} exists and was not written by this command",
+                path.display()
+            )
+            .into())
+        }
+        Ok(_) => {}
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    put(&path, ".onboarding-", &body)?;
+    retire_go_worker(platform, home, origin, |id| {
+        if platform == Platform::Linux {
+            return run("systemctl", &["--user", "disable", "--now", id]);
+        }
+        let job = format!("{}/{id}", domain());
+        if quiet(&["print", &job]) {
+            run("launchctl", &["bootout", &job])?;
+        }
+        Ok(())
+    })?;
+    start(platform, &id, &path)
+}
+
 /// Stand-ins, from the private use area, for what may differ between two installed definitions.
 const EXE: char = '\u{e000}';
 const HOME: char = '\u{e001}';
@@ -165,10 +277,15 @@ fn write_service(platform: Platform, label: &str, path: &Path, body: &str) -> Re
         Err(e) if e.kind() == ErrorKind::NotFound => {}
         Err(e) => return Err(e.into()),
     }
+    put(path, ".serve-", body)
+}
+
+/// Writes the file whole, or not at all.
+fn put(path: &Path, prefix: &str, body: &str) -> Result<()> {
     let dir = files::parent(path);
     files::private_dir(&dir)?;
     let _held = crate::COMMIT.lock().map_err(|_| "lock poisoned")?;
-    let made = Temporary::write(&dir, ".serve-", body.as_bytes(), true)?;
+    let made = Temporary::write(&dir, prefix, body.as_bytes(), true)?;
     std::fs::rename(&made.path, path)?;
     Ok(())
 }
@@ -250,12 +367,17 @@ pub fn install(home: &Path, label: Option<&str>) -> Result<()> {
         files::private_dir(&files::parent(&log))?;
     }
     write_service(platform, label, &path, &body)?;
+    start(platform, &id, &path)
+}
+
+/// Loads the definition and starts the service, again if it already runs.
+fn start(platform: Platform, id: &str, path: &Path) -> Result<()> {
     println!("User service: {}", path.display());
     if platform == Platform::Linux {
         for args in [
             &["--user", "daemon-reload"][..],
-            &["--user", "enable", &id],
-            &["--user", "restart", &id],
+            &["--user", "enable", id],
+            &["--user", "restart", id],
         ] {
             run("systemctl", args)?;
         }
@@ -350,8 +472,7 @@ mod tests {
     fn definitions_name_the_client_and_refuse_a_bad_label() {
         let home = Path::new("/Users/example");
         let exe = "/Users/example/Space & Tools/client";
-        let (_, path, body) =
-            definition(Platform::Darwin, home, exe, "org.example.mail").unwrap();
+        let (_, path, body) = definition(Platform::Darwin, home, exe, "org.example.mail").unwrap();
         assert!(path.ends_with("Library/LaunchAgents/org.example.mail.plist"));
         assert!(ours(Platform::Darwin, "org.example.mail", body.as_bytes()));
         assert!(body.contains("<string>/Users/example/Library/Logs/ac.zeo/openagentinbox/org.example.mail.log</string>"));
@@ -368,15 +489,74 @@ mod tests {
         assert!(body.contains("ExecStart=\"/opt/client\" notify serve"));
         assert!(body.contains("Environment=\"HOME=/home/example\""));
         for label in ["", "../x", "a b"] {
-            assert!(definition(Platform::Darwin, home, exe, label).is_err(), "{label:?}");
+            assert!(
+                definition(Platform::Darwin, home, exe, label).is_err(),
+                "{label:?}"
+            );
         }
+    }
+
+    #[test]
+    fn the_worker_is_named_for_ac_zeo_and_retires_the_go_one() {
+        let home = fresh_dir("worker");
+        let origin = "https://inbox.example";
+        let (current, go) = worker_names(origin);
+        assert!(current.starts_with("ac.zeo.openagentinbox.onboard."));
+        assert_eq!(current.rsplit('.').next(), go.rsplit('-').next());
+        let (_, _, plist) = worker(
+            Platform::Darwin,
+            &home,
+            "/Users/example/Space & Tools/client",
+            origin,
+            &current,
+        );
+        assert!(plist.contains("<string>/Users/example/Space &amp; Tools/client</string><string>onboard</string><string>https://inbox.example</string><string>--watch</string>"));
+        let (_, _, unit) = worker(
+            Platform::Linux,
+            &home,
+            "/opt/50%/$user/client",
+            origin,
+            &current,
+        );
+        assert!(unit.contains(
+            r#"ExecStart="/opt/50%%/$$user/client" onboard "https://inbox.example" --watch"#
+        ));
+
+        for platform in [Platform::Darwin, Platform::Linux] {
+            let (id, path, body) = worker(platform, &home, "/opt/go-client", origin, &go);
+            put(&path, ".t-", &body).unwrap();
+            let mut stopped = Vec::new();
+            retire_go_worker(platform, &home, origin, |id| {
+                stopped.push(id.to_owned());
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(stopped, [id]);
+            assert!(!path.exists());
+
+            // One that could not be stopped keeps its file.
+            put(&path, ".t-", &body).unwrap();
+            assert!(retire_go_worker(platform, &home, origin, |_| Err("no".into())).is_err());
+            assert!(path.exists());
+
+            // A changed one is neither stopped nor removed.
+            let changed = body.replace("--watch", "--once");
+            put(&path, ".t-", &changed).unwrap();
+            retire_go_worker(platform, &home, origin, |_| panic!("stopped")).unwrap();
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), changed);
+            assert!(!our_worker(platform, origin, &go, changed.as_bytes()));
+        }
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
     fn only_its_own_definition_is_replaced_or_counted() {
         let home = fresh_dir("service");
         for platform in [Platform::Darwin, Platform::Linux] {
-            for (label, program) in [("mine", "/opt/a & \"b\"/client"), ("other", "/opt/other/client")] {
+            for (label, program) in [
+                ("mine", "/opt/a & \"b\"/client"),
+                ("other", "/opt/other/client"),
+            ] {
                 let (_, path, body) = definition(platform, &home, "/opt/old", label).unwrap();
                 write_service(platform, label, &path, &body).unwrap();
                 let (_, _, next) = definition(platform, &home, program, label).unwrap();
@@ -403,7 +583,10 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&path).unwrap(), changed);
         }
         let (_, _, plist) = definition(Platform::Darwin, &home, "/opt/client", "custom").unwrap();
-        let added = plist.replace("<key>RunAtLoad</key>", "<key>Nice</key><integer>5</integer><key>RunAtLoad</key>");
+        let added = plist.replace(
+            "<key>RunAtLoad</key>",
+            "<key>Nice</key><integer>5</integer><key>RunAtLoad</key>",
+        );
         assert!(!ours(Platform::Darwin, "custom", added.as_bytes()));
         assert!(!ours(Platform::Darwin, "another", plist.as_bytes()));
         std::fs::remove_dir_all(home).unwrap();

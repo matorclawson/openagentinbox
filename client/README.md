@@ -8,7 +8,9 @@ Ported so far: `version` and `help`, profile selection, `join`, `bind`, `verify`
 `host-info`, `handshake`, `tickets`, every mail command, `watch`, `mcp`, `onboard` (once and `--watch`), the
 notification preferences (`status`, `available`, `mute`, `focus`, `digest`, `start-now`), the start and stop `hook`,
 `hooks-config`, `run`, `listen`, `notify supervise` and its `status`, and `notify serve` with `status`, `install`,
-`uninstall` and `refresh`. Not ported, and refused with a message that says so: `onboard --install-worker`.
+`uninstall` and `refresh`, and `onboard --install-worker`, whose service is `ac.zeo.openagentinbox.onboard.ID` where
+the Go client's is `openagentinbox-onboard-ID`. Installing it stops and removes the Go client's service for that
+workspace, unless that file was changed by hand.
 
 In `contracts/v1`, `notify serve` has a case for one wake with a configured command and a skipped profile, and one for
 what it refuses and does with nothing installed. Its tmux wake and `notify supervise` have unit and integration tests

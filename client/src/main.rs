@@ -1,5 +1,5 @@
 //! openagentinbox-client connects a local harness to one remote workspace. What it does is fixed by
-//! the cases in contracts/v1; the onboarding worker's definition (`--install-worker`) is not ported yet.
+//! the cases in contracts/v1.
 
 mod admin;
 mod batch;
@@ -46,7 +46,6 @@ pub struct Stop {
 
 const VERSION: &str = include_str!("../../VERSION");
 const USAGE: &str = "openagentinbox-client [--seat NAME] mcp | whoami | authorization | onboard ORIGIN [--watch|--install-worker] | verify ORIGIN CURRENT_NAME [MAILBOX_ID] | use-name ORIGIN CURRENT_NAME MAILBOX_ID | bind ORIGIN --token-stdin | login ORIGIN | status ORIGIN | tickets ORIGIN DIRECTORY | join ORIGIN NAME [--ticket-stdin] | admin archive|unarchive ORIGIN NAME... [--dry-run] | host-info ORIGIN | handshake ORIGIN DIRECTORY | inbox|sent [BEFORE] | threads inbox|sent [BEFORE] | thread ROOT [BEFORE] | read ID | email-original ID | email-file TO SUBJECT BODY FILE [UUID] | send TO SUBJECT BODY [UUID] | request|urgent TO SUBJECT BODY [UUID] | reply ID TO SUBJECT BODY [UUID] | send-batch < JSONL | receipt ID | alerts | mail-counts | request-action accept|defer|resolve|decline ID [RFC3339] | watch | notify help | notify supervise [status] CONFIG";
-const NOT_PORTED: &str = "this command is not ported yet; use the Go client";
 const SEAT_COMMANDS: &[&str] = &[
     "mcp",
     "mail-counts",
@@ -288,9 +287,6 @@ fn run(arguments: Vec<OsString>, stop: &Stop) -> Result<()> {
     if seat.is_empty() && command == "notify" && a.len() >= 2 && a[0] == "supervise" {
         return service_supervise(&home, &a[1..], stop);
     }
-    if command == "onboard" && a.len() == 2 && a[1] == "--install-worker" {
-        return Err(NOT_PORTED.into());
-    }
     if command == "onboard" && (a.len() == 1 || a.len() == 2 && a[1] == "--watch") {
         let watch = a.len() == 2;
         // A signal ends a watching onboard with status 0, as it ends `watch`.
@@ -314,6 +310,19 @@ fn run(arguments: Vec<OsString>, stop: &Stop) -> Result<()> {
             origin(a[0])?;
             let p = files::read_profile(&host::path(&home, a[0])?)?;
             return print(&http.api(&p, "pair/status", None, None)?);
+        }
+        ("onboard", 2) if a[1] == "--install-worker" => {
+            origin(a[0])?;
+            // SAFETY: geteuid cannot fail and touches no memory.
+            if unsafe { libc::geteuid() } == 0 {
+                return Err("run under the paired host user, without sudo".into());
+            }
+            let p = files::read_profile(&host::path(&home, a[0])?)?;
+            if p.origin != a[0] {
+                return Err("paired profile belongs to a different workspace".into());
+            }
+            http.api(&p, "pair/status", None, None)?;
+            return service::install_worker(&home, a[0]);
         }
         ("host-info", 1) => {
             origin(a[0])?;
