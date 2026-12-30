@@ -5,7 +5,7 @@
 ### Added
 - Settings → Updates shows the offered release's installer SHA-256, as the signed manifest gives it, and links to its release notes.
 
-## [0.16.0] - unreleased
+## [0.16.0] - 2026-12-30
 
 ### Added
 - The Rust client can take the agent from its tmux session: with `OPENAGENTINBOX_SEATS_DIR` naming the directory of profiles, a command needs no `--seat`, profile variable or borrowed `HOME`.
