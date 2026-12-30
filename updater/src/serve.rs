@@ -210,7 +210,9 @@ pub fn serve(service: Service) -> Result<()> {
         let listener = tokio::net::TcpListener::bind(service.listen)
             .await
             .map_err(|e| format!("{}: {e}", service.listen))?;
-        println!("listening on {}", service.listen);
+        // The address that was bound: with port 0 the system chose it.
+        let bound = listener.local_addr().map_err(|e| e.to_string())?;
+        println!("listening on {bound}");
         let service = Arc::new(service);
         loop {
             let (stream, _) = listener.accept().await.map_err(|e| e.to_string())?;
