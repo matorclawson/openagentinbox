@@ -3,6 +3,7 @@
 
 export type Offer = {
   current: string; latest: string; commit: string; releasedAt: string; available: boolean;
+  sha256: string;               // of the installer, "" from an updater that does not say
 };
 export type Attempt = { version: string; state: string; error: string };
 export type Past = { from: string; to: string; result: string; at: number };
@@ -26,7 +27,8 @@ export function updater(status: number, body: string): Updater {
   if ((status !== 200 && status !== 502) || typeof data.pending !== "boolean") return { kind: "unreachable" };
   const offer = status === 200 && text(data.current) && text(data.latest)
     ? { current: text(data.current), latest: text(data.latest), commit: text(data.commit),
-        releasedAt: text(data.released_at), available: data.update_available === true }
+        releasedAt: text(data.released_at), available: data.update_available === true,
+        sha256: /^[0-9a-f]{64}$/.test(text(data.sha256)) ? text(data.sha256) : "" }
     : null;
   const tried = object(data.attempt);
   return {
@@ -70,4 +72,9 @@ export const shortCommit = (commit: string) => /^[0-9a-f]{40}$/.test(commit) ? c
 export function releaseDate(value: string) {
   const at = new Date(value);
   return value && Number.isFinite(at.getTime()) ? at.toLocaleDateString(undefined, { dateStyle: "medium" }) : "";
+}
+
+/** The published notes of a release, only for a version that is one. */
+export function notesLink(version: string): string {
+  return /^\d+\.\d+\.\d+$/.test(version) ? "https://github.com/rodriveracom/openagentinbox/releases/tag/v" + version : "";
 }

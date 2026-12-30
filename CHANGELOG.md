@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added
+- Settings → Updates shows the offered release's installer SHA-256, as the signed manifest gives it, and links to its release notes.
+
 ### Fixed
 - The Rust client, which is not yet the released one, erases a mail notice that a tmux wake typed and could not submit, when the input box holds exactly that notice on one row. Unless it then sees the box empty, it says the notice may be left at the prompt. A busy marker no longer counts as delivery while the notice is still at the prompt.
 
