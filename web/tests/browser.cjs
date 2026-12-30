@@ -88,7 +88,7 @@ async function waitForFixture(url, instance, processError) {
       executablePath,
       env: fixtureEnv,
       ...(process.platform === "linux" ? {
-        args: ["--no-sandbox", "--disable-dev-shm-usage", "--no-zygote", "--single-process"],
+        args: ["--no-sandbox", "--disable-dev-shm-usage", "--no-zygote"],
       } : {}),
     });
     context = await browser.newContext({
