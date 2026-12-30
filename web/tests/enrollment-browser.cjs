@@ -99,6 +99,16 @@ async function freePort() {
     await row("stranger").getByText(/did not give a name/).waitFor();
     await row("stranger").getByText(/expires /).waitFor();
 
+    // A machine's own name is shown as its claim, without invisible characters.
+    const claimed = await fetch(url + "/api/agent/enroll", { method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + randomBytes(32).toString("base64url") },
+      body: JSON.stringify({ name: "claimant", host: "ghost\u202Ebox" }) });
+    if (!claimed.ok) throw Error("enroll claimant: " + claimed.status);
+    await row("claimant").getByText(/calling itself ghostbox \(its own claim\)/).waitFor();
+    await row("claimant").getByText("Not from a paired client.").waitFor();
+    await page.getByRole("button", { name: "Dismiss claimant", exact: true }).click();
+    await row("claimant").waitFor({ state: "detached" });
+
     // A pairing withdrawn while its request waits no longer vouches for it.
     if ((await join("orphaned")).status !== "pending") throw Error("no pending request");
     await row("orphaned").getByText(/Asked through the paired client /).waitFor();

@@ -184,6 +184,13 @@ async fn api(db: Db, path: String, mut q: Args, h: HeaderMap, body: Option<V>) -
         .unwrap_or("")
         .to_owned();
     let key = hash(&secret);
+    // A paired client proves itself with its own credential when it asks for an inbox.
+    let paired = h
+        .get("x-inbox-paired-client")
+        .and_then(|s| s.to_str().ok())
+        .filter(|s| s.len() == 43)
+        .map(hash)
+        .unwrap_or_default();
     let session = hash(
         h.get("cookie")
             .and_then(|s| s.to_str().ok())
@@ -309,7 +316,7 @@ if op=="handshake"&&write{
  return Ok(json!({"names":names}))
 }
 if (!write&&matches!(op,"probe/watch"|"probe/fetch"))||(write&&op=="probe/confirm"){return host::probe(c,op,&key,&v)}
-if op=="enroll"&&write{return desk::enroll(c,&origin,&key,&v)}
+if op=="enroll"&&write{return desk::enroll(c,&origin,&key,&paired,&v)}
 let a=auth::actor(c,&key,op,&v)?;
 if op=="authorization"&&!write{return rows(c,"SELECT owner authorized_by,issued issued_at,verified verified_at FROM onboarding WHERE mailbox=(SELECT id FROM mailbox_ids WHERE box=?) AND verified>0 ORDER BY verified DESC LIMIT 1",[a])?.pop().ok_or(DENY)}
 if op=="listener"&&write{
