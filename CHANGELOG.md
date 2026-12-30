@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Fixed
+- The Rust client, which is not yet the released one, erases a mail notice that a tmux wake typed and could not submit, when the input box holds exactly that notice. Otherwise it leaves the box alone and says the notice was left at the prompt.
+
 ## [0.16.0] - unreleased
 
 ### Added

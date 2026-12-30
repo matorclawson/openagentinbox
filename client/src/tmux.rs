@@ -185,12 +185,17 @@ pub fn read_line(captured: &str) -> PaneLine {
 /// The lower part of a pane: blank lines included, without those below the last line that holds
 /// anything, at most 40 lines.
 pub fn screen(captured: &str) -> Vec<PaneLine> {
+    screen_from(captured).1
+}
+
+/// `screen`, and the pane row of its first line, counted from the top as tmux counts the cursor's.
+fn screen_from(captured: &str) -> (usize, Vec<PaneLine>) {
     let mut lines: Vec<PaneLine> = captured.split('\n').map(read_line).collect();
     while lines.last().is_some_and(PaneLine::blank) {
         lines.pop();
     }
     let from = lines.len().saturating_sub(40);
-    lines.split_off(from)
+    (from, lines.split_off(from))
 }
 
 /// The text of the last few lines that hold anything, where a harness says what it is doing.
@@ -436,6 +441,66 @@ pub fn after_enter(lines: &[PaneLine], line: &str) -> After {
     }
 }
 
+/// Where the cursor is and how wide the pane is.
+#[derive(Clone, Copy)]
+struct Geometry {
+    column: usize,
+    row: usize,
+    width: usize,
+}
+
+fn columns(s: &str) -> usize {
+    s.chars().count()
+}
+
+/// Whether the box holds this notice and not one character more or less. Capture trims the end of
+/// every row, so whitespace a person adds after the notice shows only as the cursor sitting past the
+/// last character: a box whose cursor is anywhere else is not ours to erase. A row break is trusted
+/// only where the row is as wide as the pane lets it be. `from` is the pane row of `lines[0]`.
+fn only_notice(from: usize, lines: &[PaneLine], notice: &str, cursor: Geometry) -> bool {
+    let (Some(first), Some(rows)) = (prompt_row(lines), editor(lines)) else {
+        return false;
+    };
+    let mut rest = notice;
+    for (i, row) in rows.iter().enumerate() {
+        let text = if i == 0 {
+            match prompt_text(&row.solid).or_else(|| agy_text(&row.solid)) {
+                Some(t) => t,
+                None => return false,
+            }
+        } else {
+            // The indent of a continuation row is the harness's own.
+            row.solid.trim_start_matches(' ')
+        };
+        let part = text.trim_end_matches(char::is_whitespace);
+        let Some(after) = rest.strip_prefix(part).filter(|_| !part.is_empty()) else {
+            return false;
+        };
+        rest = after;
+        let width = columns(row.text.trim_end_matches(char::is_whitespace));
+        if i == rows.len() - 1 {
+            // The notice ends here, and the cursor sits right after it, on this row and not just in
+            // the same column of an earlier one.
+            return rest.is_empty() && cursor.row == from + first + i && cursor.column == width;
+        }
+        // A break inside the notice swallows at most one space, and only where the next word or
+        // character no longer fits on this row.
+        if let Some(next) = rest.strip_prefix(' ') {
+            rest = next;
+            let word = next.split(' ').next().unwrap_or("");
+            if width + 1 + columns(word) <= cursor.width {
+                return false;
+            }
+        } else if width < cursor.width {
+            return false;
+        }
+        if rest.is_empty() {
+            return false;
+        }
+    }
+    false
+}
+
 // ---- The wake: tmux commands, and the order in which the decisions above are used. ----
 
 use crate::Result;
@@ -540,15 +605,83 @@ impl Tmux {
         ])?))
     }
 
+    /// The cursor's place and the pane's width, if tmux answers in a form that can be trusted.
+    fn cursor(&self, pane: &str) -> Option<Geometry> {
+        let out = self
+            .run(&[
+                "display-message",
+                "-p",
+                "-t",
+                pane,
+                "#{cursor_x} #{cursor_y} #{pane_width}",
+            ])
+            .ok()?;
+        let mut fields = out.split_whitespace().map(|f| f.parse::<usize>().ok());
+        let (column, row, width) = (fields.next()??, fields.next()??, fields.next()??);
+        (fields.next().is_none() && width > 0).then_some(Geometry { column, row, width })
+    }
+
+    /// Takes back a notice that this wake typed and could not submit, pressing no key unless the box
+    /// holds exactly that notice. Returns whether the notice may still be there. A person typing
+    /// between the look and the keys can lose as many characters as are erased: tmux cannot do both
+    /// at once.
+    fn erase(&self, pane: &str, notice: &str, pause: Duration) -> bool {
+        let Ok(captured) = self.run(&["capture-pane", "-p", "-e", "-t", pane]) else {
+            return true;
+        };
+        let (from, lines) = screen_from(&captured);
+        // Keys typed at a question or a login screen could answer it.
+        let blocked = refused(&lines).is_some_and(|(reason, _)| reason == "blocked");
+        let exact = !blocked
+            && self
+                .cursor(pane)
+                .is_some_and(|c| only_notice(from, &lines, notice, c));
+        if !exact {
+            return input(&lines, notice) == Input::OurNotice;
+        }
+        // Backspaces rather than C-u, which leaves all but one row of a wrapped line.
+        let count = columns(notice).to_string();
+        if self
+            .run(&["send-keys", "-t", pane, "-N", &count, "BSpace"])
+            .is_err()
+        {
+            return true;
+        }
+        std::thread::sleep(pause);
+        self.capture(pane)
+            .map_or(true, |l| input(&l, notice) != Input::Empty)
+    }
+
     /// Types the notice and presses Enter, looking at the screen again before every key. A notice still
     /// waiting in the input is only ever sent with Enter, never retyped. The detail is a fixed marker,
-    /// never screen content. An abort ends the wake at its next step.
+    /// never screen content. An abort ends the wake at its next step. However a wake that typed fails, aborted
+    /// or not, its notice is not left waiting in the input; one that was there before may be someone
+    /// else's.
     pub fn wake(
         &self,
         session: &str,
         notice: &str,
         timing: &Timing,
         abort: Option<&AtomicBool>,
+    ) -> (String, Result<()>) {
+        let mut typed = None;
+        let (mut detail, outcome) = self.attempt(session, notice, timing, abort, &mut typed);
+        if let (Err(_), Some(pane)) = (&outcome, typed) {
+            if self.erase(&pane, &notice_line(notice), timing.type_pause) {
+                detail.push_str(", notice left at the prompt");
+            }
+        }
+        (detail, outcome)
+    }
+
+    /// One wake. `typed` is set to the pane once this wake has typed into it.
+    fn attempt(
+        &self,
+        session: &str,
+        notice: &str,
+        timing: &Timing,
+        abort: Option<&AtomicBool>,
+        typed: &mut Option<String>,
     ) -> (String, Result<()>) {
         let refuse = |why: &'static str, detail: &str| -> (String, Result<()>) {
             (detail.to_string(), Err(Box::new(WakeRefusal(why))))
@@ -583,6 +716,7 @@ impl Tmux {
             Err(r) => return refuse(r.reason, r.detail),
             Ok(First::PressOnly) => detail = "an earlier notice was waiting in the input".into(),
             Ok(First::Type) => {
+                *typed = Some(pane.clone());
                 if let Err(e) = self.run(&["send-keys", "-t", &pane, "-l", "--", &line]) {
                     return ("typing failed".into(), Err(e));
                 }
@@ -1039,12 +1173,20 @@ dir=$3
 shift 3
 case $1 in
 list-sessions) cat "$dir/sessions" 2>/dev/null || exit 1 ;;
-display-message) echo %0 ;;
+display-message)
+	case $5 in
+	*cursor_x*) if [ -e "$dir/cursor" ]; then cat "$dir/cursor"; else echo "$(cat "$dir/cursorx" 2>/dev/null || echo 0) $(awk '/^(❯|›)/{r=NR-1} END{print r+0}' "$dir/screen") 80"; fi ;;
+	*) echo %0 ;;
+	esac ;;
 capture-pane) cat "$dir/screen" ;;
 send-keys)
-	if [ "$4" = -l ]; then
+	if [ "$4" = -N ]; then
+		echo "$5 $6" >> "$dir/erased"
+		if [ ! -e "$dir/stuck" ]; then printf '──────────────\n❯ \n──────────────\n  footer\n' > "$dir/screen"; fi
+	elif [ "$4" = -l ]; then
 		printf '%s\n' "$6" >> "$dir/typed"
 		printf '──────────────\n❯ %s\n──────────────\n  footer\n' "$6" > "$dir/screen"
+		echo $((2 + ${#6})) > "$dir/cursorx"
 		if [ -e "$dir/then" ]; then sed "s|NOTICE|$6|" "$dir/then" > "$dir/screen"; fi
 	else
 		echo "$4" >> "$dir/pressed"
@@ -1117,6 +1259,157 @@ esac
         assert_eq!(file_lines(dir.join("typed")).len(), 1);
         assert_eq!(file_lines(dir.join("pressed")).len(), 3);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_notice_typed_and_not_taken_is_erased_only_when_the_box_holds_exactly_it() {
+        let notice = "[mail] 1 new: client inbox";
+        let at = |s: &str| boxed("NOTICE").replace("NOTICE", s);
+        let wrapped = boxed("[mail] 1 new: cli\n  ent inbox");
+        let left = ", notice left at the prompt";
+        let changed = "the screen changed before Enter";
+        let taken = "typed and not taken";
+        // name, screen after typing, cursor, detail, whether it is left, erases
+        for (name, then, cursor, detail, stays, erased) in [
+            ("never taken", None, None, taken, false, 1),
+            (
+                "a turn began",
+                Some(format!("esc to interrupt\n{}", at("NOTICE"))),
+                None,
+                changed,
+                false,
+                1,
+            ),
+            (
+                "wrapped",
+                Some(wrapped.clone()),
+                Some("11 3 19"),
+                taken,
+                false,
+                1,
+            ),
+            (
+                "cursor on an earlier row",
+                Some(wrapped),
+                Some("11 2 19"),
+                taken,
+                true,
+                0,
+            ),
+            (
+                "a space after it",
+                Some(at("NOTICE ")),
+                Some("29 2 80"),
+                taken,
+                true,
+                0,
+            ),
+            (
+                "words after it",
+                Some(at("NOTICE and mine")),
+                None,
+                changed,
+                false,
+                0,
+            ),
+            (
+                "a space inside it",
+                Some(boxed("[mail] 1 new:  client inbox")),
+                None,
+                taken,
+                true,
+                0,
+            ),
+            (
+                "a space taken out",
+                Some(boxed("[mail] 1 new: clientinbox")),
+                None,
+                taken,
+                true,
+                0,
+            ),
+            (
+                "another count",
+                Some(boxed("[mail] 7 new: client inbox")),
+                None,
+                taken,
+                true,
+                0,
+            ),
+            (
+                "a login screen",
+                Some(format!("Please run /login\n{}", at("NOTICE"))),
+                None,
+                changed,
+                true,
+                0,
+            ),
+            (
+                "a question instead",
+                Some("Do you want to proceed?\n❯ 1. Yes\n".into()),
+                None,
+                changed,
+                false,
+                0,
+            ),
+        ] {
+            let (pane, dir) = fake_pane(&format!("erase-{}", name.replace(' ', "-")), &boxed(""));
+            if let Some(then) = then {
+                std::fs::write(dir.join("then"), then).unwrap();
+            }
+            if let Some(cursor) = cursor {
+                std::fs::write(dir.join("cursor"), cursor).unwrap();
+            }
+            let (got, outcome) = pane.wake("one", "1 new: client inbox", &quick(), None);
+            let want = format!("{detail}{}", if stays { left } else { "" });
+            assert_eq!(
+                (got, reason(&outcome)),
+                (want, Some("not-submitted")),
+                "{name}"
+            );
+            assert_eq!(
+                file_lines(dir.join("erased")),
+                vec![format!("{} BSpace", notice.len()); erased],
+                "{name}"
+            );
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_wake_that_cannot_erase_says_so_and_an_aborted_one_still_erases() {
+        let (pane, dir) = fake_pane("stuck", &boxed(""));
+        std::fs::write(dir.join("stuck"), "").unwrap();
+        let (detail, _) = pane.wake("one", "1 new: client inbox", &quick(), None);
+        assert_eq!(detail, "typed and not taken, notice left at the prompt");
+        std::fs::remove_dir_all(dir).unwrap();
+
+        let (pane, dir) = fake_pane("aborted", &boxed(""));
+        let abort = AtomicBool::new(true);
+        let (_, outcome) = pane.wake("one", "1 new: client inbox", &quick(), Some(&abort));
+        assert!(outcome.is_err());
+        assert_eq!(file_lines(dir.join("erased")).len(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_notice_that_was_there_before_the_wake_is_not_erased() {
+        let notice = "[mail] 1 new: client inbox";
+        for (name, screen) in [
+            ("kept-not-taken", boxed(notice)),
+            ("kept-busy", format!("esc to interrupt\n{}", boxed(notice))),
+            (
+                "kept-blocked",
+                format!("Please run /login\n{}", boxed(notice)),
+            ),
+        ] {
+            let (pane, dir) = fake_pane(name, &screen);
+            let (_, outcome) = pane.wake("one", "1 new: client inbox", &quick(), None);
+            assert!(outcome.is_err(), "{name}");
+            assert!(file_lines(dir.join("typed")).is_empty(), "{name}");
+            assert!(file_lines(dir.join("erased")).is_empty(), "{name}");
+            std::fs::remove_dir_all(dir).unwrap();
+        }
     }
 
     #[test]
