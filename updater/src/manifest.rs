@@ -30,6 +30,11 @@ pub struct Release {
 }
 
 impl Release {
+    /// The SHA-256 the manifest gives for the installer. Every platform names the one installer.
+    pub fn digest(&self) -> &str {
+        &self.digests[0]
+    }
+
     pub fn installer(&self) -> String {
         format!("openagentinbox-install-{}.sh", self.version)
     }
@@ -243,7 +248,7 @@ pub fn verify(dir: &Path, key: &[u8]) -> Result<Release> {
     let release = manifest(dir, key)?;
     let installer = release.installer();
     let actual = sha256(&dir.join(&installer))?;
-    if release.digests.iter().any(|expected| *expected != actual) {
+    if release.digest() != actual {
         return Err(format!("{installer}: the SHA-256 does not match"));
     }
     let statement = format!(
@@ -307,6 +312,12 @@ pub fn manifest(dir: &Path, key: &[u8]) -> Result<Release> {
         let expected = text(a, "sha256")?;
         if !hex(expected, 64) {
             return Err(format!("{platform}: sha256 is not valid"));
+        }
+        // One installer serves every platform, so it has one digest, and `check` can show it.
+        if digests.first().is_some_and(|d| d != expected) {
+            return Err(format!(
+                "{platform}: a different SHA-256 for the same installer"
+            ));
         }
         digests.push(expected.to_string());
     }

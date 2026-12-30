@@ -405,6 +405,7 @@ pub fn check(options: &Options) -> Result<String> {
         "latest": release.version,
         "commit": release.commit,
         "released_at": release.released_at,
+        "sha256": release.digest(),
         "update_available": order(&release.version) > order(&current),
     })
     .to_string())
