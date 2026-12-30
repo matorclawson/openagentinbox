@@ -145,6 +145,8 @@ fresh
 out=$("$shipped" check --key "$tmp/release.pub" --releases "file://$tmp/www" 2>&1) && exit 1; want 'over https only'
 out=$("$shipped" update --key "$tmp/release.pub" --base "$tmp/base" --db "$tmp/console.sqlite" --health "file://$tmp/health.json" --releases https://example.invalid 2>&1) && exit 1
 out=$("$shipped" check --key "$tmp/release.pub" --releases "http://127.0.0.1:1" 2>&1) && exit 1; want 'over https only'
+# An empty --key, as from an unset variable, does not fall back to the usual places.
+out=$("$shipped" check --key "" 2>&1) && exit 1; want '--key needs a path'
 # A file larger than its limit is refused however it is served.
 fresh; cp -R "$tmp/www" "$tmp/www.keep"; head -c 70000 /dev/zero >> "$tmp/www/latest/download/MANIFEST.json"
 out=$(run check 2>&1) && exit 1; grep -qE 'larger than|Maximum file size|Exceeded' <<<"$out" || { echo "no size refusal: $out" >&2; exit 1; }

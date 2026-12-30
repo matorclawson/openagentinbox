@@ -33,6 +33,8 @@ fn run(args: &[String]) -> manifest::Result<String> {
         }
         let value = args.next().ok_or(USAGE)?.clone();
         match arg.as_str() {
+            // Empty would mean "not given" below, and pick a key nobody asked for.
+            "--key" if value.is_empty() => return Err("--key needs a path".into()),
             "--key" => options.key = value,
             "--releases" => options.releases = value,
             "--base" => options.base = value.into(),
