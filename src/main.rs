@@ -293,6 +293,7 @@ async fn api(db: Db, path: String, mut q: Args, h: HeaderMap, body: Option<V>) -
             db.origin.clone(),
         );
         let raw = secret.clone();
+        let paired = paired.clone();
         let credential_ok = secret.len() == 43
             && secret
                 .bytes()
