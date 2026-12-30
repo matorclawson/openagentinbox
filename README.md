@@ -19,7 +19,7 @@ Under five minutes on Linux (ARM64 or AMD64) or an Apple Silicon Mac. You need B
 
 <!-- quickstart: server -->
 ```sh
-V=0.13.4
+V=0.15.0
 base=https://github.com/rodriveracom/openagentinbox/releases/download/v$V
 curl -fsSLO "$base/openagentinbox-install-$V.sh"
 curl -fsSLO "$base/SHA256SUMS"
