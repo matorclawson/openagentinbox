@@ -71,7 +71,10 @@ DIR --key PUBLIC.pem` (`updater/`, `make verify-updater`) accepts a release only
 signature and digest matches. No release key exists yet, so nothing consumes the signatures.
 
 On a systemd installation, as root, `openagentinbox-update check`, `update [--to VERSION]` and
-`rollback` use the key at `/etc/openagentinbox/release-trust.pub`. `update` runs the verified
+`rollback` use the first release key present of `/etc/ac.zeo/trust/release-trust.pub`,
+`/etc/ac.zeo/apps/ac.zeo.openagentinbox/release-trust.pub` and the older
+`/etc/openagentinbox/release-trust.pub`, which is the only one 0.16.0 reads; it must be a regular
+file, not a link. `update` runs the verified
 installer's `--upgrade`, which takes the store snapshot and restores it if the new release fails
 on its private port. Once the new release has served the public port, the updater only switches
 the program back, never the store, and refuses if the store's schema changed; recover by hand
@@ -95,7 +98,7 @@ run it once and, if it starts on that host (it needs glibc 2.39 or newer as buil
 set up the units `openagentinbox-updates.service`, `openagentinbox-apply.path` and
 `openagentinbox-apply.service`. A new installation with the managed Caddy gets the two routes;
 an existing host or a custom proxy needs `/api/updates` and `/health` routed to
-`127.0.0.1:4311` by hand. The release key goes in `/etc/openagentinbox/release-trust.pub`.
+`127.0.0.1:4311` by hand. The release key goes in `/etc/ac.zeo/trust/release-trust.pub`.
 
 Build web release archives on ENG-UK. Test deployable Go services on their
 target OS and architecture. Run Darwin tools on ENG-UK. The small VPSes

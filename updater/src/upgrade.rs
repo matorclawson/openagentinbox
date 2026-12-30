@@ -37,7 +37,7 @@ pub struct Options {
 impl Default for Options {
     fn default() -> Self {
         Options {
-            key: "/etc/openagentinbox/release-trust.pub".into(),
+            key: trust_key(Path::new("/")),
             releases: "https://github.com/rodriveracom/openagentinbox/releases".into(),
             base: "/opt/openagentinbox".into(),
             db: "/var/lib/openagentinbox/console.sqlite".into(),
@@ -47,6 +47,25 @@ impl Default for Options {
             wait: Duration::from_secs(30),
         }
     }
+}
+
+/// Where the release key may be, in the order looked at. The last is where 0.16.0 had it.
+const TRUST_KEYS: [&str; 3] = [
+    "etc/ac.zeo/trust/release-trust.pub",
+    "etc/ac.zeo/apps/ac.zeo.openagentinbox/release-trust.pub",
+    "etc/openagentinbox/release-trust.pub",
+];
+
+/// The first of those under `root` that is there, or the first of all when none is. Anything there
+/// counts, readable or not and whatever it is: a bad key is refused, not passed over for an older one.
+fn trust_key(root: &Path) -> String {
+    let absent = |path: &Path| matches!(fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+    let mut places = TRUST_KEYS.iter().map(|place| root.join(place));
+    let found = places.find(|path| !absent(path));
+    found
+        .unwrap_or_else(|| root.join(TRUST_KEYS[0]))
+        .to_string_lossy()
+        .into_owned()
 }
 
 fn fail(what: impl std::fmt::Display) -> impl FnOnce(std::io::Error) -> String {
@@ -787,6 +806,33 @@ pub fn rollback(options: &Options) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_release_key_is_looked_for_at_the_ac_zeo_places_first() {
+        let root = std::env::temp_dir().join(format!("oai-trust-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let found = || super::trust_key(&root);
+        let at = |i: usize| {
+            root.join(super::TRUST_KEYS[i])
+                .to_string_lossy()
+                .into_owned()
+        };
+        let put = |i: usize| {
+            let path = root.join(super::TRUST_KEYS[i]);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "key").unwrap();
+        };
+        assert_eq!(found(), at(0));
+        put(2);
+        assert_eq!(found(), at(2));
+        put(1);
+        assert_eq!(found(), at(1));
+        // A link that leads nowhere is there, so it is chosen and then refused.
+        std::fs::create_dir_all(root.join("etc/ac.zeo/trust")).unwrap();
+        std::os::unix::fs::symlink("nowhere", root.join(super::TRUST_KEYS[0])).unwrap();
+        assert_eq!(found(), at(0));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     use super::loopback;
 
     #[test]
