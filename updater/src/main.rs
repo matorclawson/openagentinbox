@@ -49,7 +49,7 @@ fn run(args: &[String]) -> manifest::Result<String> {
     }
     match words[..] {
         ["verify", dir] => {
-            let pem = manifest::read_text(Path::new(&options.key))?;
+            let pem = manifest::read_text(Path::new(&options.key_path()))?;
             let release = manifest::verify(Path::new(dir), &manifest::public_key(&pem)?)?;
             Ok(format!(
                 "verified {} at {}, released {}, for {}",

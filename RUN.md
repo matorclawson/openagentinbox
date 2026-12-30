@@ -70,8 +70,8 @@ key signs it on their own computer with `node scripts/sign-release.mjs DIR KEY.p
 DIR --key PUBLIC.pem` (`updater/`, `make verify-updater`) accepts a release only if every
 signature and digest matches. No release key exists yet, so nothing consumes the signatures.
 
-On a systemd installation, as root, `openagentinbox-update check`, `update [--to VERSION]` and
-`rollback` use the first release key present of `/etc/ac.zeo/trust/release-trust.pub`,
+On a systemd installation, as root, `openagentinbox-update check` and `update [--to VERSION]`
+use the first release key present of `/etc/ac.zeo/trust/release-trust.pub`,
 `/etc/ac.zeo/apps/ac.zeo.openagentinbox/release-trust.pub` and the older
 `/etc/openagentinbox/release-trust.pub`, which is the only one 0.16.0 reads; it must be a regular
 file, not a link. `update` runs the verified

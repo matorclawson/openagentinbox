@@ -24,6 +24,7 @@ const HISTORY: &str = "history.json";
 const REMEMBERED: usize = 20;
 
 pub struct Options {
+    /// The release key given with `--key`; empty means the usual places, see `key_path`.
     pub key: String,
     pub releases: String,
     pub base: PathBuf,
@@ -37,7 +38,7 @@ pub struct Options {
 impl Default for Options {
     fn default() -> Self {
         Options {
-            key: trust_key(Path::new("/")),
+            key: String::new(),
             releases: "https://github.com/rodriveracom/openagentinbox/releases".into(),
             base: "/opt/openagentinbox".into(),
             db: "/var/lib/openagentinbox/console.sqlite".into(),
@@ -45,6 +46,21 @@ impl Default for Options {
             service: "openagentinbox.service".into(),
             to: None,
             wait: Duration::from_secs(30),
+        }
+    }
+}
+
+impl Options {
+    /// Looked up each time, so that a running service follows a key that has moved.
+    pub fn key_path(&self) -> String {
+        self.key_under(Path::new("/"))
+    }
+
+    fn key_under(&self, root: &Path) -> String {
+        if self.key.is_empty() {
+            trust_key(root)
+        } else {
+            self.key.clone()
         }
     }
 }
@@ -97,13 +113,14 @@ impl Drop for Staging {
 }
 
 fn key(options: &Options) -> Result<Vec<u8>> {
-    let path = Path::new(&options.key);
+    let name = options.key_path();
+    let path = Path::new(&name);
     let file = manifest::open(path)?;
     let meta = file.metadata().map_err(fail(path.display()))?;
     // SAFETY: geteuid has no arguments and cannot fail.
     let user = unsafe { libc::geteuid() };
     if meta.mode() & 0o022 != 0 || (meta.uid() != 0 && meta.uid() != user) {
-        return Err(format!("{}: others can write the release key", options.key));
+        return Err(format!("{name}: others can write the release key"));
     }
     let mut pem = String::new();
     file.take(4096)
@@ -823,9 +840,18 @@ mod tests {
             std::fs::write(path, "key").unwrap();
         };
         assert_eq!(found(), at(0));
+        // The same options follow the key to a new place; a key that was given stays.
+        let usual = super::Options::default();
+        let given = super::Options {
+            key: "/given.pub".into(),
+            ..super::Options::default()
+        };
         put(2);
         assert_eq!(found(), at(2));
+        assert_eq!(usual.key_under(&root), at(2));
         put(1);
+        assert_eq!(usual.key_under(&root), at(1));
+        assert_eq!(given.key_under(&root), "/given.pub");
         assert_eq!(found(), at(1));
         // A link that leads nowhere is there, so it is chosen and then refused.
         std::fs::create_dir_all(root.join("etc/ac.zeo/trust")).unwrap();
