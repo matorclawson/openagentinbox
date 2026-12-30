@@ -133,7 +133,7 @@ fn worker(
         }
         Platform::Linux => {
             let body = format!(
-                "[Unit]\nDescription=OpenAgentInbox paired host onboarding\n[Service]\nExecStart={} onboard {} --watch\nRestart=on-failure\nRestartSec=60\nUMask=0077\n[Install]\nWantedBy=default.target\n",
+                "[Unit]\nDescription=OpenAgentInbox paired host onboarding\n[Service]\nType=exec\nExecStart={} onboard {} --watch\nRestart=on-failure\nRestartSec=60\nUMask=0077\n[Install]\nWantedBy=default.target\n",
                 unit_arg(exe),
                 unit_arg(origin)
             );
@@ -155,10 +155,12 @@ fn worker_names(origin: &str) -> (String, String) {
     )
 }
 
-/// Whether `body` is this worker's definition under `name`, with any client path.
+/// Whether `body` is this worker's definition under `name`, with any client path. The Go client
+/// writes no `Type=` line.
 fn our_worker(platform: Platform, origin: &str, name: &str, body: &[u8]) -> bool {
     let template = worker(platform, Path::new(""), &EXE.to_string(), origin, name).2;
-    std::str::from_utf8(body).is_ok_and(|body| fits(&template, body))
+    let go = template.replace("Type=exec\n", "");
+    std::str::from_utf8(body).is_ok_and(|body| fits(&template, body) || fits(&go, body))
 }
 
 /// Whether a service was running and was set to start at login.
@@ -177,6 +179,8 @@ trait Manager {
     fn stop(&mut self, id: &str) -> Result<()>;
     /// Puts back a service that was stopped, as it was. Its file is already in place.
     fn restore(&mut self, id: &str, path: &Path, was: State) -> Result<()>;
+    /// Makes the manager drop a service whose file has been removed.
+    fn forget(&mut self) -> Result<()>;
 }
 
 struct Host(Platform);
@@ -264,6 +268,13 @@ impl Manager for Host {
         Ok(())
     }
 
+    fn forget(&mut self) -> Result<()> {
+        if self.0 == Platform::Linux {
+            run("systemctl", &["--user", "daemon-reload"])?;
+        }
+        Ok(())
+    }
+
     fn restore(&mut self, id: &str, path: &Path, was: State) -> Result<()> {
         if self.0 == Platform::Darwin {
             return if was.running {
@@ -286,8 +297,24 @@ impl Manager for Host {
 /// Puts the new worker in the place of the Go client's, so that only one watches the workspace. The
 /// earlier definition is removed only once the new one has started. If it does not start, what was
 /// there before is put back. A file under the Go name that the Go client would not have written
-/// stays, and keeps running.
+/// stays, and keeps running. One install at a time looks, changes and puts back.
 fn replace_worker(
+    platform: Platform,
+    home: &Path,
+    exe: &str,
+    origin: &str,
+    manager: &mut impl Manager,
+) -> Result<()> {
+    let name = worker_names(origin).0;
+    let path = worker(platform, home, exe, origin, &name).1;
+    let dir = files::parent(&path);
+    files::private_dir(&dir)?;
+    crate::notify::locked(&dir.join(format!(".{name}.lock")), true, || {
+        cut_over(platform, home, exe, origin, manager)
+    })
+}
+
+fn cut_over(
     platform: Platform,
     home: &Path,
     exe: &str,
@@ -326,14 +353,28 @@ fn replace_worker(
         Some(_) => manager.stop(&go_id),
         None => Ok(()),
     };
-    if let Err(failed) = stopped.and_then(|()| manager.start(&id, &path)) {
-        // The new worker may be partly loaded or enabled.
-        let mut undo = vec![manager.stop(&id)];
+    let mut tried = false;
+    let started = stopped.and_then(|()| {
+        tried = true;
+        manager.start(&id, &path)
+    });
+    if let Err(failed) = started {
+        // A worker whose start was tried may be partly loaded or enabled. One that was never
+        // started is unknown to the manager, which would refuse to stop it.
+        let mut undo = if tried {
+            vec![manager.stop(&id)]
+        } else {
+            Vec::new()
+        };
+        let had = previous.is_some() || go.is_some();
         match previous {
             Some((old, was)) => undo.push(
                 put(&path, ".onboarding-", &old).and_then(|()| manager.restore(&id, &path, was)),
             ),
-            None => undo.push(std::fs::remove_file(&path).map_err(Into::into)),
+            None => {
+                undo.push(std::fs::remove_file(&path).map_err(Into::into));
+                undo.push(manager.forget());
+            }
         }
         if let Some(was) = go {
             undo.push(manager.restore(&go_id, &go_path, was));
@@ -342,7 +383,9 @@ fn replace_worker(
             .into_iter()
             .filter_map(|done| done.err().map(|e| e.to_string()))
             .collect();
-        return Err(if left.is_empty() {
+        return Err(if left.is_empty() && !had {
+            format!("{failed}; nothing was left installed")
+        } else if left.is_empty() {
             format!("{failed}; the earlier service was put back")
         } else {
             format!(
@@ -355,13 +398,18 @@ fn replace_worker(
     if go.is_some() {
         std::fs::remove_file(&go_path)?;
         println!("Removed the earlier service: {}", go_path.display());
+        // The new worker runs, so a manager that still lists the old one is only said.
+        if let Err(e) = manager.forget() {
+            eprintln!("openagentinbox-client: {e}");
+        }
     }
     Ok(())
 }
 
 /// Installs and starts the onboarding watcher of one workspace. The caller has checked the pairing.
 pub fn install_worker(home: &Path, origin: &str) -> Result<()> {
-    let platform = platform()?;
+    let platform =
+        platform().map_err(|_| "run onboard --watch under this host's process supervisor")?;
     let exe = current_exe()?;
     let name = worker_names(origin).0;
     let path = worker(platform, home, &exe, origin, &name).1;
@@ -670,6 +718,8 @@ mod tests {
         assert!(unit.contains(
             r#"ExecStart="/opt/50%%/$$user/client" onboard "https://inbox.example" --watch"#
         ));
+        // A start is acknowledged only once the client runs.
+        assert!(unit.contains("\n[Service]\nType=exec\n"));
 
         std::fs::remove_dir_all(home).ok();
     }
@@ -721,6 +771,9 @@ mod tests {
             self.services.insert(id.into(), was);
             Ok(())
         }
+        fn forget(&mut self) -> Result<()> {
+            self.call("forget".into())
+        }
     }
 
     const RUNNING: State = State {
@@ -736,6 +789,7 @@ mod tests {
             let home = fresh_dir("cutover");
             let (id, path, body) = worker(platform, &home, "/opt/new", origin, &current);
             let (go_id, go_path, go_body) = worker(platform, &home, "/opt/go-client", origin, &go);
+            let go_body = go_body.replace("Type=exec\n", "");
             let mut fake = Fake::default();
             put(&go_path, ".t-", &go_body).unwrap();
             fake.services.insert(go_id.clone(), RUNNING);
@@ -749,6 +803,19 @@ mod tests {
                 assert_eq!(std::fs::read_to_string(&go_path).unwrap(), go_body);
                 assert!(!path.exists());
             }
+
+            // A worker that was never started is not stopped, and nothing earlier is claimed.
+            std::fs::remove_file(&go_path).unwrap();
+            fake.fail = vec![format!("start {id}")];
+            let failed = replace_worker(platform, &home, "/opt/new", origin, &mut fake)
+                .unwrap_err()
+                .to_string();
+            assert!(failed.ends_with("nothing was left installed"), "{failed}");
+            assert!(!path.exists());
+            put(&go_path, ".t-", &go_body).unwrap();
+            fake.fail = vec![format!("stop {go_id}"), format!("stop {id}")];
+            assert!(replace_worker(platform, &home, "/opt/new", origin, &mut fake).is_err());
+            assert_eq!(fake.fail, [format!("stop {id}")]);
 
             // With no clear answer about a service, nothing is changed.
             for asked in [&go_id, &id] {
@@ -800,6 +867,30 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&go_path).unwrap(), changed);
             std::fs::remove_dir_all(home).unwrap();
         }
+    }
+
+    #[test]
+    fn a_second_install_waits_for_the_first() {
+        let origin = "https://inbox.example";
+        let name = worker_names(origin).0;
+        let home = fresh_dir("one-at-a-time");
+        let path = worker(Platform::Linux, &home, "/opt/new", origin, &name).1;
+        let dir = files::parent(&path);
+        files::private_dir(&dir).unwrap();
+        let second = crate::notify::locked(&dir.join(format!(".{name}.lock")), true, || {
+            let (home, path) = (home.clone(), path.clone());
+            let second = std::thread::spawn(move || {
+                let mut fake = Fake::default();
+                replace_worker(Platform::Linux, &home, "/opt/new", origin, &mut fake).unwrap();
+            });
+            std::thread::sleep(Duration::from_millis(200));
+            assert!(!path.exists());
+            Ok(second)
+        })
+        .unwrap();
+        second.join().unwrap();
+        assert!(path.exists());
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
