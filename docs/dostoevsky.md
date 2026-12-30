@@ -22,7 +22,7 @@ Dostoevsky's journal PublishBatch can persist a prefix on an unsuccessful batch.
 
 ## Moving to the Rust library
 
-The Rust port is to use the Rust `dostoevsky` crate from the same repository, in place of the Go module. The crate is not on crates.io. A release of OpenAgentInbox takes it at the qualified `v0.6.0`; `v0.6.0-alpha.2` is for development and staging only.
+The Rust port is to use the Rust `dostoevsky` crate from the same repository, in place of the Go module. The crate is not on crates.io. There is no `v0.6.0` tag yet. A release of OpenAgentInbox that uses the crate waits until `v0.6.0` is tagged and qualified; until then `v0.6.0-alpha.2` is for development and staging only.
 
 | Used today | In the Rust crate | What changes |
 | --- | --- | --- |
