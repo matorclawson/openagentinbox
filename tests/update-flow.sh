@@ -81,6 +81,18 @@ serving(){ grep -qF "\"version\":\"$1\"" "$tmp/health.json" && [[ $(cat "$tmp/ba
 mail(){ python3 -I -c 'import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute("SELECT count(*) FROM mail").fetchone()[0])' "$tmp/console.sqlite"; }
 
 fresh; out=$(run check); want '"current":"1.0.0"'; want '"latest":"1.1.0"'; want '"update_available":true'
+want "\"sha256\":\"$(sha256sum "$tmp/www/download/v1.1.0/openagentinbox-install-1.1.0.sh" | cut -d' ' -f1)\""
+# A signed manifest that gives two digests for the one installer is refused, so none of them is shown.
+cp -R "$tmp/www/latest/download" "$tmp/www/latest.good"
+node -e '
+const { createPrivateKey, sign } = require("node:crypto"), { readFileSync, writeFileSync } = require("node:fs")
+const [dir, key] = process.argv.slice(1), m = JSON.parse(readFileSync(dir + "/MANIFEST.json"))
+m.artifacts["linux-arm64"].sha256 = "0".repeat(64)
+const bytes = Buffer.from(JSON.stringify(m, null, 2) + "\n")
+writeFileSync(dir + "/MANIFEST.json", bytes)
+writeFileSync(dir + "/MANIFEST.json.sig", sign(null, bytes, createPrivateKey(readFileSync(key))).toString("base64") + "\n")' "$tmp/www/latest/download" "$tmp/release.pem"
+out=$(run check 2>&1) && exit 1; want 'a different SHA-256 for the same installer'
+rm -rf "$tmp/www/latest/download"; mv "$tmp/www/latest.good" "$tmp/www/latest/download"
 [[ $(cat "$tmp/base/active/openagentinboxd") == 1.0.0 ]]
 out=$(run update); want 'updated 1.0.0 to 1.1.0'; serving 1.1.0
 remembered(){ python3 -I -c 'import json,sys; print(",".join(e["from"]+">"+e["to"]+" "+e["result"] for e in json.load(open(sys.argv[1]))))' "$tmp/base/history.json"; }
