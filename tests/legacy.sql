@@ -133,7 +133,7 @@ CREATE TABLE IF NOT EXISTS seats (
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
 INSERT INTO seats(seat,seat_type,status) VALUES('alpha','agent','active');
--- Known synthetic credentials, stored as 0.16.0 stores them (SHA-256 hex). delta stays active.
+-- Known synthetic credentials (43 characters, like issued ones), stored as SHA-256 hex. delta stays active.
 -- retired is revoked the way 0.16.0 revokes, by clearing the key.
-INSERT INTO agents VALUES('delta','fc9121a4ba3a5c1acc57f2c0f604191cdb2e96ba77316efc88e73f219dcf93ae'),('retired','c4d2847393673ea6fa32b6c542ea4d030609d794b9545e26290117b13817a7c6');
+INSERT INTO agents VALUES('delta','ad3fc6208480475cc00fadba15a8f7c324e5e34840e30b6cf1676171f74b57bc'),('retired','be03e28501d8aaf2d6ae023f2f5a8a0a75fe78218ca5cc65ff7366b6b406fb1c');
 UPDATE agents SET key=NULL WHERE name='retired';

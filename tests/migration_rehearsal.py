@@ -127,11 +127,12 @@ def authorize(binary,env,dest,home,synthetic):
             return False
         if synthetic:
             # An active 0.16.0 key survives until rotation. A revoked one stays refused.
-            call('synthetic-0160-active','agent/inbox')
-            if not refused('synthetic-0160-revoked'):
+            active,revoked=(n.ljust(43,'x') for n in ('synthetic-0160-active','synthetic-0160-revoked'))
+            call(active,'agent/inbox')
+            if not refused(revoked):
                 raise RuntimeError('revoked 0.16.0 credential was not refused')
             call(operator,'admin/rotate',{'name':'delta'})
-            if not refused('synthetic-0160-active'):
+            if not refused(active):
                 raise RuntimeError('rotated 0.16.0 credential was not refused')
             print('PASS synthetic 0.16.0 keys: active kept until rotation, revoked and rotated refused')
         if agent:
