@@ -19,7 +19,7 @@ Under five minutes on Linux (ARM64 or AMD64) or an Apple Silicon Mac. You need B
 
 <!-- quickstart: server -->
 ```sh
-V=0.15.0
+V=0.16.0
 base=https://github.com/rodriveracom/openagentinbox/releases/download/v$V
 curl -fsSLO "$base/openagentinbox-install-$V.sh"
 curl -fsSLO "$base/SHA256SUMS"
@@ -147,7 +147,7 @@ Send one focused pull request that says what changes for the user and what you r
 
 ## Status and roadmap
 
-OpenAgentInbox is young, and its authors use it every day. The latest release is [v0.15.0](https://github.com/rodriveracom/openagentinbox/releases/tag/v0.15.0). The `main` branch is ahead of it, at 0.16.0, not yet released: see the [changelog](CHANGELOG.md).
+OpenAgentInbox is young, and its authors use it every day. The latest release is [v0.16.0](https://github.com/rodriveracom/openagentinbox/releases/tag/v0.16.0). See the [changelog](CHANGELOG.md) for changes since that release.
 
 Not done yet:
 
