@@ -1,5 +1,5 @@
 """Exercise only a temporary HOME, loopback and the isolated-fixtures build."""
-import json, os, socket, subprocess, tempfile, time
+import json, os, socket, subprocess, tempfile, time, uuid
 from pathlib import Path
 from urllib.request import urlopen
 
@@ -38,14 +38,18 @@ with tempfile.TemporaryDirectory() as tmp:
         s.bind(('127.0.0.1',0))
         env['INBOX_PORT']=str(s.getsockname()[1])
     origin='http://127.0.0.1:'+env['INBOX_PORT']
+    env['INBOX_DEPLOY_INSTANCE']=instance=str(uuid.uuid4())
     p=subprocess.Popen([binary,'serve'],env=env,cwd=home)
     try:
         for _ in range(100):
+            assert p.poll() is None, 'server exited during startup'
             try:
-                urlopen(origin+'/api/health',timeout=1).read()
-                break
+                health=json.load(urlopen(origin+'/api/health',timeout=1))
             except OSError:
                 time.sleep(.05)
+                continue
+            assert health['instance']==instance, 'another server holds the port'
+            break
         else:
             raise RuntimeError('server startup')
         for seat in ['alpha','beta']:

@@ -13,7 +13,7 @@ home=Path(tmp.name)
 with socket.socket() as s:
  s.bind(('127.0.0.1',0));port=s.getsockname()[1]
 origin=f'http://127.0.0.1:{port}'
-env=dict(os.environ,HOME=str(home),INBOX_DATA=str(home/'db'),INBOX_PORT=str(port))
+env=dict(os.environ,HOME=str(home),INBOX_DATA=str(home/'db'),INBOX_PORT=str(port),INBOX_DEPLOY_INSTANCE=os.urandom(16).hex())
 def cmd(*args,**kwargs):
  return sp.check_output([binary,*args],env={**env,**kwargs},text=True).strip()
 op=cmd('init')
@@ -21,8 +21,11 @@ def start():
  global proc
  proc=sp.Popen([binary,'serve'],env=env)
  for _ in range(60):
-  try:urlopen(origin+'/api/health').read();return
-  except OSError:time.sleep(.05)
+  assert proc.poll() is None,'server exited during startup'
+  try:health=json.load(urlopen(origin+'/api/health',timeout=1))
+  except OSError:time.sleep(.05);continue
+  assert health['instance']==env['INBOX_DEPLOY_INSTANCE'],'another server holds the port'
+  return
  raise RuntimeError('failed to start')
 def stop():proc.terminate();proc.wait()
 def api(token,path,data=None,status=200):
