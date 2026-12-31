@@ -97,7 +97,7 @@ def snapshot_digest(path):
             h.update(chunk)
     return h.hexdigest()
 
-def authorize(binary,env,dest,home):
+def authorize(binary,env,dest,home,synthetic):
     """A healthy daemon can still refuse every caller. Sign in on the disposable copy."""
     origin='http://127.0.0.1:'+env['INBOX_PORT']
     client=build_opener(ProxyHandler({}))
@@ -119,6 +119,21 @@ def authorize(binary,env,dest,home):
     process=launch(binary,env,origin,cwd=home)
     try:
         call(operator,'admin/overview')
+        def refused(token):
+            try:
+                call(token,'agent/inbox')
+            except RuntimeError as error:
+                return str(error).endswith('HTTP 401')
+            return False
+        if synthetic:
+            # An active 0.16.0 key survives until rotation. A revoked one stays refused.
+            call('synthetic-0160-active','agent/inbox')
+            if not refused('synthetic-0160-revoked'):
+                raise RuntimeError('revoked 0.16.0 credential was not refused')
+            call(operator,'admin/rotate',{'name':'delta'})
+            if not refused('synthetic-0160-active'):
+                raise RuntimeError('rotated 0.16.0 credential was not refused')
+            print('PASS synthetic 0.16.0 keys: active kept until rotation, revoked and rotated refused')
         if agent:
             token=call(operator,'admin/rotate',{'name':agent[0]})['token']
             call(token,'agent/inbox')
@@ -174,7 +189,7 @@ def main():
             print(f'open={attempt} elapsed_s={time.monotonic()-started:.3f} files_bytes={occupied} '
                   f'child_ru_maxrss={resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss} '
                   f'checker_ru_maxrss={resource.getrusage(resource.RUSAGE_SELF).ru_maxrss}')
-        authorize(binary,env,dest,home)
+        authorize(binary,env,dest,home,args.synthetic)
         if snapshot_digest(source)!=snapshot_hash:
             raise RuntimeError("reference snapshot changed during rehearsal")
         print('PASS M02 copy and reopen', 'synthetic only' if args.synthetic else 'operator-supplied sanitized fixture')

@@ -92,7 +92,7 @@ printf '%s\n' "$status" >"$RECEIPTS/exit-code"
 exit "$status"
 ```
 
-Use APPROVED_COPY only on the designated migration lane. Supply an absolute path to a single-link, sanitized, offline, sidecar-free file under the same approved runner root, outside the checkout. Compare its independently recorded SHA-256 to the operator-supplied M02 line. Retain disk, RSS, both opens, object comparisons, epoch and FTS probes, and restore results. Separately demonstrate revoked legacy credentials, successful explicit regrant and recovery. Keep database bytes and credentials out of the returned logs.
+Use APPROVED_COPY only on the designated migration lane. Supply an absolute path to a single-link, sanitized, offline, sidecar-free file under the same approved runner root, outside the checkout. Compare its independently recorded SHA-256 to the operator-supplied M02 line. Retain disk, RSS, both opens, object comparisons, epoch and FTS probes, and restore results. Upgrading does not revoke anything by itself. An active 0.16.0 agent credential keeps working until that seat is rotated, and a seat revoked before the upgrade stays refused. Revoking in bulk and rotating each seat are manual operator steps. Separately demonstrate that a revoked legacy credential is refused, that a rotated one is refused, and that explicit regrant and recovery succeed. Keep database bytes and credentials out of the returned logs.
 
 ### Acceptance and open work
 
