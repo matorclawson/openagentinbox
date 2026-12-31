@@ -105,13 +105,35 @@ fn live(c: &Connection, q: &Args) -> Result<V> {
     )?);
     v["pending"] = json!(tuples(
         c,
-        "SELECT name,code,expires,peer,'','' FROM enrollments WHERE expires>?",
+        "SELECT e.name,e.code,e.expires,e.peer,coalesce(r.machine,''),coalesce(c.label,'') FROM enrollments e LEFT JOIN enrollment_requesters r ON r.code=e.code LEFT JOIN paired_cli c ON c.id=r.paired AND c.paired_at IS NOT NULL WHERE e.expires>? ORDER BY e.expires,e.code",
         [now()]
     )?);
     v["stale"]=json!(c.query_row("SELECT count(*) FROM mail_receipts JOIN messages USING(id) WHERE state IN ('pending','accepted','deferred') AND created_at<=?",[now()-259200000],|r|r.get::<_,i64>(0))?);
     Ok(v)
 }
-pub fn enroll(c: &Connection, origin: &str, key: &str, v: &V) -> Result<V> {
+// The machine name is only the client's own statement. It is shown to the owner, so it stays short
+// and loses control, direction and other invisible characters.
+fn claimed_machine(name: &str) -> String {
+    let hidden = |c: char| {
+        c.is_control()
+            || matches!(c as u32,
+                0xAD | 0x600..=0x605 | 0x61C | 0x6DD | 0x70F | 0x890..=0x891 | 0x8E2 | 0x180E
+                | 0x200B..=0x200F | 0x2028..=0x202E | 0x2060..=0x2064 | 0x2066..=0x206F
+                | 0xE000..=0xF8FF | 0xFEFF | 0xFFF9..=0xFFFB | 0x110BD | 0x110CD
+                | 0x13430..=0x1343F | 0x1BCA0..=0x1BCA3 | 0x1D173..=0x1D17A
+                | 0xE0000..=0xE007F | 0xF0000..=0x10FFFF)
+    };
+    let shown: String = name.chars().filter(|c| !hidden(*c)).collect();
+    shown.trim().chars().take(64).collect()
+}
+/// `paired` is the hash of the paired client's credential, or empty.
+pub fn enroll(
+    c: &Connection,
+    origin: &str,
+    key: &str,
+    paired: &str,
+    v: &V,
+) -> Result<V> {
     let a = field(v, "name")?;
     if !name(a) || a == "operator" {
         return Err(BAD);
@@ -148,7 +170,12 @@ pub fn enroll(c: &Connection, origin: &str, key: &str, v: &V) -> Result<V> {
         return Err(Error(429, "too many requests"));
     }
     let code = Uuid::new_v4().simple().to_string()[..12].to_uppercase();
-    c.execute("INSERT INTO enrollments(code,key,name,expires,peer) VALUES(?,?,?,?,'local') ON CONFLICT(key) DO NOTHING",params![code,key,a,now()+600000])?;
+    if c.execute("INSERT INTO enrollments(code,key,name,expires,peer) VALUES(?,?,?,?,'local') ON CONFLICT(key) DO NOTHING",params![code,key,a,now()+600000])? == 1 {
+        c.execute(
+            "INSERT OR REPLACE INTO enrollment_requesters VALUES(?,?,coalesce((SELECT id FROM paired_cli WHERE credential_hash=? AND paired_at IS NOT NULL),''))",
+            params![code, claimed_machine(v["host"].as_str().unwrap_or("")), paired],
+        )?;
+    }
     let (code, expires): (String, i64) = c.query_row(
         "SELECT code,expires FROM enrollments WHERE key=? AND name=?",
         [key, a],
@@ -159,6 +186,10 @@ pub fn enroll(c: &Connection, origin: &str, key: &str, v: &V) -> Result<V> {
         json!({"status":"pending","name":a,"code":code,"expires":expires,"approval_url":format!("{origin}/?enroll={code}")}),
     )
 }
+const TAKEN: Error = Error(
+    409,
+    "Inbox already assigned, or held for a paired client. Dismiss this request.",
+);
 const EXPIRED: Error = Error(
     404,
     "This enrollment request has expired or was already handled",
@@ -182,7 +213,9 @@ fn approve(c: &Connection, v: &V, yes: bool) -> Result<()> {
         .optional()?
         .ok_or(EXPIRED)?;
     if yes {
-        c.execute("INSERT INTO agents(name,key) VALUES(?,?)", [a, &k])?;
+        if c.execute("INSERT OR IGNORE INTO agents(name,key) VALUES(?,?)", [a, &k])? == 0 {
+            return Err(TAKEN);
+        }
     }
     audit(c, "operator", if yes { "approved" } else { "dismissed" }, a)
 }

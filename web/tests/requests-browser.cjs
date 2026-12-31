@@ -54,7 +54,7 @@ async function freePort() {
     browser = await chromium.launch({
       executablePath: chrome.endsWith(".app") ? path.join(chrome, "Contents", "MacOS", "Google Chrome") : chrome,
       env,
-      ...(process.platform === "linux" ? { args: ["--no-sandbox", "--disable-dev-shm-usage", "--no-zygote", "--single-process"] } : {}),
+      ...(process.platform === "linux" ? { args: ["--no-sandbox", "--disable-dev-shm-usage", "--no-zygote"] } : {}),
     });
     const page = await (await browser.newContext({ viewport: { width: 1200, height: 900 } })).newPage();
     page.setDefaultTimeout(10000);
@@ -178,24 +178,29 @@ async function freePort() {
     await pages.getByText("Page 1 of 26").waitFor();
     await pages.getByRole("button", {name: "Next"}).click();
     await table.getByRole("link", {name: "Pagination fixture 20"}).waitFor();
-    for (let number = 3; number <= 25; number++) {
+    // Hold back the server's final batch, wherever its size puts the first page of it.
+    const batchSize = await page.evaluate(async () => (await (await fetch("/api/desk/overdue-requests?seat=&batch=0")).json()).batchSize);
+    const lastBatch = Math.floor(500 / batchSize), boundary = lastBatch * batchSize / 20 + 1;
+    const next = async number => {
       await pages.getByRole("button", {name: "Next"}).click();
       await pages.getByText("Page " + number + " of 26", {exact: true}).waitFor();
-    }
+    };
+    for (let number = 3; number < boundary; number++) await next(number);
     // Keep the pager available while the browser fetches the final batch.
     const releaseBatch = Promise.withResolvers();
-    await page.route(/\/api\/desk\/overdue-requests\?seat=&batch=1$/, async route => {
+    await page.route(new RegExp("/api/desk/overdue-requests\\?seat=&batch=" + lastBatch + "$"), async route => {
       await releaseBatch.promise;
       await route.continue();
     });
     try {
       await pages.getByRole("button", {name: "Next"}).click();
       await panel.getByText("Loading overdue requests…", {exact: true}).waitFor();
-      await pages.getByText("Page 26 of 26", {exact: true}).waitFor();
+      await pages.getByText("Page " + boundary + " of 26", {exact: true}).waitFor();
       if (!await pages.getByRole("button", {name: "Previous"}).isEnabled()) throw Error("Could not page back while the final batch loads");
     } finally {
       releaseBatch.resolve();
     }
+    for (let number = boundary + 1; number <= 26; number++) await next(number);
     await table.getByRole("link", {name: "Pagination fixture 500", exact: true}).waitFor();
     if (await table.getByRole("row").count() !== 2) throw Error("The final page should contain one request");
     await table.getByRole("button", {name: "Resolve Pagination fixture 500", exact: true}).click();
