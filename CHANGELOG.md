@@ -5,6 +5,7 @@
 - Stream the bounded merge on older SQLite builds and verify first-page work in Python and Rust.
 - Keep a confirmed historical Sent pane mounted across rapid clicks and out-of-order replies.
 - Classify migration holds without printing SQL definitions. Include the focused browser journey in the native gate.
+- Keep the native gate's scratch space in the gate account's own directory on macOS, where the runner root is read-only.
 - See docs/OpenAgentInbox-Review-b731.md for the qualification checklist.
 
 ## 0.17.0-alpha.12 (source candidate)

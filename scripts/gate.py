@@ -1,5 +1,5 @@
 """Managed native checks only. Run Darwin inside the controller host lease."""
-import argparse,resource,time,fcntl,os,pwd,shutil,subprocess,sys,tempfile
+import argparse,resource,time,fcntl,os,pwd,secrets,shutil,subprocess,sys,tempfile
 from pathlib import Path
 parser=argparse.ArgumentParser()
 parser.add_argument('--repeat',action='store_true')
@@ -12,6 +12,8 @@ if not mac and sys.platform!="linux":
 if args.darwin and not mac:
     sys.exit("Darwin gate requires a native Mac")
 runner=Path("/Users/Shared/ac.zeo" if mac else "/srv/ac.zeo/runners")
+# The Mac runner root is root-owned: the gate account writes in gate-work.
+scratch=runner/"gate-work" if mac else runner
 account="ac-zeo-gate" if mac else "ac-zeo-runner"
 source=Path(__file__).resolve().parents[1]
 if os.geteuid()==0 or pwd.getpwuid(os.geteuid()).pw_name!=account:
@@ -37,8 +39,11 @@ if not Path(os.environ.get("CHROME_PATH","")).is_file():
 os.umask(0o077)
 with os.fdopen(os.open(runner/'host.lock',os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600),'r+') as lock:
     fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-    with tempfile.TemporaryDirectory(dir=runner,prefix='o-') as work:
-        root=Path(work)
+    # A short name keeps test sockets inside the portable path budget.
+    root=scratch/('o'+secrets.token_hex(2))
+    root.mkdir(mode=0o700)
+    try:
+        work=str(root)
         env={'PATH':os.environ['PATH'],'HOME':work,'LANG':'C.UTF-8','NEXT_TELEMETRY_DISABLED':'1',
              'CHROME_PATH':os.environ['CHROME_PATH'],'CARGO_BUILD_JOBS':'1','TEST_PROFILE':'release','INBOX_PRECHECKED':'1'}
         for var in ['TMPDIR','CARGO_TARGET_DIR','CARGO_HOME','npm_config_cache','XDG_CACHE_HOME','TMUX_TMPDIR']:
@@ -110,3 +115,5 @@ with os.fdopen(os.open(runner/'host.lock',os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o6
                 run('node','web/tests/browser.cjs',str(exe))
         for suite in ['v3/cases','v1/read-service']:
             run('python3','scripts/conformance.py','--client','rust='+str(exe),'--daemon',str(exe),'--read-service',str(exe),'--case-directory','contracts/'+suite)
+    finally:
+        shutil.rmtree(root)
