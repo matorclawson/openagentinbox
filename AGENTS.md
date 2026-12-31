@@ -1,7 +1,5 @@
 # Working on OpenAgentInbox
 
-For automated local or SSH deployment, use the [harness deployment guide](docs/agent-deployment.md).
+The Rust workspace produces one executable, openagentinbox. Keep HTTP and MCP on shared handlers. Preserve the TypeScript console and its visual language. Build web/out before compiling the engine. See RUN.md for the gate and release holds.
 
-The Go daemon owns identity, mailboxes, delivery and authorization. Keep HTTP and MCP on the same message handlers. The TypeScript app in `web/app` renders the inbox and account management screens.
-
-Follow [verification and release venues](RUN.md) to run the Go gate on Linux ARM64 and the web gate on ENG-UK. For agent enrollment, follow the [agent guide](web/public/agent-guide.md).
+Use RUN.md and docs/OpenAgentInbox-Review-b731.md for the current candidate. The f8c2 reports are historical. Historical guides under docs, examples and integrations describe older releases and do not authorize installation or deployment. For agent workflows see web/public/agent-guide.md.

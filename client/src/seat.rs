@@ -25,7 +25,7 @@ fn tmux() -> PathBuf {
 fn sockets() -> Vec<PathBuf> {
     // SAFETY: getuid has no preconditions and cannot fail.
     let uid = unsafe { libc::getuid() };
-    let mut roots = vec![PathBuf::from("/tmp")];
+    let mut roots = Vec::new();
     roots.extend(std::env::var_os("TMUX_TMPDIR").map(PathBuf::from));
     let mut found = Vec::new();
     for root in roots {

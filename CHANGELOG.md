@@ -1,6 +1,56 @@
 # Changelog
 
-## Unreleased
+## 0.17.0-alpha.13 (source candidate)
+
+- Stream the bounded merge on older SQLite builds and verify first-page work in Python and Rust.
+- Keep a confirmed historical Sent pane mounted across rapid clicks and out-of-order replies.
+- Classify migration holds without printing SQL definitions. Include the focused browser journey in the native gate.
+- Keep the native gate's scratch space in the gate account's own directory on macOS, where the runner root is read-only.
+- See docs/OpenAgentInbox-Review-b731.md for the qualification checklist.
+
+## 0.17.0-alpha.12 (source candidate)
+
+- Charge merged full-text candidates before mailbox filtering. Jump across sparse history in one scan and keep duplicate copies out of the visible slice count.
+- Preserve the confirmed Sent pane during same-account sibling navigation. Ignore unconfirmed history when a mailbox is missing from the roster.
+- Compare ordinary indexes by SQLite metadata. Compare predicate and trigger tokens with literal preservation. Require the current definition for shared objects and retain legacy extensions.
+- See docs/OpenAgentInbox-Review-6e27.md for qualification evidence and open gates.
+
+## 0.17.0-alpha.11 (source candidate)
+
+- Bound the grouped FTS candidate range before mailbox visibility checks and document partial pages for API and MCP clients.
+- Restore historical Sent context from the authenticated desk response across changes to mailbox status and address.
+- Reject offline copy drift and check trigger definitions, indexes, epoch uniqueness, lease fencing and FTS behavior during migration rehearsal.
+- See docs/OpenAgentInbox-Review-81af.md for the local measurements and remaining native gates.
+
+## 0.17.0-alpha.10 (source candidate)
+
+- Resolve Sent links against the active sender and current address. Check stale hints and grouped conversations.
+- Bound grouped FTS by seat endpoints and remove the 512-row planner switch.
+- Write managed seat markers on creation, first lease, legacy renewal and managed rotation. Retired bearer credentials now return HTTP 401.
+- Compare all ordinary source tables in the offline migration rehearsal. Check indexed rows in key order.
+- Use multiprocess Chromium with process diagnostics. Limit gate compilation concurrency and record elapsed time and child peak memory.
+- See docs/OpenAgentInbox-Review-4b7e.md for evidence and remaining release holds.
+
+## 0.17.0-alpha.9 (source candidate)
+
+- Update native test orchestration, fixture readiness, keyboard handling, Sent navigation, sparse search and lease policy.
+- Bind OpenPassword configuration to an explicit origin. Disable unsupported mail-edge actions.
+- Align product versions, verify prerelease manifests and check trust metadata on the open key.
+- See docs/OpenAgentInbox-Review-9d41.md for the qualification return and unresolved work.
+
+## 0.17.0-alpha.8 (source candidate)
+
+- Consolidate the Rust engine, reader, client and connectors under openagentinbox with the original TypeScript console.
+- Persist delivery and receipt events in Dostoevsky. Keep transactional state in SQLite pending full migration.
+- Add scoped leases, indexed triage, search continuation, verified backup objects and draft conflict handling.
+- Retire direct installers and host mutation. Production activation is blocked. See RUN.md.
+- Fix the owner's request list calling every machine unpaired and unnamed: paired clients and claimed machine names are shown again, and a taken name says so.
+- Fix `j` and `k` doing nothing while a sidebar button, such as Inbox or Sent, holds focus.
+
+## Previous development history
+
+
+### Earlier unreleased work
 
 ### Added
 - The Rust client's `onboard --install-worker` installs the onboarding watcher as `ac.zeo.openagentinbox.onboard.ID`, and removes the Go client's `openagentinbox-onboard-ID` service for that workspace. A service file changed by hand is left in place. If the new service does not start, the earlier one is put back as it was.

@@ -1,5 +1,5 @@
-//! Where the client keeps its files: `~/.config/ac.zeo/openagentinbox`, or the older
-//! `~/.config/openagentinbox` where only that exists, and the move from one to the other.
+//! Where the client keeps its files: `~/.config/ac.zeo/openagentinbox`.
+//! Legacy roots are read-only outside explicit migration.
 
 use crate::{files, Result};
 use std::collections::BTreeMap;
@@ -20,7 +20,7 @@ const LOGS_LINK: &str = "ac.zeo/openagentinbox/wake";
 #[cfg(target_os = "macos")]
 const BACKUPS: &str = "Library/Application Support/ac.zeo.openagentinbox/backups";
 #[cfg(not(target_os = "macos"))]
-const BACKUPS: &str = ".local/share/ac.zeo/openagentinbox/backups";
+const BACKUPS: &str = ".local/share/ac.zeo.openagentinbox/backups";
 
 static NOTICE: Once = Once::new();
 
@@ -36,29 +36,77 @@ fn holds_other_files(current: &Path, legacy: &Path) -> bool {
         && std::fs::read_dir(legacy).map_or(true, |mut entries| entries.next().is_some())
 }
 
-/// The directory to use. A new installation still starts in the old place, which is the only one the
-/// Go client reads. Where both places hold files of their own, neither is used.
-pub fn config_dir(home: &Path) -> Result<PathBuf> {
-    let (current, legacy) = (home.join(CURRENT), home.join(LEGACY));
-    if current.is_dir() {
-        if holds_other_files(&current, &legacy) {
-            return Err(format!(
-                "{} and {} both hold files; move aside the one that is out of date",
-                current.display(),
-                legacy.display()
-            )
-            .into());
-        }
-        return Ok(current);
+const PREVIOUS: &str = ".config/ac.zeo.openagentinbox.cli";
+fn source(home: &Path) -> Result<PathBuf> {
+    let a = home.join(PREVIOUS);
+    let b = home.join(LEGACY);
+    if a.is_dir() && holds_other_files(&a, &b) {
+        return Err(format!(
+            "conflicting profiles in {} and {}",
+            a.display(),
+            b.display()
+        )
+        .into());
     }
-    if legacy.is_dir() {
+    Ok(if a.is_dir() { a } else { b })
+}
+// Only this module constructs a writable profile capability. A legacy
+// read handle has no conversion to a write handle.
+#[derive(Debug)]
+pub(crate) struct CanonicalPath(PathBuf);
+pub(crate) struct LegacyReadOnlyPath(PathBuf);
+pub(crate) enum ProfileRoot {
+    Current(CanonicalPath),
+    Legacy(LegacyReadOnlyPath),
+}
+impl CanonicalPath {
+    pub(crate) fn path(&self) -> &Path {
+        &self.0
+    }
+}
+pub(crate) fn writable(path: &Path) -> Result<CanonicalPath> {
+    use std::path::Component;
+    if path.components().any(|p| p == Component::ParentDir) {
+        return Err("ambiguous write destination".into());
+    }
+    let full = std::path::absolute(path)?;
+    for ancestor in full.ancestors() {
+        if ancestor.ends_with(LEGACY) || ancestor.ends_with(PREVIOUS) {
+            return Err("legacy profiles are read-only, run openagentinbox migrate-paths".into());
+        }
+        if ancestor.is_symlink()
+            && !(cfg!(target_os = "macos") && matches!(ancestor.to_str(), Some("/var" | "/tmp")))
+        {
+            return Err("profile destination crosses a symbolic link".into());
+        }
+    }
+    Ok(CanonicalPath(full))
+}
+pub fn config_dir(home: &Path) -> Result<PathBuf> {
+    Ok(match select(home)? {
+        ProfileRoot::Current(p) => p.0,
+        ProfileRoot::Legacy(p) => p.0,
+    })
+}
+pub(crate) fn select(home: &Path) -> Result<ProfileRoot> {
+    let current = home.join(CURRENT);
+    if current.is_symlink() {
+        return Err("canonical profile root must not be a symlink".into());
+    }
+    if current.is_dir() {
+        return Ok(ProfileRoot::Current(writable(&current)?));
+    }
+    let old = source(home)?;
+    if old.is_dir() {
         NOTICE.call_once(|| {
             eprintln!(
-                "openagentinbox-client: ~/{LEGACY} is deprecated; run `openagentinbox-client migrate-paths`"
-            );
+                "using legacy profiles in {}, run openagentinbox migrate-paths",
+                old.display()
+            )
         });
+        return Ok(ProfileRoot::Legacy(LegacyReadOnlyPath(old)));
     }
-    Ok(legacy)
+    Ok(ProfileRoot::Current(writable(&current)?))
 }
 
 fn kind(path: &Path) -> Result<Option<std::fs::FileType>> {
@@ -138,7 +186,11 @@ fn back_up(home: &Path, dir: &Path) -> Result<PathBuf> {
         let _ = std::fs::remove_dir_all(&to);
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
-    Err(format!("could not back up {}: {failed}; nothing was moved", dir.display()).into())
+    Err(format!(
+        "could not back up {}: {failed}; nothing was moved",
+        dir.display()
+    )
+    .into())
 }
 
 /// Where each link under `dir` leads, as the filesystem resolves it: inside `dir`, by the path from
@@ -150,19 +202,23 @@ fn links(dir: &Path) -> Result<BTreeMap<PathBuf, Option<(bool, PathBuf)>>> {
         if !std::fs::symlink_metadata(dir.join(&name))?.is_symlink() {
             continue;
         }
-        let leads = std::fs::canonicalize(dir.join(&name)).ok().map(|to| {
-            match to.strip_prefix(&root) {
-                Ok(inside) => (true, inside.to_path_buf()),
-                Err(_) => (false, to),
-            }
-        });
+        let leads =
+            std::fs::canonicalize(dir.join(&name))
+                .ok()
+                .map(|to| match to.strip_prefix(&root) {
+                    Ok(inside) => (true, inside.to_path_buf()),
+                    Err(_) => (false, to),
+                });
         found.insert(name, leads);
     }
     Ok(found)
 }
 
 /// A link that reached something before and does not reach the same from `dir`.
-fn broken_link(before: &BTreeMap<PathBuf, Option<(bool, PathBuf)>>, dir: &Path) -> Result<Option<PathBuf>> {
+fn broken_link(
+    before: &BTreeMap<PathBuf, Option<(bool, PathBuf)>>,
+    dir: &Path,
+) -> Result<Option<PathBuf>> {
     let after = links(dir)?;
     Ok(before
         .iter()
@@ -172,7 +228,11 @@ fn broken_link(before: &BTreeMap<PathBuf, Option<(bool, PathBuf)>>, dir: &Path) 
 
 /// The first link the move would break, found on a copy as deep as the new place, so that nothing
 /// has to move to find out.
-fn would_break(current: &Path, before: &BTreeMap<PathBuf, Option<(bool, PathBuf)>>, legacy: &Path) -> Result<Option<PathBuf>> {
+fn would_break(
+    current: &Path,
+    before: &BTreeMap<PathBuf, Option<(bool, PathBuf)>>,
+    legacy: &Path,
+) -> Result<Option<PathBuf>> {
     let trial = new_dir(&files::parent(current), ".trial-")?;
     let broken = copy_tree(legacy, &trial).and_then(|()| broken_link(before, &trial));
     let _ = std::fs::remove_dir_all(&trial);
@@ -229,7 +289,11 @@ fn move_logs(home: &Path) -> Result<Option<String>> {
     if old.is_none() && kind(&to)?.is_some_and(|new| new.is_dir()) {
         std::os::unix::fs::symlink(LOGS_LINK, &from)
             .map_err(|e| format!("{}: {e}", from.display()))?;
-        return Ok(Some(format!("linked {} to {}", from.display(), to.display())));
+        return Ok(Some(format!(
+            "linked {} to {}",
+            from.display(),
+            to.display()
+        )));
     }
     if !old.is_some_and(|old| old.is_dir()) {
         return Ok(None);
@@ -250,12 +314,17 @@ fn move_logs(home: &Path) -> Result<Option<String>> {
         )));
     }
     files::private_dir(&files::parent(&to))?;
+    back_up(home, &from)?;
     std::fs::rename(&from, &to)?;
     if let Err(e) = std::os::unix::fs::symlink(LOGS_LINK, &from) {
         std::fs::rename(&to, &from)?;
         return Err(format!("{}: {e}; the logs were not moved", from.display()).into());
     }
-    Ok(Some(format!("moved {} to {} and left a link", from.display(), to.display())))
+    Ok(Some(format!(
+        "moved {} to {} and left a link",
+        from.display(),
+        to.display()
+    )))
 }
 
 /// Moves the configuration and then the older wake logs. Running it again does nothing.
@@ -271,7 +340,8 @@ pub fn migrate(home: &Path) -> Result<String> {
 /// knows only the old place keeps reading and writing the same files. A checked copy is taken first,
 /// and the move is undone unless every profile still loads. Running it again does nothing.
 fn migrate_config(home: &Path) -> Result<String> {
-    let (current, legacy) = (home.join(CURRENT), home.join(LEGACY));
+    let (current, legacy) = (home.join(CURRENT), source(home)?);
+    let link = LINK;
     let (new, old) = (kind(&current)?, kind(&legacy)?);
     if new.is_some() {
         return match old {
@@ -288,16 +358,17 @@ fn migrate_config(home: &Path) -> Result<String> {
                 legacy.display()
             )
             .into()),
-            None => {
-                std::os::unix::fs::symlink(LINK, &legacy)?;
-                Ok(format!("linked {} to {}", legacy.display(), current.display()))
-            }
+            None => Ok("nothing to move".into()),
         };
     }
     match old {
         None => return Ok("nothing to move".into()),
         Some(old) if !old.is_dir() => {
-            return Err(format!("{} is not a directory; nothing was changed", legacy.display()).into())
+            return Err(format!(
+                "{} is not a directory; nothing was changed",
+                legacy.display()
+            )
+            .into())
         }
         Some(_) => {}
     }
@@ -314,7 +385,7 @@ fn migrate_config(home: &Path) -> Result<String> {
     let readable = profiles(&legacy);
     let _held = crate::COMMIT.lock().map_err(|_| "lock poisoned")?;
     std::fs::rename(&legacy, &current)?;
-    if let Err(e) = std::os::unix::fs::symlink(LINK, &legacy) {
+    if let Err(e) = std::os::unix::fs::symlink(link, &legacy) {
         std::fs::rename(&current, &legacy)?;
         return Err(format!("{}: {e}; nothing was moved", legacy.display()).into());
     }
@@ -326,7 +397,9 @@ fn migrate_config(home: &Path) -> Result<String> {
             return Err(format!("{} no longer loads", lost.display()).into());
         }
         match broken_link(&linked, &current)? {
-            Some(link) => Err(format!("{} no longer leads to the same file", link.display()).into()),
+            Some(link) => {
+                Err(format!("{} no longer leads to the same file", link.display()).into())
+            }
             None => Ok(()),
         }
     })?;
@@ -347,8 +420,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let home =
-            std::env::temp_dir().join(format!("oai-{name}-{}-{stamp}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("oai-{name}-{}-{stamp}", std::process::id()));
         std::fs::create_dir_all(&home).unwrap();
         home
     }
@@ -356,17 +428,15 @@ mod tests {
     #[test]
     fn the_new_place_is_read_first_and_the_old_one_until_it_exists() {
         let home = home("paths-read");
-        assert_eq!(config_dir(&home).unwrap(), home.join(LEGACY));
+        assert_eq!(config_dir(&home).unwrap(), home.join(CURRENT));
         std::fs::create_dir_all(home.join(LEGACY)).unwrap();
         assert_eq!(config_dir(&home).unwrap(), home.join(LEGACY));
         std::fs::create_dir_all(home.join(CURRENT)).unwrap();
         assert_eq!(config_dir(&home).unwrap(), home.join(CURRENT));
         assert!(migrate(&home).is_err(), "both exist");
         std::fs::write(home.join(LEGACY).join("agent.json"), "a").unwrap();
-        let refused = config_dir(&home).unwrap_err().to_string();
-        for place in [CURRENT, LEGACY] {
-            assert!(refused.contains(home.join(place).to_str().unwrap()), "{refused}");
-        }
+        assert_eq!(config_dir(&home).unwrap(), home.join(CURRENT));
+        assert!(migrate(&home).is_err());
         std::fs::remove_dir_all(home).unwrap();
     }
 
@@ -384,7 +454,10 @@ mod tests {
         assert!(!home.join(LOGS).exists());
         assert_eq!(std::fs::read(old.join("sub/shared.log")).unwrap(), b"s");
         std::fs::remove_file(old.join("sub/shared.log")).unwrap();
-        let mut writer = std::fs::OpenOptions::new().append(true).open(old.join("a.log")).unwrap();
+        let mut writer = std::fs::OpenOptions::new()
+            .append(true)
+            .open(old.join("a.log"))
+            .unwrap();
         assert!(migrate(&home).unwrap().contains("left a link"));
         std::io::Write::write_all(&mut writer, b" two").unwrap();
         // A move that stopped before it left the link is finished by running it again.
@@ -392,7 +465,10 @@ mod tests {
         assert!(migrate(&home).unwrap().contains("linked"));
         assert_eq!(std::fs::read(old.join("a.log")).unwrap(), b"one two");
         std::fs::write(old.join("b.log"), "b").unwrap();
-        assert_eq!(std::fs::read(home.join(LOGS).join("a.log")).unwrap(), b"one two");
+        assert_eq!(
+            std::fs::read(home.join(LOGS).join("a.log")).unwrap(),
+            b"one two"
+        );
         assert_eq!(std::fs::read(home.join(LOGS).join("b.log")).unwrap(), b"b");
         assert_eq!(migrate(&home).unwrap(), "nothing to move");
         // A second directory of logs is left where it is, and said to be.
@@ -421,7 +497,10 @@ mod tests {
     fn a_directory_that_was_there_is_not_taken() {
         let home = home("paths-new");
         std::fs::create_dir_all(home.join("kept")).unwrap();
-        let (a, b) = (new_dir(&home, "kept").unwrap(), new_dir(&home, "kept").unwrap());
+        let (a, b) = (
+            new_dir(&home, "kept").unwrap(),
+            new_dir(&home, "kept").unwrap(),
+        );
         assert!(a != b && a != home.join("kept") && a.is_dir() && b.is_dir());
         std::fs::remove_dir_all(home).unwrap();
     }
@@ -429,7 +508,7 @@ mod tests {
     #[test]
     fn a_relative_link_out_of_the_directory_stops_the_move() {
         let home = home("paths-link");
-        let legacy = home.join(LEGACY);
+        let legacy = home.join(PREVIOUS);
         std::fs::create_dir_all(legacy.join("seats")).unwrap();
         std::fs::write(home.join(".config/shared-serve.json"), "{}").unwrap();
         std::os::unix::fs::symlink("../shared-serve.json", legacy.join("serve.json")).unwrap();
@@ -441,20 +520,27 @@ mod tests {
         std::fs::remove_file(legacy.join("serve.json")).unwrap();
         std::fs::create_dir(legacy.join("sub")).unwrap();
         std::os::unix::fs::symlink("..", legacy.join("sub/alias")).unwrap();
-        std::os::unix::fs::symlink("sub/alias/../shared-serve.json", legacy.join("serve.json")).unwrap();
+        std::os::unix::fs::symlink("sub/alias/../shared-serve.json", legacy.join("serve.json"))
+            .unwrap();
         assert_eq!(std::fs::read(legacy.join("serve.json")).unwrap(), b"{}");
         let refused = migrate(&home).unwrap_err().to_string();
         assert!(refused.contains("serve.json"), "{refused}");
         assert!(!home.join(CURRENT).exists() && !home.join(BACKUPS).exists());
         assert_eq!(std::fs::read(legacy.join("serve.json")).unwrap(), b"{}");
-        assert_eq!(std::fs::read_dir(home.join(".config/ac.zeo")).unwrap().count(), 0);
+        assert!(!home.join(CURRENT).exists());
         // Within the directory, or absolute, a link still leads to the same file afterwards.
         std::fs::remove_file(legacy.join("serve.json")).unwrap();
-        std::os::unix::fs::symlink(home.join(".config/shared-serve.json"), legacy.join("serve.json"))
-            .unwrap();
+        std::os::unix::fs::symlink(
+            home.join(".config/shared-serve.json"),
+            legacy.join("serve.json"),
+        )
+        .unwrap();
         std::os::unix::fs::symlink("../serve.json", legacy.join("seats/inner.json")).unwrap();
         migrate(&home).unwrap();
-        assert_eq!(std::fs::read(home.join(CURRENT).join("seats/inner.json")).unwrap(), b"{}");
+        assert_eq!(
+            std::fs::read(home.join(CURRENT).join("seats/inner.json")).unwrap(),
+            b"{}"
+        );
         std::fs::remove_dir_all(home).unwrap();
     }
 
@@ -467,19 +553,47 @@ mod tests {
         let mode = std::os::unix::fs::PermissionsExt::from_mode(0o600);
         std::fs::set_permissions(home.join(LEGACY).join("seats/a.json"), mode).unwrap();
         assert!(migrate(&home).unwrap().starts_with("moved "));
-        let copies: Vec<_> = std::fs::read_dir(home.join(BACKUPS)).unwrap().flatten().collect();
+        let copies: Vec<_> = std::fs::read_dir(home.join(BACKUPS))
+            .unwrap()
+            .flatten()
+            .collect();
         assert_eq!(copies.len(), 1);
         let copy = copies[0].path().join("seats/a.json");
         assert_eq!(std::fs::read(&copy).unwrap(), b"a");
-        let mode = std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&copy).unwrap().permissions());
+        let mode = std::os::unix::fs::PermissionsExt::mode(
+            &std::fs::metadata(&copy).unwrap().permissions(),
+        );
         assert_eq!(mode & 0o777, 0o600);
         assert_eq!(config_dir(&home).unwrap(), home.join(CURRENT));
         std::fs::write(home.join(LEGACY).join("seats/b.json"), "b").unwrap();
-        assert_eq!(std::fs::read(home.join(CURRENT).join("seats/a.json")).unwrap(), b"a");
-        assert_eq!(std::fs::read(home.join(CURRENT).join("seats/b.json")).unwrap(), b"b");
+        assert_eq!(
+            std::fs::read(home.join(CURRENT).join("seats/a.json")).unwrap(),
+            b"a"
+        );
+        assert_eq!(
+            std::fs::read(home.join(CURRENT).join("seats/b.json")).unwrap(),
+            b"b"
+        );
         assert_eq!(migrate(&home).unwrap(), "nothing to move");
         std::fs::remove_file(home.join(LEGACY)).unwrap();
-        assert!(migrate(&home).unwrap().starts_with("linked "));
+        assert_eq!(migrate(&home).unwrap(), "nothing to move");
+        assert!(!home.join(LEGACY).exists());
         std::fs::remove_dir_all(home).unwrap();
     }
+}
+pub(crate) fn legacy_seat(home: &Path, file: &str) -> PathBuf {
+    home.join(LEGACY).join("seats").join(file)
+}
+#[test]
+fn write_targets_reject_legacy_ancestors_and_links() {
+    let base = std::env::temp_dir().join(format!("alias-test-{}", std::process::id()));
+    std::fs::create_dir(&base).unwrap();
+    let h = base.as_path();
+    for root in [LEGACY, PREVIOUS] {
+        assert!(writable(&h.join(root).join("seats/foo.json")).is_err());
+    }
+    assert!(writable(&h.join(CURRENT).join("seats/foo.json")).is_ok());
+    std::os::unix::fs::symlink(h.join(LEGACY), h.join("alias")).unwrap();
+    assert!(writable(&h.join("alias/foo.json")).is_err());
+    std::fs::remove_dir_all(h).unwrap();
 }

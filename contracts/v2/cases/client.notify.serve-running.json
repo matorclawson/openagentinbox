@@ -1,0 +1,103 @@
+{
+ "about": "notify serve finds the profiles by itself, wakes one that has unread mail with the configured command, and asks nothing for a profile listed under skip. Stopped, it exits 0.",
+ "steps": [
+  {
+   "write": ".config/ac.zeo.openagentinbox.cli/seats/writer.json",
+   "json": {
+    "origin": "${origin}",
+    "name": "writer",
+    "token": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww"
+   },
+   "mode": "0600"
+  },
+  {
+   "write": ".config/ac.zeo.openagentinbox.cli/seats/architect.json",
+   "json": {
+    "origin": "${origin}",
+    "name": "architect",
+    "token": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "mode": "0600"
+  },
+  {
+   "write": ".config/ac.zeo.openagentinbox.cli/serve.json",
+   "json": {
+    "wake": [
+     "/bin/sh",
+     "-c",
+     "printf '%s %s\\n' \"$OPENAGENTINBOX_SEAT_NAME\" \"${OPENAGENTINBOX_NOTICE%%:*}\" >> \"$HOME/woke\""
+    ],
+    "skip": [
+     "architect"
+    ],
+    "onboard": false
+   },
+   "mode": "0600"
+  },
+  {
+   "run": [
+    "notify",
+    "serve"
+   ],
+   "stop": true,
+   "answers": [
+    {
+     "json": {}
+    },
+    {
+     "json": {
+      "cursor": 5,
+      "count": 1
+     }
+    },
+    {
+     "json": {
+      "cursor": 5,
+      "count": 1
+     }
+    },
+    {
+     "json": {}
+    }
+   ],
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/agent/listener",
+     "bearer": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "mode": "available"
+     }
+    },
+    {
+     "method": "GET",
+     "target": "/api/agent/watch?wait=50&after=0",
+     "bearer": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww"
+    },
+    {
+     "method": "GET",
+     "target": "/api/agent/notice?after=0",
+     "bearer": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww"
+    },
+    {
+     "method": "POST",
+     "target": "/api/agent/listener",
+     "bearer": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "mode": "available"
+     }
+    }
+   ]
+  },
+  {
+   "file": "woke",
+   "text": "writer 1 new\n"
+  }
+ ]
+}

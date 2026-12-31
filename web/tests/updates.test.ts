@@ -71,5 +71,7 @@ test("a checksum and a notes link are shown only when they are ones", () => {
   assert.equal(sum("<script>"), "");
   assert.equal(sum(), "");
   assert.equal(notesLink("0.17.0"), "https://github.com/rodriveracom/openagentinbox/releases/tag/v0.17.0");
+  assert.ok(notesLink("0.17.0-alpha.9").endsWith("/v0.17.0-alpha.9"));
+  assert.equal(notesLink("0.17.0-alpha.01"),"");
   assert.equal(notesLink("0.17.0/../x"), "");
 });

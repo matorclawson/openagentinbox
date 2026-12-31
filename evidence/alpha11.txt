@@ -1,0 +1,61 @@
+Local development checks only. See docs/OpenAgentInbox-Review-81af.md for scope.
+--- budget2.log
+low 1 visibility calls 120000 median ms 63.109
+low 39521 visibility calls 40960 median ms 28.632
+PASS 120,000 overlapping index hits, bounded rejection and oldest visible row on resume
+--- migration.log
+PASS integrity and original columns across 23 tables, 22 ordered comparisons
+PASS missing optional table, missing core, owner, ancestry, BLOB, duplicates and storage class
+PASS 20 prior and 56 reference trigger/index definitions
+PASS rollback-only lease fencing, duplicate epoch, Sent head and FTS mutations
+PASS integrity and original columns across 23 tables, 23 ordered comparisons
+PASS 20 prior and 56 reference trigger/index definitions
+PASS rollback-only lease fencing, duplicate epoch, Sent head and FTS mutations
+PASS integrity and original columns across 23 tables, 23 ordered comparisons
+PASS parent and leaf links, traversal, WAL drift, dangling sidecars, changed lease trigger and swapped index columns
+--- node.log
+✔ fuzzy search needs every character in order and ranks direct matches first (5.282539ms)
+✔ a seat that stopped checking in shows Offline, not its last mode (1.047258ms)
+✔ a snapshot is fetched again within 30 seconds, or sooner when something in it expires (0.370288ms)
+✔ names may be separated by commas, spaces or new lines (2.776233ms)
+✔ a repeated name counts once (0.396437ms)
+✔ names the server would refuse are reported, not sent (0.312581ms)
+✔ forged, stale and duplicate Sent hints cannot select a different sender (6.640947ms)
+✔ thread context follows historical visibility even outside the live roster (4.182031ms)
+✔ rename preserves the current seat and validated navigation keeps older rows (0.326202ms)
+✔ server-confirmed archived senders survive roster loss but not denial (0.228274ms)
+✔ ROUTES.md is what the route registrations say, and names files that exist (17.746671ms)
+✔ every page the console links to or tests for is a listed one (7.499885ms)
+✔ earlier links become permalinks and keep what else they carried (2.147426ms)
+✔ the build writes each page, also from a checkout whose path has a space (279.773085ms)
+✔ module identities normalize root without changing sibling or path case (1.654573ms)
+✔ loader queries reject raw roots and nested escapes without rejecting subsequent loader paths (1.023733ms)
+✔ webpack hook assigns path-independent IDs and rejects unknown and duplicate IDs (1.960343ms)
+✔ a server without an updater is told apart from one that is restarting (2.118041ms)
+✔ an offer and a failed check are read (0.398881ms)
+✔ an upgrade ends on the updater's outcome, not on the version that is answering (0.560195ms)
+✔ a request made elsewhere is followed by the version the updater runs (0.303828ms)
+✔ a commit and a date are shown only when they are ones (17.978069ms)
+✔ the upgrade history is read, and an entry that says too little is left out (0.47809ms)
+✔ a checksum and a notes link are shown only when they are ones (0.592243ms)
+ℹ tests 24
+ℹ suites 0
+ℹ pass 24
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2444.208569
+--- variance
+1 512 [35.294, 2.41]
+1 513 [2.443, 1.086]
+23 512 [26.646, 1.118]
+23 513 [1.067, 1.215]
+1 512 [37.728, 2.468]
+1 513 [2.626, 1.314]
+23 512 [18.47, 0.835]
+23 513 [1.068, 0.983]
+1 512 [22.203, 1.36]
+1 513 [2.843, 1.46]
+23 512 [41.108, 1.28]
+23 513 [1.304, 1.178]

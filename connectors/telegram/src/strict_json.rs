@@ -13,11 +13,7 @@ pub fn parse(body: &str) -> serde_json::Result<Value> {
     parse_value(raw, 0, &mut remaining)
 }
 
-fn parse_value(
-    raw: &RawValue,
-    depth: usize,
-    remaining: &mut usize,
-) -> serde_json::Result<Value> {
+fn parse_value(raw: &RawValue, depth: usize, remaining: &mut usize) -> serde_json::Result<Value> {
     // Leave room for the reference's independent 255-container update limit.
     if depth >= 768 {
         return Err(de::Error::custom("JSON nesting limit"));
@@ -62,7 +58,8 @@ impl<'de> Visitor<'de> for Unique<'_> {
             if entries.contains_key(&key) {
                 return Err(de::Error::custom("duplicate JSON key"));
             }
-            let value = parse_value(raw, self.depth + 1, self.remaining).map_err(de::Error::custom)?;
+            let value =
+                parse_value(raw, self.depth + 1, self.remaining).map_err(de::Error::custom)?;
             entries.insert(key, value);
         }
         Ok(Value::Object(entries))
@@ -71,7 +68,8 @@ impl<'de> Visitor<'de> for Unique<'_> {
     fn visit_seq<A: SeqAccess<'de>>(self, mut access: A) -> Result<Value, A::Error> {
         let mut items = Vec::new();
         while let Some(raw) = access.next_element::<&RawValue>()? {
-            items.push(parse_value(raw, self.depth + 1, self.remaining).map_err(de::Error::custom)?);
+            items
+                .push(parse_value(raw, self.depth + 1, self.remaining).map_err(de::Error::custom)?);
         }
         Ok(Value::Array(items))
     }

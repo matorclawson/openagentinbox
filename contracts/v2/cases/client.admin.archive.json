@@ -1,0 +1,291 @@
+{
+ "about": "admin archive and unarchive send the delegation read from standard input as the bearer; a first call names only the mailboxes and changes nothing, --dry-run stops after it, and otherwise the preview token from its answer is sent in a second call that applies the same list.",
+ "steps": [
+  {
+   "run": [
+    "admin",
+    "archive",
+    "${origin}",
+    "retired",
+    "--dry-run"
+   ],
+   "stdin": "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJvd25lciJ9.c2ln\n",
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "action": "archive",
+      "rows": [
+       {
+        "name": "retired",
+        "mailbox_id": "m1",
+        "current": "retired",
+        "had_credential": true,
+        "status": "will archive"
+       }
+      ],
+      "preview": "p1",
+      "count": 1,
+      "conflicts": 0,
+      "applied": false
+     }
+    }
+   ],
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/admin/archive",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "names": [
+       "retired"
+      ]
+     },
+     "bearer": "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJvd25lciJ9.c2ln"
+    }
+   ],
+   "stdout": "retired\tm1\twill archive\ndry run: 1 would archive\n"
+  },
+  {
+   "run": [
+    "admin",
+    "archive",
+    "${origin}",
+    "retired",
+    "keeper"
+   ],
+   "stdin": "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJvd25lciJ9.c2ln\n",
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "action": "archive",
+      "rows": [
+       {
+        "name": "retired",
+        "mailbox_id": "m1",
+        "current": "retired",
+        "had_credential": true,
+        "status": "will archive"
+       },
+       {
+        "name": "keeper",
+        "mailbox_id": "m2",
+        "current": "keeper",
+        "had_credential": true,
+        "status": "will archive"
+       }
+      ],
+      "preview": "p2",
+      "count": 2,
+      "conflicts": 0,
+      "applied": false
+     }
+    },
+    {
+     "status": 200,
+     "json": {
+      "action": "archive",
+      "rows": [
+       {
+        "name": "retired",
+        "mailbox_id": "m1",
+        "current": "retired",
+        "had_credential": true,
+        "status": "will archive"
+       },
+       {
+        "name": "keeper",
+        "mailbox_id": "m2",
+        "current": "keeper",
+        "had_credential": true,
+        "status": "will archive"
+       }
+      ],
+      "preview": "p2",
+      "count": 2,
+      "conflicts": 0,
+      "applied": true
+     }
+    }
+   ],
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/admin/archive",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "names": [
+       "retired",
+       "keeper"
+      ]
+     },
+     "bearer": "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJvd25lciJ9.c2ln"
+    },
+    {
+     "method": "POST",
+     "target": "/api/admin/archive",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "names": [
+       "retired",
+       "keeper"
+      ],
+      "preview": "p2"
+     },
+     "bearer": "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJvd25lciJ9.c2ln"
+    }
+   ],
+   "stdout": "retired\tm1\twill archive\nkeeper\tm2\twill archive\narchived 2\n"
+  },
+  {
+   "run": [
+    "admin",
+    "unarchive",
+    "${origin}",
+    "retired",
+    "--dry-run"
+   ],
+   "stdin": "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJvd25lciJ9.c2ln\n",
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "action": "unarchive",
+      "rows": [
+       {
+        "name": "retired",
+        "mailbox_id": "m1",
+        "current": "retired",
+        "had_credential": true,
+        "status": "will unarchive"
+       }
+      ],
+      "preview": "p1",
+      "count": 1,
+      "conflicts": 0,
+      "applied": false
+     }
+    }
+   ],
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/admin/unarchive",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "names": [
+       "retired"
+      ]
+     },
+     "bearer": "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJvd25lciJ9.c2ln"
+    }
+   ],
+   "stdout": "retired\tm1\twill unarchive\ndry run: 1 would unarchive\n"
+  },
+  {
+   "run": [
+    "admin",
+    "unarchive",
+    "${origin}",
+    "retired",
+    "keeper"
+   ],
+   "stdin": "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJvd25lciJ9.c2ln\n",
+   "answers": [
+    {
+     "status": 200,
+     "json": {
+      "action": "unarchive",
+      "rows": [
+       {
+        "name": "retired",
+        "mailbox_id": "m1",
+        "current": "retired",
+        "had_credential": true,
+        "status": "will unarchive"
+       },
+       {
+        "name": "keeper",
+        "mailbox_id": "m2",
+        "current": "keeper",
+        "had_credential": true,
+        "status": "will unarchive"
+       }
+      ],
+      "preview": "p2",
+      "count": 2,
+      "conflicts": 0,
+      "applied": false
+     }
+    },
+    {
+     "status": 200,
+     "json": {
+      "action": "unarchive",
+      "rows": [
+       {
+        "name": "retired",
+        "mailbox_id": "m1",
+        "current": "retired",
+        "had_credential": true,
+        "status": "will unarchive"
+       },
+       {
+        "name": "keeper",
+        "mailbox_id": "m2",
+        "current": "keeper",
+        "had_credential": true,
+        "status": "will unarchive"
+       }
+      ],
+      "preview": "p2",
+      "count": 2,
+      "conflicts": 0,
+      "applied": true
+     }
+    }
+   ],
+   "requests": [
+    {
+     "method": "POST",
+     "target": "/api/admin/unarchive",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "names": [
+       "retired",
+       "keeper"
+      ]
+     },
+     "bearer": "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJvd25lciJ9.c2ln"
+    },
+    {
+     "method": "POST",
+     "target": "/api/admin/unarchive",
+     "headers": {
+      "Content-Type": "application/json"
+     },
+     "json": {
+      "names": [
+       "retired",
+       "keeper"
+      ],
+      "preview": "p2"
+     },
+     "bearer": "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJvd25lciJ9.c2ln"
+    }
+   ],
+   "stdout": "retired\tm1\twill unarchive\nkeeper\tm2\twill unarchive\nunarchived 2\n"
+  }
+ ]
+}

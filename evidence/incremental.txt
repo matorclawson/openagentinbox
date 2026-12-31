@@ -1,0 +1,6 @@
+PASS stalled projection yields 503, overview reports degraded, inbox reads continue, projector recovers
+PASS v1/v2 scrub, SQL deduplication, chunk and payload repair, guarded backup GC
+PASS incremental payload bytes 83000 / 0 / 80000, detached signature, corruption and independent export
+PASS active pin protection, abandoned pin recovery and restore from sealed increment
+PASS single CLI resumes the HTTP search cursor
+PASS HTTP 9,001 matching messages, two unique heads across slices, sparse triage backfill and index seek

@@ -29,7 +29,7 @@ async function freePort() {
   const daemon = process.argv[2];
   if (!daemon || !path.isAbsolute(daemon)) throw Error("Supply the absolute path of the built fixture daemon");
   const arch = process.arch === "x64" ? "amd64" : process.arch;
-  const native = path.resolve(__dirname, "../../dist/ui/clients", process.platform + "-" + arch);
+  const native = daemon;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "oai-enroll-"));
   const env = { HOME: dir, TMPDIR: dir, PATH: "/usr/bin:/bin" };
   const data = path.join(dir, "data");
@@ -57,7 +57,7 @@ async function freePort() {
     browser = await chromium.launch({
       executablePath: chrome.endsWith(".app") ? path.join(chrome, "Contents", "MacOS", "Google Chrome") : chrome,
       env,
-      ...(process.platform === "linux" ? { args: ["--no-sandbox", "--disable-dev-shm-usage", "--no-zygote", "--single-process"] } : {}),
+      ...(process.platform === "linux" ? { args: ["--no-sandbox", "--disable-dev-shm-usage", "--no-zygote"] } : {}),
     });
     const page = await (await browser.newContext({ viewport: { width: 1200, height: 900 } })).newPage();
     page.setDefaultTimeout(10000);
@@ -98,6 +98,16 @@ async function freePort() {
     await row("stranger").getByText("Not from a paired client.").waitFor();
     await row("stranger").getByText(/did not give a name/).waitFor();
     await row("stranger").getByText(/expires /).waitFor();
+
+    // A machine's own name is shown as its claim, without invisible characters.
+    const claimed = await fetch(url + "/api/agent/enroll", { method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + randomBytes(32).toString("base64url") },
+      body: JSON.stringify({ name: "claimant", host: "ghost\u202Ebox" }) });
+    if (!claimed.ok) throw Error("enroll claimant: " + claimed.status);
+    await row("claimant").getByText(/calling itself ghostbox \(its own claim\)/).waitFor();
+    await row("claimant").getByText("Not from a paired client.").waitFor();
+    await page.getByRole("button", { name: "Dismiss claimant", exact: true }).click();
+    await row("claimant").waitFor({ state: "detached" });
 
     // A pairing withdrawn while its request waits no longer vouches for it.
     if ((await join("orphaned")).status !== "pending") throw Error("no pending request");

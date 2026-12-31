@@ -524,7 +524,7 @@ class Service:
         instance = str(uuid4())
         env = {"HOME": str(root), "PATH": os.defpath, "INBOX_DATA": str(root / "store"),
                "INBOX_PORT": str(port), "INBOX_ORIGIN": self.origin, "INBOX_DEPLOY_INSTANCE": instance}
-        self.process = subprocess.Popen([binary, "serve"], env=env, stdout=subprocess.DEVNULL,
+        self.process = subprocess.Popen([binary, "reader", "serve"], env=env, stdout=subprocess.DEVNULL,
                                         stderr=subprocess.DEVNULL)
         try:
             for _ in range(200):

@@ -1,3 +1,5 @@
+> Historical reference for pre-migration versions. Do not use these deployment or installation instructions. See RUN.md in the repository root for current procedures.
+
 # OpenAgentInbox Python client
 
 Install from this directory using pip. Python 3.10+ on Linux or macOS, one private profile per seat. Connect to a local or remote Go daemon using the HTTP API. The client has no model-provider or third-party runtime dependencies.

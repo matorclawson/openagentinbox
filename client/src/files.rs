@@ -54,9 +54,16 @@ pub struct Temporary {
 }
 
 impl Temporary {
-    pub fn write(dir: &Path, prefix: &str, content: &[u8], sync: bool) -> Result<Self> {
+    pub fn write(
+        dir: &crate::paths::CanonicalPath,
+        prefix: &str,
+        content: &[u8],
+        sync: bool,
+    ) -> Result<Self> {
         loop {
-            let path = dir.join(format!("{prefix}{}", u64::from_le_bytes(random()?)));
+            let path = dir
+                .path()
+                .join(format!("{prefix}{}", u64::from_le_bytes(random()?)));
             match OpenOptions::new()
                 .write(true)
                 .create_new(true)
@@ -118,7 +125,8 @@ pub fn read_profile(path: &Path) -> Result<Profile> {
 }
 
 /// The profile for this inbox, made with a new private key if there is none.
-pub fn ensure(path: &Path, origin: &str, name: &str) -> Result<Profile> {
+pub fn ensure(target: &crate::paths::CanonicalPath, origin: &str, name: &str) -> Result<Profile> {
+    let path = target.path();
     if !text::valid_origin(origin) || !text::safe_name(name) {
         return Err("supply an HTTPS origin (or loopback HTTP) and valid inbox name".into());
     }
@@ -137,7 +145,12 @@ pub fn ensure(path: &Path, origin: &str, name: &str) -> Result<Profile> {
             };
             // A signal waits here until the private file is linked or removed again.
             let _held = crate::COMMIT.lock().map_err(|_| "lock poisoned")?;
-            let made = Temporary::write(&dir, ".profile-", new.encode().as_bytes(), true)?;
+            let made = Temporary::write(
+                &crate::paths::writable(&dir)?,
+                ".profile-",
+                new.encode().as_bytes(),
+                true,
+            )?;
             // A link never replaces a profile that appeared meanwhile.
             match fs::hard_link(&made.path, path) {
                 Err(e) if e.kind() != ErrorKind::AlreadyExists => return Err(e.into()),
@@ -152,14 +165,20 @@ pub fn ensure(path: &Path, origin: &str, name: &str) -> Result<Profile> {
 }
 
 /// Installs a verified profile without replacing a different one.
-pub fn install_profile(path: &Path, p: &Profile) -> Result<()> {
+pub fn install_profile(target: &crate::paths::CanonicalPath, p: &Profile) -> Result<()> {
+    let path = target.path();
     if matches!(find_profile(path), Ok(Some(existing)) if existing == *p) {
         return Ok(());
     }
     let dir = parent(path);
     private_dir(&dir)?;
     let _held = crate::COMMIT.lock().map_err(|_| "lock poisoned")?;
-    let made = Temporary::write(&dir, ".bind-", p.encode().as_bytes(), true)?;
+    let made = Temporary::write(
+        &crate::paths::writable(&dir)?,
+        ".bind-",
+        p.encode().as_bytes(),
+        true,
+    )?;
     fs::hard_link(&made.path, path)
         .map_err(|e| format!("cannot install profile at {}: {e}", path.display()))?;
     Ok(())

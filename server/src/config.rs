@@ -48,8 +48,15 @@ fn random_hex() -> Result<String> {
 impl Config {
     pub fn from_env() -> Result<Self> {
         let home = std::env::var("HOME").map_err(|_| "HOME is not set")?;
-        let dir = env("INBOX_DATA", format!("{home}/.local/share/openagentinbox"));
-        let port_text = env("INBOX_PORT", "4310");
+        let dir = env(
+            "INBOX_DATA",
+            if cfg!(target_os = "macos") {
+                format!("{home}/Library/Application Support/ac.zeo.openagentinbox/server")
+            } else {
+                format!("{home}/.local/share/ac.zeo.openagentinbox/server")
+            },
+        );
+        let port_text = env("INBOX_PORT", "4312");
         let port: u16 = port_text.parse().map_err(|_| "INBOX_PORT is not a port")?;
         let origin = env("INBOX_ORIGIN", format!("http://127.0.0.1:{port}"));
         let listen = env("INBOX_LISTEN", "127.0.0.1");

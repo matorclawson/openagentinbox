@@ -1,9 +1,8 @@
-/dist/
-/build/
-/vendor/
-/web/node_modules/
-/web/.next/
-/web/out/
-*.tsbuildinfo
-.env
+target/
+node_modules/
+inbox-data/
+*.sqlite*
+*.token
 __pycache__/
+dist/
+*.dost/

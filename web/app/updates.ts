@@ -76,5 +76,7 @@ export function releaseDate(value: string) {
 
 /** The published notes of a release, only for a version that is one. */
 export function notesLink(version: string): string {
-  return /^\d+\.\d+\.\d+$/.test(version) ? "https://github.com/rodriveracom/openagentinbox/releases/tag/v" + version : "";
+  const id="(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][A-Za-z0-9-]*)";
+  const valid=new RegExp("^(?:0|[1-9][0-9]*)(?:[.](?:0|[1-9][0-9]*)){2}(?:-"+id+"(?:[.]"+id+")*)?$");
+  return version.length<=48 && valid.test(version) ? "https://github.com/rodriveracom/openagentinbox/releases/tag/v" + version : "";
 }

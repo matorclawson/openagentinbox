@@ -23,6 +23,20 @@ test("mailbox identity survives rename, collision, credential handoff and restar
     const who=async(token:string)=>instance.inject({url:"/api/agent/whoami",headers:auth(token)});
     const id=(await who(original)).json().mailbox_id;
     assert.match(id,/^[0-9a-f]{32}$/);
+    const history=(await instance.inject({method:"POST",url:"/api/agent/send",headers:auth(original),
+      payload:{to:"operator",subject:"Historical sender",body:"Preserve context",key:randomUUID()}})).json().id;
+    assert.ok(history);
+    const historical=async(address:string)=>{
+      const detail="/api/desk/message/"+history;
+      assert.equal((await instance.inject({url:detail})).statusCode,401);
+      const row=(await instance.inject({url:detail,headers:owner})).json();
+      assert.equal(row.sentMailbox,address);
+      for (const box of ["support",address]){
+        const thread=(await instance.inject({url:"/api/desk/threads/"+row.thread+"?before=1&box="+box,headers:owner})).json();
+        assert.deepEqual(thread.rows,[]);
+        assert.equal(thread.sentVisible,true);
+      }
+    };
     const move={from:"support",to:"support-maintainer"};
     const reconcile=(moves:object[],apply:boolean)=>post("desk/addresses",{moves,apply},owner);
     assert.equal((await post("desk/addresses",{moves:[move],apply:true},auth(original))).statusCode,401);
@@ -41,9 +55,10 @@ test("mailbox identity survives rename, collision, credential handoff and restar
     for(const box of ["support",move.to]){
       assert.equal((await instance.inject({url:"/api/desk/list?box="+box,headers:owner})).json().rows[0].id,sent);
     }
+    await historical(move.to);
     const newToken=(await post("desk/rotate",{name:move.to},owner)).json().credential;
     assert.equal((await who(original)).statusCode,401);
-    const cli=resolve("../dist/ui/clients/"+process.platform+"-"+(process.arch==="x64"?"amd64":process.arch));
+    const cli=process.env.INBOX_DAEMON||resolve("../dist/ui/clients/"+process.platform+"-"+(process.arch==="x64"?"amd64":process.arch));
     const call=(args:string[],input?:string)=>spawnSync(cli,["--seat",move.to,...args],{env:{...process.env,HOME:dir},encoding:"utf8",input});
     assert.equal(call(["bind",instance.base,"--token-stdin"],newToken).status,0);
     assert.equal(call(["verify",instance.base,move.to,id]).status,0);
@@ -60,6 +75,7 @@ test("mailbox identity survives rename, collision, credential handoff and restar
     instance=await service({dir,origin});
     assert.equal((await who(newToken)).json().mailbox_id,id);
     assert.equal((await who(newToken)).json().name,later.to);
+    await historical(later.to);
     assert.equal((await post("desk/send",{...letter,key:randomUUID()},owner)).statusCode,200);
   } finally {await instance.close();rmSync(dir,{recursive:true,force:true})}
 });

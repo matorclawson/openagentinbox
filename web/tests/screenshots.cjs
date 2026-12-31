@@ -1,5 +1,5 @@
 // Capture README screenshots from a disposable instance holding synthetic mail only.
-// Usage, after the verify-web build steps:  node tests/screenshots.cjs /abs/openagentinboxd /abs/outdir
+// Usage, after the verify-web build steps:  node tests/screenshots.cjs /abs/openagentinbox /abs/outdir
 // Takes about four minutes: it waits for a real two-minute urgent deadline to be missed.
 const { chromium } = require("playwright-core");
 const fs = require("node:fs"), child = require("node:child_process"), path = require("node:path"), os = require("node:os");
@@ -16,7 +16,7 @@ async function freePort() {
   const [daemon, out] = process.argv.slice(2);
   if (!daemon || !out || !path.isAbsolute(daemon) || !path.isAbsolute(out)) throw Error("Usage: screenshots.cjs DAEMON OUTDIR (absolute paths)");
   const arch = process.arch === "x64" ? "amd64" : process.arch;
-  const native = path.resolve(__dirname, "../../dist/ui/clients", process.platform + "-" + arch);
+  const native = daemon;
   fs.mkdirSync(out, { recursive: true });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "oai-shots-"));
   const env = { HOME: dir, TMPDIR: dir, PATH: "/usr/bin:/bin" };
@@ -66,7 +66,7 @@ async function freePort() {
     start(native, ["--seat", "editor", "watch"]);
 
     // Releases 0.12.13 and earlier reject request and urgent after --seat, so select the profile by environment.
-    const as = (seat, ...args) => JSON.parse(run(args, undefined, { OPENAGENTINBOX_PROFILE: path.join(dir, ".config/openagentinbox/seats", seat + ".json") }));
+    const as = (seat, ...args) => JSON.parse(run(args, undefined, { OPENAGENTINBOX_PROFILE: path.join(dir, ".config/ac.zeo/openagentinbox/seats", seat + ".json") }));
     // Left unread on purpose: its two-minute pickup deadline passes and is escalated.
     as("editor", "urgent", "reviewer", "Sign off the release notes", "Publishing is waiting on your review.");
     const ask = as("editor", "request", "researcher", "Check the figures in section 3", "Please confirm the totals against the source tables before Friday.");

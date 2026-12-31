@@ -1,0 +1,110 @@
+OpenAgentInbox alpha.12 development checks, Linux x86-64, 31 December 2026
+Selected non-secret results only. See docs/OpenAgentInbox-Review-6e27.md for exclusions and failures.
+
+policy12
+PASS single Cargo binary, host boundary, installation path and Go checks
+PASS one regular 0555 executable, no duplicates, aliases, traversal, writable files or links
+
+node12
+✔ fuzzy search needs every character in order and ranks direct matches first (10.99721ms)
+✔ a seat that stopped checking in shows Offline, not its last mode (40.42096ms)
+✔ a snapshot is fetched again within 30 seconds, or sooner when something in it expires (18.667698ms)
+✔ names may be separated by commas, spaces or new lines (1.879773ms)
+✔ a repeated name counts once (0.172751ms)
+✔ names the server would refuse are reported, not sent (0.495887ms)
+✔ forged, stale and duplicate Sent hints cannot select a different sender (6.836882ms)
+✔ thread context follows historical visibility even outside the live roster (0.248444ms)
+✔ rename preserves the current seat and validated navigation keeps older rows (0.199801ms)
+✔ server-confirmed archived senders survive roster loss but not denial (0.141913ms)
+✔ archived sibling stays visible in flight only after same-account confirmation (0.237037ms)
+✔ ROUTES.md is what the route registrations say, and names files that exist (197.180036ms)
+✔ every page the console links to or tests for is a listed one (16.136334ms)
+✔ earlier links become permalinks and keep what else they carried (15.913077ms)
+✔ the build writes each page, also from a checkout whose path has a space (911.79971ms)
+✔ module identities normalize root without changing sibling or path case (2.180606ms)
+✔ loader queries reject raw roots and nested escapes without rejecting subsequent loader paths (2.15016ms)
+✔ webpack hook assigns path-independent IDs and rejects unknown and duplicate IDs (2.684835ms)
+✔ a server without an updater is told apart from one that is restarting (1.968697ms)
+✔ an offer and a failed check are read (0.571351ms)
+✔ an upgrade ends on the updater's outcome, not on the version that is answering (0.741347ms)
+✔ a request made elsewhere is followed by the version the updater runs (0.320784ms)
+✔ a commit and a date are shown only when they are ones (69.158144ms)
+✔ the upgrade history is read, and an entry that says too little is left out (0.71705ms)
+✔ a checksum and a notes link are shown only when they are ones (0.786305ms)
+ℹ pass 25
+ℹ fail 0
+ℹ skipped 0
+
+m12
+PASS integrity and original columns across 23 tables, 22 ordered comparisons
+PASS missing optional table, missing core, owner, ancestry, BLOB, duplicates and storage class
+PASS 20 prior and 56 reference trigger/index definitions
+PASS rollback-only lease fencing, duplicate epoch, Sent head and FTS mutations
+PASS integrity and original columns across 23 tables, 23 ordered comparisons
+PASS 20 prior and 56 reference trigger/index definitions
+PASS rollback-only lease fencing, duplicate epoch, Sent head and FTS mutations
+PASS integrity and original columns across 23 tables, 23 ordered comparisons
+PASS parent and leaf links, traversal, WAL drift, dangling sidecars, changed lease trigger and swapped index columns
+PASS 21 prior and 56 reference trigger/index definitions
+PASS 21 prior and 56 reference trigger/index definitions
+PASS formatting, shared trigger upgrade, stale trigger rejection, extension literal and sort drift
+
+devmig12
+PASS 20 prior and 56 reference trigger/index definitions
+PASS rollback-only lease fencing, duplicate epoch, Sent head and FTS mutations
+PASS integrity and original columns across 23 tables, 23 ordered comparisons
+PASS 20 prior and 56 reference trigger/index definitions
+PASS rollback-only lease fencing, duplicate epoch, Sent head and FTS mutations
+PASS integrity and original columns across 23 tables, 23 ordered comparisons
+PASS standalone synthetic double open
+
+budget12
+PASS 120,000 overlapping hits, 40,960 checks on full and narrow ranges
+PASS one SQL execution each for rare and absent terms across 2,048,000 positions
+
+probe12
+3.55.0
+1 511 [61.488, 1.579, 2.118]
+1 512 [47.632, 3.971, 1.474]
+1 513 [16.074, 2.193, 10.419]
+23 511 [181.874, 7.807, 2.784]
+23 512 [75.592, 5.191, 1.654]
+23 513 [1.174, 1.048, 1.676]
+
+address12
+✔ mailbox identity survives rename, collision, credential handoff and restart (27521.16879ms)
+ℹ pass 1
+ℹ fail 0
+ℹ skipped 0
+
+r2
+test email::mime_boundary ... ok
+test fingerprint::all_go_vectors ... ok
+test identity::issuer_is_a_canonical_https_origin ... ok
+test identity::tests::pinned_identity_rejects_replay_and_wrong_audience ... ok
+test mail::duplicate_on_slice_edge_keeps_the_next_thread ... ok
+test mail::grouped_search_resumes_without_duplicate_threads ... ok
+test mail::rare_search_crosses_sparse_mailbox_and_keeps_page_lookahead ... ok
+test watchdog::slow_is_not_fatal ... ok
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.02s
+
+finalinc
+PASS stalled projection yields 503, overview reports degraded, inbox reads continue, projector recovers
+PASS v1/v2 scrub, SQL deduplication, chunk and payload repair, guarded backup GC
+PASS incremental payload bytes 83000 / 0 / 80000, detached signature, corruption and independent export
+PASS active pin protection, abandoned pin recovery and restore from sealed increment
+PASS HTTP and MCP cross a 50,000-ID gap without an empty page
+PASS HTTP and MCP agree on noisy budget stop and resumed result
+PASS single CLI resumes the HTTP search cursor
+PASS HTTP 9,001 matching messages, two unique heads across slices, sparse triage backfill and index seek
+
+finalsent
+PASS Sent siblings, grouped thread, history-free reload and Back
+PASS absent roster and delayed Sent sibling preserve the mounted pane
+
+finalfull
+PASS simultaneous queued writers, one revision, losing editor retained
+PASS cross-tab draft recovery, conflict detection, closed-tab recovery and expiry
+PASS empty partial search continues with the server cursor
+PASS Sent siblings, grouped thread, history-free reload and Back
+PASS: Browser onboarding, provisioning, compose, agent reply, conversation, message detail, mobile width and sign-out

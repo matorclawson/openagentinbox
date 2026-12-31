@@ -93,7 +93,7 @@ pub fn login(http: &Http, home: &Path, origin: &str, stop: &Stop) -> Result<()> 
     let active = path(home, origin)?;
     let pending = files::parent(&active).join(format!("pending-{}", file_id(&code)));
     // The new private key is saved before the exchange, so a lost answer can be recovered.
-    let p = files::ensure(&pending, origin, "host")?;
+    let p = files::ensure(&crate::paths::writable(&pending)?, origin, "host")?;
     let body = json::object(&[
         ("code", json::quote(&code)),
         ("label", json::quote(&name()?)),

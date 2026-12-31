@@ -10,7 +10,7 @@ type Launch={pick?:()=>number;binary?:string;startMs?:number;stopMs?:number};
 // there, so readiness is this daemon naming its own instance, and a taken port means another try.
 // Every wait is bounded: a daemon that cannot be started or stopped fails the test, not the run.
 async function start(cfg:Config,{pick=randomPort,binary,startMs=20000,stopMs=5000}:Launch){
- const program=binary||process.env.INBOX_DAEMON||resolve('../dist/'+process.platform+'-'+(process.arch==='x64'?'amd64':process.arch)+'/openagentinboxd');
+ const program=binary||process.env.INBOX_DAEMON||resolve('../dist/'+process.platform+'-'+(process.arch==='x64'?'amd64':process.arch)+'/openagentinbox');
  for(let attempt=1;;attempt++){
   const port=String(pick()),base='http://127.0.0.1:'+port,instance=randomUUID();
   const child=spawn(program,['serve'],{env:{...process.env,INBOX_ORIGIN:cfg.origin,INBOX_PORT:port,INBOX_UI:resolve('out'),INBOX_DATA:cfg.dir,INBOX_DEPLOY_INSTANCE:instance,OPENPASSWORD_ORIGIN:cfg.op?.origin||'',OPENPASSWORD_APP:cfg.op?.app||''},stdio:'inherit'});

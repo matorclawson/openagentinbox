@@ -1,3 +1,5 @@
+// Browser stderr and process termination are captured by Playwright's driver.
+process.env.DEBUG = "pw:browser";
 const { chromium } = require("playwright-core");
 const fs = require("node:fs"),
   child = require("node:child_process"),
@@ -44,15 +46,122 @@ async function waitForFixture(url, instance, processError) {
   throw Error("Timed out waiting for the browser fixture daemon");
 }
 
+async function sentReload(page,url){
+    // Opened from Sent, the pane stays Sent across siblings, grouped and alone, reload and Back.
+    await page.evaluate(async()=>{
+      const send=(subject,replyTo)=>fetch("/api/desk/send",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({to:"pane-peer",subject,body:"pane",intent:"fyi",replyTo,key:crypto.randomUUID()})}).then(r=>{if(!r.ok)throw Error("send "+r.status);return r.json()});
+      const made=await fetch("/api/desk/agents",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:"pane-peer"})});
+      if(!made.ok)throw Error("add pane-peer "+made.status);
+      const peer=(await made.json()).credential;
+      await send("pane alone one");
+      await send("pane alone two");
+      const root=await send("pane grouped");
+      // Only the recipient can answer, which makes the message a conversation.
+      const answer=await fetch("/api/agent/send",{method:"POST",credentials:"omit",headers:{"Content-Type":"application/json",Authorization:"Bearer "+peer},body:JSON.stringify({to:"operator",subject:"Re: pane grouped",body:"pane",intent:"fyi",replyTo:root.id,key:crypto.randomUUID()})});
+      if(!answer.ok)throw Error("answer "+answer.status);
+    });
+    await page.goto(url+"/inboxes/operator/sent");
+    await page.locator(".post-row").filter({hasText:"pane alone one"}).click();
+    const sentPane=page.locator('.inbox-pane[aria-label="Sent by operator"]');
+    const stays=async what=>{await sentPane.locator(".pane-row[aria-current]").waitFor({timeout:5000}).catch(()=>{throw Error("The Sent pane was lost "+what)})};
+    await stays("on opening");
+    await sentPane.locator(".pane-row").filter({hasText:"pane alone two"}).click();
+    await stays("on a sibling message");
+    await sentPane.locator(".pane-row").filter({hasText:"pane grouped"}).click();
+    await page.waitForURL("**/inboxes/operator/threads/**");
+    await stays("on a conversation");
+    await sentPane.locator(".pane-row").filter({hasText:"pane alone one"}).click();
+    await stays("on returning to a message");
+    await page.waitForURL(u=>u.pathname.startsWith("/messages/") && u.searchParams.get("sentBy")==="operator");
+    await page.evaluate(()=>history.replaceState(null,"",location.href));
+    await page.reload();
+    await stays("on reload");
+    await page.goBack();
+    await stays("on Back");
+    await sentPane.locator(".pane-row").filter({hasText:"pane alone two"}).click();
+    await page.waitForURL(u=>u.pathname.startsWith("/messages/"));
+    for (const hint of ["pane-peer","unknown-seat"]) {
+      const forged = new URL(page.url());
+      forged.searchParams.set("sentBy",hint);
+      await page.goto(forged.href);
+      await stays("after mismatched sender hint");
+    }
+    console.log("PASS Sent siblings, grouped thread, history-free reload and Back");
+    return sentPane;
+}
+
+// Model a historical sender absent from both roster feeds. Keep real desk authorization.
+async function slowSibling(page,url) {
+  const [first,second,third]=await page.evaluate(async()=>{
+    const response=await fetch("/api/desk/agents",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:"retired"})});
+    if(!response.ok) throw Error("create sender "+response.status);
+    const {credential}=await response.json();
+    const ids=[];
+    for(const subject of ["Sibling one","Sibling two","Sibling three"]){
+      const sent=await fetch("/api/agent/send",{method:"POST",credentials:"omit",headers:{"Content-Type":"application/json",Authorization:"Bearer "+credential},body:JSON.stringify({to:"operator",subject,body:"pane",intent:"fyi",key:crypto.randomUUID()})});
+      if(!sent.ok) throw Error("send sibling "+sent.status);
+      ids.push((await sent.json()).id);
+    }
+    return ids;
+  });
+  for(const endpoint of ["accounts","live*"]){
+    await page.route("**/api/desk/"+endpoint,async route=>{
+      const response=await route.fetch();
+      const json=await response.json();
+      for(const key of ["agents","inboxes"]) if(json[key]) json[key]=json[key].filter(row=>row[0]!=="retired");
+      await route.fulfill({response,json});
+    });
+  }
+  await page.goto(url+"/messages/"+first+"?sentBy=retired");
+  const pane=page.locator('.inbox-pane[aria-label="Sent by retired"]');
+  await pane.locator(".pane-row[aria-current]").waitFor();
+  const original=await pane.elementHandle();
+  // Hold both answers and deliver the superseded one last.
+  async function hold(id){
+    const target="**/api/desk/message/"+id;
+    let release;
+    const pending=new Promise(resolve=>{release=resolve});
+    await page.route(target,async route=>{await pending;await route.continue()});
+    return {target,release};
+  }
+  const older=await hold(second), newest=await hold(third);
+  const mounted=async()=>{
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+    if(!await original.evaluate(node=>node.isConnected)) throw Error("Historical Sent pane remounted while pending");
+  };
+  try {
+    for(const [label,held] of [["Sibling two",older],["Sibling three",newest]]){
+      await Promise.all([
+        page.waitForRequest(held.target),
+        pane.locator(".pane-row").filter({hasText:label}).click(),
+      ]);
+      await mounted();
+    }
+    for(const held of [newest,older]){
+      const response=page.waitForResponse(held.target);
+      held.release();
+      if(!(await response).ok()) throw Error("Sibling response failed");
+      await mounted();
+    }
+    await page.waitForURL(u=>u.pathname==="/messages/"+third && u.searchParams.get("sentBy")==="retired");
+    await pane.locator(".pane-row[aria-current]").filter({hasText:"Sibling three"}).waitFor();
+    await page.getByRole("heading",{name:"Sibling three",exact:true}).first().waitFor();
+  } finally { older.release(); newest.release(); }
+  console.log("PASS absent roster, two pending Sent clicks, late older response and mounted pane");
+}
+
 (async () => {
   const daemon = process.argv[2];
   if (!daemon || !path.isAbsolute(daemon)) throw Error("Supply the absolute path of the built fixture daemon");
   const arch = process.arch === "x64" ? "amd64" : process.arch;
-  const native = path.resolve(__dirname, "../../dist/ui/clients", process.platform + "-" + arch);
+  const native = daemon;
   fs.accessSync(daemon, fs.constants.X_OK);
   fs.accessSync(native, fs.constants.X_OK);
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "oai-browser-"));
-  const fixtureEnv = { HOME: dir, TMPDIR: dir, PATH: "/usr/bin:/bin" };
+  if (!process.env.TMPDIR || !path.isAbsolute(process.env.TMPDIR) ||
+      Buffer.byteLength(os.tmpdir()) + 64 > 103)
+    throw Error("Use a short absolute TMPDIR in the private runner scratch");
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "oai-browser-")));
+  const fixtureEnv = { HOME: dir, TMPDIR: os.tmpdir(), PATH: "/usr/bin:/bin" };
   let proc, closed, spawnError, browser, context;
   try {
     const port = await freePort();
@@ -88,15 +197,19 @@ async function waitForFixture(url, instance, processError) {
       executablePath,
       env: fixtureEnv,
       ...(process.platform === "linux" ? {
-        args: ["--no-sandbox", "--disable-dev-shm-usage", "--no-zygote", "--single-process"],
+        args: ["--no-sandbox", "--disable-dev-shm-usage"],
       } : {}),
     });
+    browser.on("disconnected",()=>console.error("Chromium disconnected"));
     context = await browser.newContext({
       viewport: { width: 1200, height: 800 },
     });
+    context.on("page",p=>p.on("crash",()=>console.error("Chromium renderer crashed")));
     const page = await context.newPage();
     page.setDefaultTimeout(10000);
     page.on("pageerror", console.error);
+    await page.goto(url + "/login/reset");
+    await page.getByRole("heading",{name:"Recover access"}).waitFor();
     await page.goto(url);
     await page
       .getByLabel("Setup code")
@@ -107,6 +220,7 @@ async function waitForFixture(url, instance, processError) {
       .fill("disposable-test-only");
     await page.getByRole("button", { name: "Create account" }).click();
     await page.getByRole("button", { name: "Add your first agent" }).waitFor();
+    if(process.argv[3]==="--sent-only"){await sentReload(page,url);await slowSibling(page,url);return;}
     const workspace = page.getByLabel(/^Switch workspace, current workspace /);
     await workspace.waitFor();
     if (!(await workspace.innerText()).includes(new URL(url).host)) throw Error("Workspace switcher did not show the host");
@@ -149,7 +263,7 @@ async function waitForFixture(url, instance, processError) {
     await page.getByText("Pair a CLI on a new machine").click();
     await page.getByRole("button",{name:"Generate pairing token"}).click();
     const pairCode=await page.getByLabel("Pairing token",{exact:true}).inputValue();
-    if(!(await page.getByLabel("Login command",{exact:true}).textContent()).startsWith("openagentinbox-client login http"))throw Error("The login command is not a complete copyable block");
+    if(!(await page.getByLabel("Login command",{exact:true}).textContent()).startsWith("openagentinbox login http"))throw Error("The login command is not a complete copyable block");
     await page.locator(".copy-value").filter({has:page.getByLabel("Login command",{exact:true})}).getByRole("button",{name:"Copy",exact:true}).waitFor();
     const login=child.spawnSync(native,["login",url],{env:fixtureEnv,input:pairCode+"\n",encoding:"utf8"});
     if(login.status!==0 || JSON.parse(login.stdout).status!=="paired")throw Error("CLI login failed");
@@ -258,15 +372,16 @@ async function waitForFixture(url, instance, processError) {
     const discovery = await (
       await fetch(url + "/.well-known/openagentinbox.json")
     ).json();
-    const download = await fetch(url + discovery.cli);
-    if (!download.ok) throw Error("CLI download failed");
-    const cli = path.join(dir, "fresh-agent.mjs");
-    fs.writeFileSync(cli, await download.text());
+    if(discovery.mode!=="nonlinear"||discovery.cli!=="openagentinbox")throw Error("Unexpected deployment discovery");
+    for(const route of ["/clients/linux-amd64","/install-client.sh","/setup-mail-edge.sh"]){
+      if((await fetch(url+route)).status!==410)throw Error("Unsafe distribution route "+route);
+    }
+    const cli = native;
     const exec = require("node:util").promisify(child.execFile);
     const call = async (...args) =>
       JSON.parse(
         (
-          await exec(process.execPath, [cli, ...args], {
+          await exec(cli, args, {
             env: {
               ...fixtureEnv,
               OPENAGENTINBOX_PROFILE: path.join(dir, "codex/agent.json"),
@@ -297,6 +412,46 @@ async function waitForFixture(url, instance, processError) {
     await page.reload();
     await message.waitFor();
     if (await message.inputValue() !== "A draft that must survive") throw Error("Draft was lost on reload");
+    const another = await context.newPage();
+    await another.goto(url+"/compose");
+    const remote = another.getByRole("textbox",{name:"Message",exact:true});
+    await remote.waitFor();
+    if(await remote.inputValue()!=="A draft that must survive")throw Error("Other tab did not recover the draft");
+    await page.evaluate(()=>{
+      const key=Object.keys(localStorage).find(k=>k.startsWith("ac.zeo.openagentinbox.draft.") && k.endsWith(',"new"]'));
+      window.lockKey=key;
+      window.originalRevision=JSON.parse(localStorage.getItem(key)).rev;
+      return new Promise(done=>navigator.locks.request(key,()=>new Promise(release=>{
+        window.unlockDraft=release;
+        done();
+      })));
+    });
+    const queued=n=>page.waitForFunction(async n=>(await navigator.locks.query()).pending.filter(e=>e.name===window.lockKey).length>=n,n);
+    await remote.fill("Updated in another tab");
+    await queued(1);
+    await message.fill("Racing text");
+    await queued(2);
+    await page.evaluate(()=>window.unlockDraft());
+    await page.getByRole("button",{name:"Load saved version"}).waitFor();
+    if(await message.inputValue()!=="Racing text")throw Error("Live editor was overwritten");
+    await page.waitForFunction(async()=>!(await navigator.locks.query()).pending.some(e=>e.name===window.lockKey));
+    if(!await page.evaluate(()=>JSON.parse(localStorage.getItem(window.lockKey)).rev===window.originalRevision+1))throw Error("Two writers committed");
+    console.log("PASS simultaneous queued writers, one revision, losing editor retained");
+    if(!await page.getByRole("button",{name:"Send message",exact:true}).isDisabled())throw Error("Stale tab may send");
+    await another.close();
+    await page.getByRole("button",{name:"Load saved version"}).click();
+    await page.waitForFunction(()=>document.querySelector(".composer textarea")?.value==="Updated in another tab");
+    await page.evaluate(()=>{
+      const key=Object.keys(localStorage).find(k=>k.startsWith("ac.zeo.openagentinbox.draft.") && k.endsWith(',"new"]'));
+      const record=JSON.parse(localStorage.getItem(key));
+      record.expires=Date.now()-1000;
+      localStorage.setItem(key,JSON.stringify(record));
+    });
+    await page.reload();
+    await message.waitFor();
+    if(await message.inputValue())throw Error("Expired draft survived");
+    await message.fill("discard me");
+    console.log("PASS cross-tab draft recovery, conflict detection, closed-tab recovery and expiry");
     await page.getByRole("button", {name: "Discard draft"}).click();
     if (await message.inputValue() !== "") throw Error("Discard kept the draft");
     await page.getByLabel("To", { exact: true }).fill("research");
@@ -317,6 +472,20 @@ async function waitForFixture(url, instance, processError) {
       "Send me the three papers you recommend."
     )
       throw Error("agent body");
+    // Exercise the partial page UI separately from the 9,001-message storage fixture.
+    const scan=await context.newPage();
+    await scan.route("**/api/desk/threads?**",route=>{
+      const deeper=new URL(route.request().url()).searchParams.get("before")==="77";
+      return route.fulfill({json:{rows:[],next:deeper?null:"77",scanIncomplete:!deeper}});
+    });
+    await scan.goto(url+"/inboxes/operator?q=deploy");
+    const more=scan.getByRole("button",{name:"Continue deeper search"});
+    await more.waitFor();
+    if(await scan.getByText("No matching messages").count())throw Error("Incomplete scan shown as empty");
+    await more.click();
+    await scan.getByText("No matching messages").waitFor();
+    await scan.close();
+    console.log("PASS empty partial search continues with the server cursor");
     const reply = await call(
       "reply", mail.rows[0].id,
       "operator",
@@ -385,7 +554,7 @@ async function waitForFixture(url, instance, processError) {
       return result;
     });
     const seat=agents[0].name;
-    const profiles=path.join(dir,".config/openagentinbox/seats");
+    const profiles=path.join(dir,".config/ac.zeo/openagentinbox/seats");
     fs.mkdirSync(profiles,{recursive:true});
     fs.writeFileSync(path.join(profiles,seat+".json"),JSON.stringify({name:seat,origin:url,token:agents[0].credential}),{mode:0o600});
     const seatCLI=(...args)=>child.spawnSync(native,["--seat",seat,...args],{env:fixtureEnv,encoding:"utf8"});
@@ -507,7 +676,7 @@ async function waitForFixture(url, instance, processError) {
     await page.getByText("Installed server version").waitFor();
     if(!page.url().endsWith("/settings/about"))throw Error("Search did not open Settings, About");
     // Permalinks load directly and survive a reload; earlier ?tab= links are replaced by them.
-    for (const [from, to, shown] of [["/settings?tab=updates", "/settings/updates", "Installed server version"],
+    for (const [from, to, shown] of [["/settings/security","/settings/security","Workspace identity"],["/settings?tab=updates", "/settings/updates", "Installed server version"],
       ["/settings/updates", "/settings/updates", "Installed server version"], ["/settings?tab=about", "/settings/about", "Installed server version"],
       ["/settings?tab=mail", "/settings/mail", "Choose where your agents receive email"], ["/mail-setup", "/settings/mail", "Choose where your agents receive email"], ["/agents?tab=add", "/agents/new", "Pair a CLI on a new machine"], ["/settings", "/settings/about", "Installed server version"], ["/", "/activity", "Workspace activity"]]) {
       await page.goto(url+from);
@@ -592,35 +761,7 @@ async function waitForFixture(url, instance, processError) {
       boxes.push(await pane.evaluate(el=>{const b=el.getBoundingClientRect();return [b.x,b.width].join()}));
     }
     if(new Set(boxes).size!==1)throw Error("The list moved between siblings: "+boxes.join(" | "));
-    // Opened from Sent, the pane stays Sent across siblings, grouped and alone, reload and Back.
-    await page.evaluate(async()=>{
-      const send=(subject,replyTo)=>fetch("/api/desk/send",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({to:"pane-peer",subject,body:"pane",intent:"fyi",replyTo,key:crypto.randomUUID()})}).then(r=>{if(!r.ok)throw Error("send "+r.status);return r.json()});
-      const made=await fetch("/api/desk/agents",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:"pane-peer"})});
-      if(!made.ok)throw Error("add pane-peer "+made.status);
-      const peer=(await made.json()).credential;
-      await send("pane alone one");
-      await send("pane alone two");
-      const root=await send("pane grouped");
-      // Only the recipient can answer, which makes the message a conversation.
-      const answer=await fetch("/api/agent/send",{method:"POST",credentials:"omit",headers:{"Content-Type":"application/json",Authorization:"Bearer "+peer},body:JSON.stringify({to:"operator",subject:"Re: pane grouped",body:"pane",intent:"fyi",replyTo:root.id,key:crypto.randomUUID()})});
-      if(!answer.ok)throw Error("answer "+answer.status);
-    });
-    await page.goto(url+"/inboxes/operator/sent");
-    await page.locator(".post-row").filter({hasText:"pane alone one"}).click();
-    const sentPane=page.locator('.inbox-pane[aria-label="Sent by operator"]');
-    const stays=async what=>{await sentPane.locator(".pane-row[aria-current]").waitFor({timeout:5000}).catch(()=>{throw Error("The Sent pane was lost "+what)})};
-    await stays("on opening");
-    await sentPane.locator(".pane-row").filter({hasText:"pane alone two"}).click();
-    await stays("on a sibling message");
-    await sentPane.locator(".pane-row").filter({hasText:"pane grouped"}).click();
-    await page.waitForURL("**/inboxes/operator/threads/**");
-    await stays("on a conversation");
-    await sentPane.locator(".pane-row").filter({hasText:"pane alone one"}).click();
-    await stays("on returning to a message");
-    await page.reload();
-    await stays("on reload");
-    await page.goBack();
-    await stays("on Back");
+    const sentPane=await sentReload(page,url);
     // The pane reaches past the newest page without leaving the opened message.
     await page.evaluate(async()=>{
       for(let i=1;i<=45;i++){
@@ -685,7 +826,8 @@ async function waitForFixture(url, instance, processError) {
     await page.getByRole("note").getByText(/shown once/).waitFor();
     // A revoked name stays taken, so the way to another token is Replace token on the agent's row.
     await page.getByRole("note").getByText(/use Replace token under Manage/).waitFor();
-    await page.getByLabel("Command for copy-demo",{exact:true}).getByText("openagentinbox-client --seat copy-demo inbox").waitFor();
+    await page.getByLabel("Bind command for copy-demo",{exact:true}).getByText("openagentinbox --seat copy-demo bind " + url + " --token-stdin").waitFor();
+    await page.getByLabel("Command for copy-demo",{exact:true}).getByText("openagentinbox --seat copy-demo inbox").waitFor();
     const issuedToken=(await issued.getByLabel("Token for copy-demo",{exact:true}).textContent()).trim();
     if(issuedToken.length<20)throw Error("Issued token missing");
     for(const width of [320,1440]){
@@ -855,6 +997,7 @@ async function waitForFixture(url, instance, processError) {
     await account.click();
     await page.getByRole("button", { name: "Sign out", exact: true }).click();
     await page.getByRole("button", { name: "Sign in", exact: true }).waitFor();
+    if(await page.evaluate(()=>Object.keys(localStorage).some(k=>k.startsWith("ac.zeo.openagentinbox.draft."))))throw Error("Draft survived sign-out");
     console.log(
       "PASS: Browser onboarding, provisioning, compose, agent reply, conversation, message detail, mobile width and sign-out",
     );
@@ -862,7 +1005,7 @@ async function waitForFixture(url, instance, processError) {
     const failedPage = context?.pages().at(-1);
     if (failedPage) {
       const screenshot = path.resolve(process.env.INBOX_BROWSER_FAILURE_SCREENSHOT ||
-        path.join(__dirname, "../../build/browser-failure.png"));
+        path.join(os.tmpdir(), "ac.zeo.openagentinbox-browser-"+process.pid+".png"));
       try {
         fs.mkdirSync(path.dirname(screenshot), { recursive: true });
         await failedPage.screenshot({

@@ -11,7 +11,7 @@ import {service} from "./daemon.ts";
 test("busy seat survives listener restart and receives one coalesced wake; hooks respect focus and mute",async()=>{
  const dir=mkdtempSync(join(tmpdir(),"notice-")),origin="https://inbox.example";
  const a=await service({dir,origin});
- const cli=resolve("../dist/ui/clients/"+process.platform+"-"+(process.arch==="x64"?"amd64":process.arch));
+ const cli=process.env.INBOX_DAEMON||resolve("../dist/ui/clients/"+process.platform+"-"+(process.arch==="x64"?"amd64":process.arch));
  const env={...process.env,OPENAGENTINBOX_PROFILE:join(dir,"profile.json")};
  const children:ChildProcess[]=[];
  const notice=(args:string[],input?:string)=>spawnSync(cli,["notify",...args],{env,input,encoding:"utf8",timeout:5000});

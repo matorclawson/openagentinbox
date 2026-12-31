@@ -3,8 +3,10 @@ import {X} from "lucide-react";
 
 const rows = [
   ["⌘K or Ctrl+K", "Search pages and inboxes"],
+  ["J / K", "Move to the next or previous message"],
+  ["Enter", "Open the focused message"],
   ["/", "Search the open mailbox"],
-  ["⌘Enter or Ctrl+Enter", "Send the message you are writing"],
+  ["⌘Enter or Ctrl+Enter", "Send internally or review external email"],
   ["↑ ↓ and Enter", "Choose a search result"],
   ["Esc", "Close a dialog"],
   ["?", "Show these shortcuts"],

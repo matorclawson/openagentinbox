@@ -1,0 +1,2 @@
+# Keep whitespace-sensitive Dostoevsky vectors byte-exact in patches and checkouts.
+vendor/dostoevsky/dostoevsky-core/testdata/seam-go.txt -text -diff

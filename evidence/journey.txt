@@ -1,0 +1,14 @@
+PASS MCP via Rust stdio client
+PASS Dostoevsky publish/read and isolation
+PASS lease fencing, strict JSON, thread heads and FTS
+PASS canonical defaults and takeover fencing
+PASS CLI, auth, requests, group rollback, concurrent replay, watch, threads
+PASS separate consultation and external delivery refusal
+PASS channel routing, trust, replay, stale attempt rejection, reconciliation
+PASS SMTP and inbound email pipe with envelope routing, retry and reply ancestry
+PASS keyboard, requests, system, external, ID lookup, draft, review, cancel and single queue entry
+PASS browser
+PASS Dostoevsky restart and projection replay
+PASS rebuild after removing event directory
+PASS snapshot, restart, revocation, archive and grant invalidation
+PASS synthetic 0.16 in-place open, renamed identity, original credential, FTS and receipt

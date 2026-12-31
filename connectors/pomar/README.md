@@ -2,12 +2,12 @@
 
 Delivers OpenAgentInbox messages to one Pomar seat as turns and replies with the outcome. Ported from `pomar mail-bridge` at Pomar `2376f89e`.
 
-    openagentinbox-pomar-bridge --mailbox NAME --seat SEAT --venue DIR --allow-sender NAME \
+    openagentinbox pomar --mailbox NAME --seat SEAT --venue DIR --allow-sender NAME \
       --subject-prefix TEXT --since SEQ --out DIR [--policy FILE] [--once]
 
-`--mailbox` is a local `openagentinbox-client` profile. `--oai` and `--pomar` name other client and Pomar binaries. Without `--policy` every permission request is refused. The policy answers only what the agent asks about. In a live test, agy 1.6.0 read a file inside /work without asking, so the policy neither saw nor counted that read; it did ask before reading a file outside /work. Do not rely on the policy to keep anything in /work from the agent. Inbox pages are read back to `--since` on every poll, so keep it recent.
+`--mailbox` is a local `openagentinbox` profile. `--oai` and `--pomar` name other client and Pomar binaries. Without `--policy` every permission request is refused. The policy answers only what the agent asks about. In a live test, agy 1.6.0 read a file inside /work without asking, so the policy neither saw nor counted that read; it did ask before reading a file outside /work. Do not rely on the policy to keep anything in /work from the agent. Inbox pages are read back to `--since` on every poll, so keep it recent.
 
-Claims are kept in `~/.local/state/openagentinbox/pomar-bridge/` (`XDG_STATE_HOME` is ignored, but `HOME` is trusted: run a seat's bridge with the same `HOME` every time, or it starts a second ledger), one mode-0700 directory per canonical venue and seat. A seat held by an unresolved claim takes no input until `--reconcile ID`, with `--without-diff` if its diff cannot be recovered.
+Claims are kept in `~/.local/share/ac.zeo.openagentinbox/pomar/` (`XDG_STATE_HOME` is ignored, but `HOME` is trusted: run a seat's bridge with the same `HOME` every time, or it starts a second ledger), one mode-0700 directory per canonical venue and seat. A seat held by an unresolved claim takes no input until `--reconcile ID`, with `--without-diff` if its diff cannot be recovered.
 
 ## Moving from the built-in bridge
 

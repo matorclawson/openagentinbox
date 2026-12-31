@@ -1,0 +1,132 @@
+{
+ "about": "Mail to an agent whose access is revoked is refused with status 410 and the client exits 1. A message accepted before the revocation keeps its answer on a retry, across implementations.",
+ "server": "daemon",
+ "steps": [
+  {
+   "api": "desk/agents",
+   "data": {
+    "name": "writer"
+   },
+   "json": {
+    "$has": {
+     "credential": {
+      "$any": true,
+      "$save": "writer_token"
+     }
+    }
+   }
+  },
+  {
+   "api": "desk/agents",
+   "data": {
+    "name": "gone"
+   },
+   "json": {
+    "$has": {
+     "credential": {
+      "$any": true,
+      "$save": "gone_token"
+     }
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "bind",
+    "${origin}",
+    "--token-stdin"
+   ],
+   "stdin": "${writer_token}"
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "send",
+    "gone",
+    "Before",
+    "body",
+    "22222222-0000-4000-8000-000000000001"
+   ],
+   "stdout_json": {
+    "$has": {
+     "id": {
+      "$any": true,
+      "$save": "first"
+     }
+    }
+   }
+  },
+  {
+   "api": "desk/revoke",
+   "data": {
+    "name": "gone"
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "send",
+    "gone",
+    "After",
+    "body",
+    "22222222-0000-4000-8000-000000000002"
+   ],
+   "exit": 1,
+   "stdout": ""
+  },
+  {
+   "api": "agent/send",
+   "token": "${writer_token}",
+   "data": {
+    "to": "gone",
+    "subject": "After",
+    "body": "body",
+    "key": "22222222-0000-4000-8000-000000000002"
+   },
+   "status": 410
+  },
+  {
+   "do": "switch"
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "send",
+    "gone",
+    "Before",
+    "body",
+    "22222222-0000-4000-8000-000000000001"
+   ],
+   "stdout_json": {
+    "$has": {
+     "id": {
+      "$same": "first"
+     }
+    }
+   }
+  },
+  {
+   "run": [
+    "--seat",
+    "writer",
+    "sent"
+   ],
+   "stdout_json": {
+    "$has": {
+     "rows": [
+      {
+       "$has": {
+        "id": "${first}"
+       }
+      }
+     ]
+    }
+   }
+  }
+ ]
+}

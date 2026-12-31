@@ -1,0 +1,28 @@
+{
+ "about": "Nonlinear owns worker activation. Refuse before calling a service manager or making a pairing request.",
+ "platform": "linux",
+ "steps": [
+  {
+   "write": ".config/ac.zeo/openagentinbox/hosts/${origin_id}/host.json",
+   "json": {
+    "origin": "${origin}",
+    "name": "host",
+    "token": "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh"
+   },
+   "mode": "0600"
+  },
+  {
+   "run": [
+    "onboard",
+    "${origin}",
+    "--install-worker"
+   ],
+   "exit": 1,
+   "stderr_has": "Nonlinear"
+  },
+  {
+   "file": "service-manager.log",
+   "absent": true
+  }
+ ]
+}

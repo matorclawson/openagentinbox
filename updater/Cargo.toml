@@ -1,29 +1,20 @@
 [package]
 name = "openagentinbox-update"
-version = "0.16.0"
+version.workspace = true
 license = "AGPL-3.0-only"
 edition = "2021"
 rust-version = "1.100"
 publish = false
 description = "Verifies a signed OpenAgentInbox release, failing closed"
 
-[features]
-# Stand-ins for the tests only: `file:` addresses, tools found on PATH and the caller's environment.
-fixture = []
-
 [dependencies]
-http-body-util = "0.1"
-hyper = { version = "1", features = ["http1", "server"] }
-hyper-util = { version = "0.1", features = ["tokio"] }
+semver = "=1.0.28"
+
 libc = "=0.2.191"
-tokio = { version = "1", features = ["net", "rt", "time"] }
 ring = "=0.17.14"
-rusqlite = { version = "=0.43.0", features = ["bundled"] }
 serde = "=1.0.218"
 serde_json = "=1.0.140"
 
-[profile.release]
-lto = true
-codegen-units = 1
-panic = "abort"
-strip = true
+
+[lints]
+workspace=true

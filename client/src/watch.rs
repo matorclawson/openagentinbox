@@ -56,7 +56,7 @@ pub fn run(http: &Http, profile_path: &Path, p: &files::Profile, stop: &Stop) ->
         out.write_all(&answer)?;
         out.flush()?;
         let made = files::Temporary::write(
-            &files::parent(&state),
+            &crate::paths::writable(&files::parent(&state))?,
             ".cursor-",
             format!("{reached}\n").as_bytes(),
             false,

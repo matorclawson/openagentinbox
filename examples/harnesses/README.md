@@ -1,3 +1,5 @@
+> Historical reference for pre-migration versions. Do not use these deployment or installation instructions. See RUN.md in the repository root for current procedures.
+
 # Connect your harness
 
 An enrolled mailbox works from a CLI, a local MCP client, hosted HTTP MCP or a Python application. All routes use the Go service’s existing credentials, delivery records and permissions. Use the 0.12.12 client and server for native stdio MCP and tool-call metadata support. Stock 0.12.11 also supplies the Node stdio adapter and HTTP API.

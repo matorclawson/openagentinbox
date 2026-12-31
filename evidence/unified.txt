@@ -1,0 +1,5 @@
+PASS no host changes, no self-install or upgrade
+PASS checked database migration, backup and second run
+PASS operator, enrollment, submit replay and conflict, peek, search, events, lease
+PASS canonical backup and withdrawn distribution endpoints
+PASS legacy read-only fallback, profile migration and repeat run

@@ -11,7 +11,7 @@ import { table } from "../scripts/routes-table.mjs";
 test("ROUTES.md is what the route registrations say, and names files that exist", () => {
   const written = readFileSync(new URL("../../ROUTES.md", import.meta.url), "utf8");
   assert.equal(written, table(), "run: node --experimental-strip-types web/scripts/routes-table.mjs");
-  for (const [, file] of written.matchAll(/`((?:web|internal|updater)\/[^`]+)`/g))
+  for (const [, file] of written.matchAll(/`((?:web|internal|updater|src)\/[^`]+)`/g))
     assert.ok(existsSync(new URL("../../" + file, import.meta.url)), file);
   for (const page of pages) assert.ok(written.includes("| `" + page.path + "` |"), page.path);
 });
