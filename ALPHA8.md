@@ -1,3 +1,5 @@
+> Historical f8c2 record. [Alpha.9 corrections, current commands and release holds](docs/OpenAgentInbox-Review-9d41.md) take precedence.
+
 # OpenAgentInbox 0.17.0-alpha.8
 
 **30 December 2026 · Source candidate · Production activation blocked**

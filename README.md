@@ -1,10 +1,10 @@
-# OpenAgentInbox 0.17.0-alpha.8
+# OpenAgentInbox 0.17.0-alpha.13
 
 **Source review only. Production activation is blocked.** This candidate supersedes the alpha.3 distribution instructions. Do not install a previous unsigned archive or run an application-provided installer. No release assets, host changes or deployment credentials are included.
 
 OpenAgentInbox connects harnesses and people through stable mailbox identities, short-lived runtime leases, internal conversations and external channel bindings. The Rust process embeds the original TypeScript console at build time. Dostoevsky stores the persistent mailbox event stream. Transactional state still uses SQLite, including a native C dependency.
 
-Read ALPHA8.md first for incremental backups, the change to backup output, query continuation, watchdog behavior and draft privacy. See CONSOLE.md for mailbox filters, keyboard controls, draft behavior and external email review.
+Read [the alpha.13 qualification update](docs/OpenAgentInbox-Review-b731.md) first. ALPHA8.md remains the historical reference for incremental backups, the change to backup output, query continuation, watchdog behavior and draft privacy. See CONSOLE.md for mailbox filters, keyboard controls, draft behavior and external email review.
 
 ## What the default build permits
 

@@ -65,10 +65,32 @@ pub fn manage(c: &Connection, op: &str, v: &V) -> Result<V> {
             |_| Ok(()),
         )?;
         let epoch: i64 = c.query_row(
-            "SELECT coalesce(max(epoch),0)+1 FROM seat_instances WHERE seat=?",
+            "SELECT coalesce(max(epoch),-1)+1 FROM seat_instances WHERE seat=?",
             [seat],
             |r| r.get(0),
         )?;
+        if epoch == 0 && v["authMode"] != "lease_only" {
+            return Err(Error(
+                409,
+                "first lease requires authMode=lease_only and permanently disables static access",
+            ));
+        }
+        if v.get("authMode").is_some() && v["authMode"] != "lease_only" {
+            return Err(BAD);
+        }
+        if epoch == 0 {
+            audit(c, "operator", "lease_only", seat)?;
+        }
+        // Replace a legacy digest before issuing the lease. Key-change triggers
+        // invalidate prior grants and leases. Ordinary renewals skip the update.
+        if c.execute(
+            "UPDATE agents SET key=? WHERE name=? AND key IS NOT NULL AND key NOT GLOB 'managed:*'",
+            params![format!("managed:{}", id()), seat],
+        )? != 0
+        {
+            audit(c, "operator", "retire_static_key", seat)?;
+        }
+        let epoch = epoch.max(1);
         let credential = token();
         let iid = id();
         c.execute(
@@ -84,7 +106,7 @@ pub fn manage(c: &Connection, op: &str, v: &V) -> Result<V> {
             ],
         )?;
         audit(c, "operator", "lease", &iid)?;
-        return Ok(json!({"token":credential,"id":iid,"epoch":epoch}));
+        return Ok(json!({"token":credential,"id":iid,"epoch":epoch,"authMode":"lease_only"}));
     }
     let id = field(v, "id")?;
     let rev = v["revision"].as_i64().ok_or(BAD)?;

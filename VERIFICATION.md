@@ -1,3 +1,5 @@
+> Historical f8c2 record. [Alpha.9 corrections, current commands and release holds](docs/OpenAgentInbox-Review-9d41.md) take precedence.
+
 # Development evidence for 0.17.0-alpha.8
 
 This was a non-root Linux x86-64 development rehearsal in an isolated disk-backed workspace. Temporary files, caches for npm and the Cargo target used a workspace-local mirror of the runner layout. This is outside the designated managed host. The real gate correctly rejected the workspace account. No production qualification is claimed.

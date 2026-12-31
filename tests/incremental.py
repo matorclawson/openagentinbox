@@ -19,11 +19,8 @@ def cmd(*args,**kwargs):
 op=cmd('init')
 def start():
  global proc
- proc=sp.Popen([binary,'serve'],env=env)
- for _ in range(60):
-  try:urlopen(origin+'/api/health').read();return
-  except OSError:time.sleep(.05)
- raise RuntimeError('failed to start')
+ from fixture_server import launch
+ proc=launch(binary,env,origin)
 def stop():proc.terminate();proc.wait()
 def api(token,path,data=None,status=200):
  req=Request(origin+'/api/'+path,data=json.dumps(data).encode() if data!=None else None,headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'})
@@ -171,6 +168,14 @@ with sqlite3.connect(restored/'console.sqlite') as c:
  INSERT INTO deliveries(seat,seq,accepted_at) SELECT 'right',seq,1 FROM messages WHERE subject='deploy';
  INSERT INTO mail_receipts(id,seat,state) VALUES('noise-4','right','pending');
  INSERT INTO system_notices VALUES('noise-6');
+ INSERT INTO messages(seq,id,sender,subject,body,created_at,bytes)
+ SELECT max(seq)+1,'old-visible','right','needlealpha ubiquitous',x'61',1,1 FROM messages;
+ INSERT INTO messages(seq,id,sender,subject,body,created_at,bytes)
+ SELECT max(seq)+50000,'new-anchor','right','anchor',x'61',2,1 FROM messages;
+ INSERT INTO deliveries(seat,seq,accepted_at) SELECT 'left',seq,1 FROM messages WHERE id IN ('old-visible','new-anchor');
+ WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<40960)
+ INSERT INTO messages(seq,id,sender,conversation_id,subject,body,created_at,bytes)
+ SELECT (SELECT seq FROM messages WHERE id='new-anchor')-i,'foreign-'||i,'unrelated','foreign-root','ubiquitous',x'61',2,1 FROM n;
  INSERT INTO projection_fences VALUES('right',1,'fixture',1);
  """)
  for name, in c.execute("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'triage_%'").fetchall():
@@ -178,6 +183,26 @@ with sqlite3.connect(restored/'console.sqlite') as c:
  c.execute('DROP TABLE triage')
 start()
 try:
+ def mcp_search(term,before=None):
+  args={'q':term}
+  if before is not None:args['before']=before
+  envelope=dict(jsonrpc='2.0',id=1,method='tools/call',params=dict(name='threads',arguments=args))
+  req=Request(origin+'/mcp',data=json.dumps(envelope).encode(),headers={'Authorization':'Bearer '+a,'Content-Type':'application/json'})
+  with urlopen(req) as response:
+   result=json.load(response)['result']
+  assert not result['isError']
+  return json.loads(result['content'][0]['text'])
+ rare=api(a,'agent/threads?q=needlealpha')
+ assert rare==mcp_search('needlealpha') and [r['id'] for r in rare['rows']]==['old-visible']
+ assert rare['next'] is None and not rare['scanIncomplete']
+ print('PASS HTTP and MCP cross a 50,000-ID gap without an empty page')
+ empty=api(a,'agent/threads?q=ubiquitous')
+ assert empty==mcp_search('ubiquitous') and empty['rows']==[] and empty['scanIncomplete']
+ assert empty['next']==empty['resumeScanBeforeSeq']
+ resumed=api(a,'agent/threads?q=ubiquitous&before='+empty['next'])
+ assert resumed==mcp_search('ubiquitous',empty['next']) and [row['id'] for row in resumed['rows']]==['old-visible']
+ assert not resumed['scanIncomplete'] and resumed['next'] is None
+ print('PASS HTTP and MCP agree on noisy budget stop and resumed result')
  first_page=api(b,'agent/threads?q=deploy')
  assert first_page['scanIncomplete'] and first_page['next']==first_page['resumeScanBeforeSeq']
  assert [r['id'] for r in first_page['rows']]==['noise-9001']

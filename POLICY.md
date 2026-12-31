@@ -1,3 +1,5 @@
+> Historical f8c2 record. [Alpha.9 corrections, current commands and release holds](docs/OpenAgentInbox-Review-9d41.md) take precedence.
+
 # OpenAgentInbox installation review
 
 **Decision on 30 December 2026 — source candidate only. Production activation is blocked.** This archive is for engineering review. It is not a release bundle. The older alpha.3 executable and installer do not satisfy the policy. No operator should use them to deploy this change.

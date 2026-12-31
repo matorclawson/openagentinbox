@@ -1,6 +1,6 @@
 [package]
 name="openagentinboxd"
-version="0.17.0-alpha.8"
+version.workspace=true
 license="AGPL-3.0-only"
 edition="2024"
 [[bin]]
@@ -36,7 +36,7 @@ subtle="2"
 resolver="2"
 members=["client","server","connectors/telegram","connectors/pomar","updater","vendor/dostoevsky/dostoevsky-core","vendor/dostoevsky/dostoevsky-format"]
 [workspace.package]
-version="0.6.0-dev"
+version="0.17.0-alpha.13"
 edition="2021"
 rust-version="1.100"
 license="MIT"

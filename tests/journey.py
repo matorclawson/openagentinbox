@@ -9,7 +9,7 @@ profile=os.environ.get('TEST_PROFILE','debug')
 binary=Path(os.environ['CARGO_TARGET_DIR'])/profile/'openagentinbox'
 client=Path(os.environ['CARGO_TARGET_DIR'])/profile/'openagentinbox'
 tmp=tempfile.TemporaryDirectory()
-home=Path(tmp.name)
+home=Path(tmp.name).resolve()
 with socket.socket() as s:
  s.bind(('127.0.0.1',0));port=s.getsockname()[1]
 origin=f'http://127.0.0.1:{port}'
@@ -19,11 +19,8 @@ def cmd(*args,**kwargs):
 op=cmd('init')
 def start():
  global proc
- proc=sp.Popen([binary,'serve'],env=env)
- for _ in range(60):
-  try:urlopen(origin+'/api/health').read();return
-  except OSError:time.sleep(.05)
- raise RuntimeError('failed to start')
+ from fixture_server import launch
+ proc=launch(binary,env,origin)
 def stop():proc.terminate();proc.wait()
 def api(token,path,data=None,status=200):
  req=Request(origin+'/api/'+path,data=json.dumps(data).encode() if data!=None else None,headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'})
@@ -46,10 +43,15 @@ def browser():
  admin('enable',id=out['id'])
  api(out['token'],'channel/receive',dict(event='incoming',to='team@example.net',subject='Launch timing',body='Can we confirm the review window for Friday?',**{'from':'alex@example.org'}))
  urgent_id=api(editor_key,'agent/send',dict(to='operator',key='review',intent='request',subject='Review the release notes',body='Please check the delivery examples before I share the draft.'))['id']
+ scratch=os.environ.get("TMPDIR","")
+ if not os.path.isabs(scratch) or len(os.fsencode(scratch))+64>103:
+  raise RuntimeError("Use a short absolute TMPDIR in the private runner scratch")
+ os.environ["DEBUG"]="pw:browser"
  from playwright.sync_api import sync_playwright
  with sync_playwright() as p:
-  b=p.chromium.launch(executable_path=os.environ.get('CHROME_PATH','/usr/bin/chromium'),args=['--no-sandbox'])
+  b=p.chromium.launch(executable_path=os.environ.get('CHROME_PATH','/usr/bin/chromium'),args=['--no-sandbox']+(['--disable-dev-shm-usage'] if sys.platform=='linux' else []))
   page=b.new_page();page.set_default_timeout(18000);errors=[]
+  page.on('crash',lambda *_:print("Chromium renderer crashed",file=sys.stderr))
   page.on('pageerror',lambda e:errors.append(str(e)))
   page.goto(origin)
   page.get_by_label("Setup code").fill((home/'db/setup-code').read_text().strip())
@@ -73,8 +75,12 @@ def browser():
     page.screenshot(path=str(Path(shots)/(name+".png")))
   page.set_viewport_size({'width':1340,'height':880})
   page.locator(".post-row").filter(has_text="Review the release notes").wait_for()
+  button('Inbox').focus()
   page.keyboard.press("j")
-  assert page.locator(".post-row:focus").count()==1
+  try:page.locator(".post-row:focus").wait_for(state="visible",timeout=5000)
+  except Exception:
+   print("Focus diagnostic",page.evaluate("""()=>({tag:document.activeElement?.tagName,role:document.activeElement?.getAttribute('role'),classes:document.activeElement?.className,rows:document.querySelectorAll('.post-list a.post-row').length,dialogs:document.querySelectorAll('dialog[open]').length})"""))
+   raise
   page.keyboard.press("j")
   page.keyboard.press("k")
   capture("Inbox")
@@ -177,14 +183,14 @@ try:
  print('PASS Dostoevsky publish/read and isolation')
  assert api(b,'agent/inbox?q=Rev')['rows'][0]['id']==mid
  assert api(b,'agent/threads')['rows']
- lease=admin('lease',seat='beta',runtime='test',scopes=1)['token']
+ lease=admin('lease',seat='beta',authMode='lease_only',runtime='test',scopes=1)['token']
  api(lease,'agent/inbox')
  api(lease,'agent/send',msg,403)
  durable=b
- api(durable,'agent/inbox',status=403)
- api(durable,'agent/send',msg,403)
- api(durable,'agent/request',dict(id=mid,action='resolve'),403)
- b=admin('lease',seat='beta',runtime='test',scopes=15)['token']
+ api(durable,'agent/inbox',status=401)
+ api(durable,'agent/send',msg,401)
+ api(durable,'agent/request',dict(id=mid,action='resolve'),401)
+ b=admin('lease',seat='beta',authMode='lease_only',runtime='test',scopes=15)['token']
  api(lease,'agent/inbox',status=401)
  req=Request(origin+'/api/agent/send',data=b'{"params":{"x":1,"x":2}}',headers={'Authorization':'Bearer '+b,'Content-Type':'application/json'})
  try:urlopen(req);raise AssertionError("duplicate key accepted")

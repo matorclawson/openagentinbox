@@ -1,3 +1,5 @@
+> Historical f8c2 record. [Alpha.9 corrections, current commands and release holds](docs/OpenAgentInbox-Review-9d41.md) take precedence.
+
 # OpenAgentInbox 0.17.0-alpha.8 · Console changes
 
 This source candidate retains the original TypeScript application, typography, identity stamps, theme tokens, sidebar, settings, activity, workspace switcher, keyboard palette and conversation split view. The updated release adds no CLI entry points or URL paths. Activation remains blocked.

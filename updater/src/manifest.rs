@@ -91,12 +91,42 @@ fn hex(value: &str, length: usize) -> bool {
             .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// Three dot-separated numbers: the version names files, so nothing else is allowed in it.
+/// Release identifiers exclude build metadata to keep a unique artifact per precedence.
+fn release_version(value: &str) -> Option<semver::Version> {
+    if value.len() > 48 || value.contains('+') {
+        return None;
+    }
+    semver::Version::parse(value).ok()
+}
 pub fn version(value: &str) -> bool {
-    value.split('.').count() == 3
-        && value
-            .split('.')
-            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+    release_version(value).is_some()
+}
+pub fn compare_versions(left: &str, right: &str) -> Option<std::cmp::Ordering> {
+    Some(release_version(left)?.cmp(&release_version(right)?))
+}
+#[test]
+fn release_precedence() {
+    use std::cmp::Ordering::Less;
+    for pair in [
+        "0.17.0-alpha.8",
+        "0.17.0-alpha.9",
+        "0.17.0-alpha.10",
+        "0.17.0",
+    ]
+    .windows(2)
+    {
+        assert_eq!(compare_versions(pair[0], pair[1]), Some(Less));
+    }
+    for bad in [
+        "01.2.3",
+        "1.0.0-01",
+        "1.0.0-",
+        "1.0.0-../abc",
+        "1.0.0+build",
+        "1.2",
+    ] {
+        assert!(!version(bad))
+    }
 }
 
 /// A regular file, not a link to one, opened for reading. The open follows no link and does not wait
@@ -215,11 +245,23 @@ impl<'de> Visitor<'de> for UniqueVisitor {
 pub fn verify_release(dir: &Path) -> Result<Value> {
     use std::os::unix::fs::MetadataExt;
     let trust = Path::new("/etc/ac.zeo/trust/release-trust.pub");
-    let m = fs::symlink_metadata(trust).map_err(|_| "release trust key unavailable")?;
+    let mut descriptor = open(trust)?;
+    let m = descriptor
+        .metadata()
+        .map_err(|_| "release trust key unavailable")?;
     if !m.is_file() || m.uid() != 0 || m.mode() & 0o022 != 0 {
         return Err("unsafe trust key ownership or permissions".into());
     }
-    inspect(dir, &public_key(&read_text(trust)?)?)
+    let mut pem = String::new();
+    descriptor
+        .by_ref()
+        .take(SIGNATURE_LIMIT + 1)
+        .read_to_string(&mut pem)
+        .map_err(|_| "cannot read trust key")?;
+    if pem.len() as u64 > SIGNATURE_LIMIT {
+        return Err("trust key too large".into());
+    }
+    inspect(dir, &public_key(&pem)?)
 }
 fn inspect(dir: &Path, key: &[u8]) -> Result<Value> {
     let raw = read(&dir.join("MANIFEST.json"), MANIFEST_LIMIT)?;
@@ -240,7 +282,6 @@ fn inspect(dir: &Path, key: &[u8]) -> Result<Value> {
         || text(m, "product")? != PRODUCT
         || !version(ver)
         || ver.len() > 48
-        || ver.split('.').any(|p| p.len() > 1 && p.starts_with('0'))
     {
         return Err("unexpected schema, product or version".into());
     }
@@ -290,10 +331,10 @@ mod tests {
         let d = std::env::temp_dir().join(format!("release-{}", std::process::id()));
         fs::create_dir(&d).unwrap();
         let pair = Ed25519KeyPair::from_seed_unchecked(&[42; 32]).unwrap();
-        let name = "openagentinbox-1.2.3-linux-amd64.tar.gz";
+        let name = "openagentinbox-0.17.0-alpha.9-linux-amd64.tar.gz";
         let file = d.join(name);
         fs::write(&file, b"fixture").unwrap();
-        let raw=serde_json::to_vec(&serde_json::json!({"schema":SCHEMA,"product":PRODUCT,"version":"1.2.3","artifacts":{"linux-amd64":{"file":name,"sha256":sha256(&file).unwrap()}}})).unwrap();
+        let raw=serde_json::to_vec(&serde_json::json!({"schema":SCHEMA,"product":PRODUCT,"version":"0.17.0-alpha.9","artifacts":{"linux-amd64":{"file":name,"sha256":sha256(&file).unwrap()}}})).unwrap();
         fs::write(d.join("MANIFEST.json"), &raw).unwrap();
         let sig = pair.sign(&raw);
         let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

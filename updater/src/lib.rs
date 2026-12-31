@@ -1,6 +1,6 @@
 //! Artifact inspection only. Deployment authority belongs to Nonlinear.
 mod manifest;
-pub use manifest::{verify_release, version};
+pub use manifest::{compare_versions, verify_release, version};
 pub fn root() -> bool {
     unsafe { libc::geteuid() == 0 }
 }

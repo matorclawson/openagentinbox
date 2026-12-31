@@ -1,6 +1,6 @@
 [package]
 name = "openagentinbox-update"
-version = "0.16.0"
+version.workspace = true
 license = "AGPL-3.0-only"
 edition = "2021"
 rust-version = "1.100"
@@ -8,6 +8,7 @@ publish = false
 description = "Verifies a signed OpenAgentInbox release, failing closed"
 
 [dependencies]
+semver = "=1.0.28"
 
 libc = "=0.2.191"
 ring = "=0.17.14"

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useLayoutEffect, useEffect, useState } from "react";
 import {splitMail} from "./mail-text";
 import { MessagesSquare, CheckCheck, MailOpen, Mail, Send } from "lucide-react";
 
@@ -93,10 +93,15 @@ function deadline(due:number, now:number) {
   return (due<now?"Overdue":"Due")+" · "+stamp;
 }
 export function MailList({rows,box,sent,inThread,query,now,follow}:{query:string;rows:Envelope[];box:string;sent:boolean;inThread:boolean;now:number;follow:React.MouseEventHandler<HTMLAnchorElement>}) {
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     function move(e:KeyboardEvent){
       if(!["j","k"].includes(e.key) || e.defaultPrevented || e.isComposing || e.metaKey || e.altKey || e.ctrlKey || e.shiftKey || document.querySelector("dialog[open]")) return;
-      if(e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.closest("textarea,input,select,aside,[role=menu]")))return;
+      if(e.target instanceof HTMLElement){
+        if(e.target.isContentEditable || e.target.closest("textarea,input,select,[role=menu]"))return;
+        // A pointer click can leave focus on the selected navigation button.
+        // Preserve the switcher's keyboard ownership and allow j/k on that button.
+        if(e.target.closest("aside") && !e.target.closest('nav[aria-label="Main navigation"] button[aria-current="page"]'))return;
+      }
       const links=Array.from(document.querySelectorAll<HTMLAnchorElement>(".post-list a.post-row"));
       if(!links.length)return;
       const index=links.findIndex(link=>link===document.activeElement);

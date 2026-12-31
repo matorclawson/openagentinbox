@@ -38,7 +38,8 @@ pub fn admin(c: &Connection, op: &str, v: &V, write: bool) -> Result<V> {
     if !write {
         return match op {
             "overview" => Ok(
-                json!({"projector":watchdog::health(),"projectionFences":rows(c,"SELECT seat,seq,reason,since FROM projection_fences ORDER BY since LIMIT 100",[])?,"seats":rows(c,"SELECT name,id,EXISTS(SELECT 1 FROM archived WHERE name=seats.name) archived,secret IS NOT NULL active,(SELECT count(*) FROM recipients WHERE dst=name AND opened=0) unread FROM seats ORDER BY name",[])?,"endpoints":rows(c,"SELECT e.id,kind,address,seat,enabled,e.secret IS NOT NULL active,(SELECT count(*) FROM queue WHERE endpoint=e.id AND status='queued') queued FROM endpoints e",[])?,"review":rows(c,"SELECT id,endpoint,status,started FROM queue WHERE status='uncertain' OR (status='sending' AND started<unixepoch()*1000-120000)",[])?}),
+                json!({"projector":watchdog::health(),"pendingSample":rows(c,"SELECT seq,seat FROM projection WHERE offset IS NULL ORDER BY seq LIMIT 32",[])?,
+"projectionFences":rows(c,"SELECT seat,seq,reason,since FROM projection_fences ORDER BY since LIMIT 100",[])?,"seats":rows(c,"SELECT name,id,CASE WHEN EXISTS(SELECT 1 FROM seat_instances WHERE seat=seats.name) THEN 'lease_only' ELSE 'static_key' END authMode,EXISTS(SELECT 1 FROM archived WHERE name=seats.name) archived,secret IS NOT NULL active,(SELECT count(*) FROM recipients WHERE dst=name AND opened=0) unread FROM seats ORDER BY name",[])?,"endpoints":rows(c,"SELECT e.id,kind,address,seat,enabled,e.secret IS NOT NULL active,(SELECT count(*) FROM queue WHERE endpoint=e.id AND status='queued') queued FROM endpoints e",[])?,"review":rows(c,"SELECT id,endpoint,status,started FROM queue WHERE status='uncertain' OR (status='sending' AND started<unixepoch()*1000-120000)",[])?}),
             ),
             "audit" => Ok(json!(rows(
                 c,
@@ -57,12 +58,45 @@ pub fn admin(c: &Connection, op: &str, v: &V, write: bool) -> Result<V> {
                 return Err(BAD);
             }
             if op == "create" {
+                if v.get("authMode").is_some()
+                    && v["authMode"] != "static_key"
+                    && v["authMode"] != "lease_only"
+                {
+                    return Err(BAD);
+                }
+
                 c.execute(
                     "INSERT INTO agents(name,key) VALUES(?,?)",
-                    params![a, hash(&t)],
+                    params![
+                        a,
+                        if v["authMode"] == "lease_only" {
+                            format!("managed:{new}")
+                        } else {
+                            hash(&t)
+                        }
+                    ],
                 )?;
+                if v["authMode"] == "lease_only" {
+                    // Epoch zero is a non-authenticating policy marker. Older readers
+                    // already deny static bearer tokens in the presence of any epoch.
+                    c.execute(
+                        "INSERT INTO seat_instances VALUES(?,?,NULL,'lease_only',0,0,0)",
+                        params![id(), a],
+                    )?;
+                }
             } else {
-                let secret = (op == "rotate").then(|| hash(&t));
+                let managed: bool = c.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM seat_instances WHERE seat=?)",
+                    [a],
+                    |r| r.get(0),
+                )?;
+                let secret = (op == "rotate").then(|| {
+                    if managed {
+                        format!("managed:{new}")
+                    } else {
+                        hash(&t)
+                    }
+                });
                 if c.execute("UPDATE agents SET key=? WHERE name=?", params![secret, a])? != 1 {
                     return Err(BAD);
                 }
@@ -151,6 +185,17 @@ pub fn admin(c: &Connection, op: &str, v: &V, write: bool) -> Result<V> {
             c.query_row("SELECT id FROM seats WHERE name=?", [obj], |r| r
                 .get::<_, String>(0))?
         )
+    }
+    if matches!(op, "create" | "rotate") {
+        let managed: bool = c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM seat_instances WHERE seat=?)",
+            [obj],
+            |r| r.get(0),
+        )?;
+        out["authMode"] = json!(if managed { "lease_only" } else { "static_key" });
+        if managed {
+            return Ok(out);
+        }
     }
     if matches!(op, "create" | "rotate" | "bind" | "rekey") {
         out["token"] = json!(t)

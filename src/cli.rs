@@ -339,7 +339,7 @@ fn catalog() -> V {
     }
     commands.get_mut("submit").unwrap()["stdin"] = json!({"required":["subject","body","key"],"routing":["to","recipients","replyTo","endpoint","consultAbout"],"example":{"to":"editor","subject":"Check","body":"Please review","key":"review-001"}});
     commands.get_mut("operator").unwrap()["actions"] = json!({"get":GET,"post":POST,"credential":"INBOX_OPERATOR_FILE","postInput":"one JSON object on stdin","examples":{
-        "create":{"name":"research"},"lease":{"seat":"research","runtime":"session-01","ttl":600,"scopes":3},
+        "create":{"name":"research","authMode":"lease_only"},"lease":{"seat":"research","authMode":"lease_only","runtime":"session-01","ttl":600,"scopes":3},
         "bind":{"seat":"research","kind":"telegram","address":"@research_bot"},
         "takeover":{"seat":"research","id":"MESSAGE_ID","revision":1}
         },"scopeBits":{"read":1,"internalSend":2,"externalSend":4,"requestState":8}});

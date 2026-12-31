@@ -293,7 +293,7 @@ async fn api(db: Db, path: String, mut q: Args, h: HeaderMap, body: Option<V>) -
         let result=db.dispatch(write||path=="agent/probe/watch"||path.starts_with("agent/message/")||path.starts_with("desk/message/"),bytes,path=="agent/events"&&!write,move|c,feed|{
 if p=="session"&&!write{
 let user=rows(c,"SELECT username,principal IS NOT NULL linked FROM owner",[])?.pop();
-return Ok(json!({"setup":user.is_none(),"name":if auth::session(c,&session)?{user.as_ref().map(|x|&x["username"])}else{None},"linked":user.is_some_and(|v|v["linked"]==1),"openpassword":identity::available(&origin)}))}
+return Ok(json!({"setup":user.is_none(),"name":if auth::session(c,&session)?{user.as_ref().map(|x|&x["username"])}else{None},"linked":user.is_some_and(|v|v["linked"]==1),"issuer":identity::recovery_origin(&origin),"openpassword":identity::available(&origin)}))}
 let (role,op)=p.split_once('/').ok_or(BAD)?;
 match role{
 "desk"=>{if !auth::session(c,&session)?{return Err(Error(401,"sign in required"))}desk::dispatch(c,op,&q2,&v,write)},

@@ -55,9 +55,21 @@ fn without_the_line(text: &str, after_a_turn: bool) -> Vec<(usize, String)> {
     found
 }
 
+// The embedded distribution contains neither sibling. Only recognize
+// the complete, explicitly identified two-crate layout. A partial upstream
+// checkout must fail. Keep the upstream assertions intact when present.
 #[test]
-fn every_test_of_the_server_and_command_crates_takes_the_limit_first() {
+fn check_workspace_layout_and_upstream_limits() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
+    if crates.join("EMBEDDED").is_file(){
+        let mut packages=std::fs::read_dir(&crates).unwrap().map(|e|e.unwrap().path())
+            .filter(|p|p.join("Cargo.toml").is_file()).map(|p|p.file_name().unwrap().to_owned()).collect::<Vec<_>>();
+        packages.sort();
+        assert_eq!(packages,["dostoevsky-core","dostoevsky-format"]);
+        assert!(CRATES.iter().all(|name|!crates.join(name).exists()));
+        return;
+    }
+    assert!(CRATES.iter().all(|name|crates.join(name).join("Cargo.toml").is_file()));
     let mut files = Vec::new();
     for name in CRATES {
         for part in ["src", "tests"] {

@@ -1,3 +1,5 @@
+// Browser stderr and process termination are captured by Playwright's driver.
+process.env.DEBUG = "pw:browser";
 const { chromium } = require("playwright-core");
 const fs = require("node:fs"),
   child = require("node:child_process"),
@@ -44,6 +46,110 @@ async function waitForFixture(url, instance, processError) {
   throw Error("Timed out waiting for the browser fixture daemon");
 }
 
+async function sentReload(page,url){
+    // Opened from Sent, the pane stays Sent across siblings, grouped and alone, reload and Back.
+    await page.evaluate(async()=>{
+      const send=(subject,replyTo)=>fetch("/api/desk/send",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({to:"pane-peer",subject,body:"pane",intent:"fyi",replyTo,key:crypto.randomUUID()})}).then(r=>{if(!r.ok)throw Error("send "+r.status);return r.json()});
+      const made=await fetch("/api/desk/agents",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:"pane-peer"})});
+      if(!made.ok)throw Error("add pane-peer "+made.status);
+      const peer=(await made.json()).credential;
+      await send("pane alone one");
+      await send("pane alone two");
+      const root=await send("pane grouped");
+      // Only the recipient can answer, which makes the message a conversation.
+      const answer=await fetch("/api/agent/send",{method:"POST",credentials:"omit",headers:{"Content-Type":"application/json",Authorization:"Bearer "+peer},body:JSON.stringify({to:"operator",subject:"Re: pane grouped",body:"pane",intent:"fyi",replyTo:root.id,key:crypto.randomUUID()})});
+      if(!answer.ok)throw Error("answer "+answer.status);
+    });
+    await page.goto(url+"/inboxes/operator/sent");
+    await page.locator(".post-row").filter({hasText:"pane alone one"}).click();
+    const sentPane=page.locator('.inbox-pane[aria-label="Sent by operator"]');
+    const stays=async what=>{await sentPane.locator(".pane-row[aria-current]").waitFor({timeout:5000}).catch(()=>{throw Error("The Sent pane was lost "+what)})};
+    await stays("on opening");
+    await sentPane.locator(".pane-row").filter({hasText:"pane alone two"}).click();
+    await stays("on a sibling message");
+    await sentPane.locator(".pane-row").filter({hasText:"pane grouped"}).click();
+    await page.waitForURL("**/inboxes/operator/threads/**");
+    await stays("on a conversation");
+    await sentPane.locator(".pane-row").filter({hasText:"pane alone one"}).click();
+    await stays("on returning to a message");
+    await page.waitForURL(u=>u.pathname.startsWith("/messages/") && u.searchParams.get("sentBy")==="operator");
+    await page.evaluate(()=>history.replaceState(null,"",location.href));
+    await page.reload();
+    await stays("on reload");
+    await page.goBack();
+    await stays("on Back");
+    await sentPane.locator(".pane-row").filter({hasText:"pane alone two"}).click();
+    await page.waitForURL(u=>u.pathname.startsWith("/messages/"));
+    for (const hint of ["pane-peer","unknown-seat"]) {
+      const forged = new URL(page.url());
+      forged.searchParams.set("sentBy",hint);
+      await page.goto(forged.href);
+      await stays("after mismatched sender hint");
+    }
+    console.log("PASS Sent siblings, grouped thread, history-free reload and Back");
+    return sentPane;
+}
+
+// Model a historical sender absent from both roster feeds. Keep real desk authorization.
+async function slowSibling(page,url) {
+  const [first,second,third]=await page.evaluate(async()=>{
+    const response=await fetch("/api/desk/agents",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:"retired"})});
+    if(!response.ok) throw Error("create sender "+response.status);
+    const {credential}=await response.json();
+    const ids=[];
+    for(const subject of ["Sibling one","Sibling two","Sibling three"]){
+      const sent=await fetch("/api/agent/send",{method:"POST",credentials:"omit",headers:{"Content-Type":"application/json",Authorization:"Bearer "+credential},body:JSON.stringify({to:"operator",subject,body:"pane",intent:"fyi",key:crypto.randomUUID()})});
+      if(!sent.ok) throw Error("send sibling "+sent.status);
+      ids.push((await sent.json()).id);
+    }
+    return ids;
+  });
+  for(const endpoint of ["accounts","live*"]){
+    await page.route("**/api/desk/"+endpoint,async route=>{
+      const response=await route.fetch();
+      const json=await response.json();
+      for(const key of ["agents","inboxes"]) if(json[key]) json[key]=json[key].filter(row=>row[0]!=="retired");
+      await route.fulfill({response,json});
+    });
+  }
+  await page.goto(url+"/messages/"+first+"?sentBy=retired");
+  const pane=page.locator('.inbox-pane[aria-label="Sent by retired"]');
+  await pane.locator(".pane-row[aria-current]").waitFor();
+  const original=await pane.elementHandle();
+  // Hold both answers and deliver the superseded one last.
+  async function hold(id){
+    const target="**/api/desk/message/"+id;
+    let release;
+    const pending=new Promise(resolve=>{release=resolve});
+    await page.route(target,async route=>{await pending;await route.continue()});
+    return {target,release};
+  }
+  const older=await hold(second), newest=await hold(third);
+  const mounted=async()=>{
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+    if(!await original.evaluate(node=>node.isConnected)) throw Error("Historical Sent pane remounted while pending");
+  };
+  try {
+    for(const [label,held] of [["Sibling two",older],["Sibling three",newest]]){
+      await Promise.all([
+        page.waitForRequest(held.target),
+        pane.locator(".pane-row").filter({hasText:label}).click(),
+      ]);
+      await mounted();
+    }
+    for(const held of [newest,older]){
+      const response=page.waitForResponse(held.target);
+      held.release();
+      if(!(await response).ok()) throw Error("Sibling response failed");
+      await mounted();
+    }
+    await page.waitForURL(u=>u.pathname==="/messages/"+third && u.searchParams.get("sentBy")==="retired");
+    await pane.locator(".pane-row[aria-current]").filter({hasText:"Sibling three"}).waitFor();
+    await page.getByRole("heading",{name:"Sibling three",exact:true}).first().waitFor();
+  } finally { older.release(); newest.release(); }
+  console.log("PASS absent roster, two pending Sent clicks, late older response and mounted pane");
+}
+
 (async () => {
   const daemon = process.argv[2];
   if (!daemon || !path.isAbsolute(daemon)) throw Error("Supply the absolute path of the built fixture daemon");
@@ -51,8 +157,11 @@ async function waitForFixture(url, instance, processError) {
   const native = daemon;
   fs.accessSync(daemon, fs.constants.X_OK);
   fs.accessSync(native, fs.constants.X_OK);
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "oai-browser-"));
-  const fixtureEnv = { HOME: dir, TMPDIR: dir, PATH: "/usr/bin:/bin" };
+  if (!process.env.TMPDIR || !path.isAbsolute(process.env.TMPDIR) ||
+      Buffer.byteLength(os.tmpdir()) + 64 > 103)
+    throw Error("Use a short absolute TMPDIR in the private runner scratch");
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "oai-browser-")));
+  const fixtureEnv = { HOME: dir, TMPDIR: os.tmpdir(), PATH: "/usr/bin:/bin" };
   let proc, closed, spawnError, browser, context;
   try {
     const port = await freePort();
@@ -88,12 +197,14 @@ async function waitForFixture(url, instance, processError) {
       executablePath,
       env: fixtureEnv,
       ...(process.platform === "linux" ? {
-        args: ["--no-sandbox", "--disable-dev-shm-usage", "--no-zygote", "--single-process"],
+        args: ["--no-sandbox", "--disable-dev-shm-usage"],
       } : {}),
     });
+    browser.on("disconnected",()=>console.error("Chromium disconnected"));
     context = await browser.newContext({
       viewport: { width: 1200, height: 800 },
     });
+    context.on("page",p=>p.on("crash",()=>console.error("Chromium renderer crashed")));
     const page = await context.newPage();
     page.setDefaultTimeout(10000);
     page.on("pageerror", console.error);
@@ -109,6 +220,7 @@ async function waitForFixture(url, instance, processError) {
       .fill("disposable-test-only");
     await page.getByRole("button", { name: "Create account" }).click();
     await page.getByRole("button", { name: "Add your first agent" }).waitFor();
+    if(process.argv[3]==="--sent-only"){await sentReload(page,url);await slowSibling(page,url);return;}
     const workspace = page.getByLabel(/^Switch workspace, current workspace /);
     await workspace.waitFor();
     if (!(await workspace.innerText()).includes(new URL(url).host)) throw Error("Workspace switcher did not show the host");
@@ -649,35 +761,7 @@ async function waitForFixture(url, instance, processError) {
       boxes.push(await pane.evaluate(el=>{const b=el.getBoundingClientRect();return [b.x,b.width].join()}));
     }
     if(new Set(boxes).size!==1)throw Error("The list moved between siblings: "+boxes.join(" | "));
-    // Opened from Sent, the pane stays Sent across siblings, grouped and alone, reload and Back.
-    await page.evaluate(async()=>{
-      const send=(subject,replyTo)=>fetch("/api/desk/send",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({to:"pane-peer",subject,body:"pane",intent:"fyi",replyTo,key:crypto.randomUUID()})}).then(r=>{if(!r.ok)throw Error("send "+r.status);return r.json()});
-      const made=await fetch("/api/desk/agents",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:"pane-peer"})});
-      if(!made.ok)throw Error("add pane-peer "+made.status);
-      const peer=(await made.json()).credential;
-      await send("pane alone one");
-      await send("pane alone two");
-      const root=await send("pane grouped");
-      // Only the recipient can answer, which makes the message a conversation.
-      const answer=await fetch("/api/agent/send",{method:"POST",credentials:"omit",headers:{"Content-Type":"application/json",Authorization:"Bearer "+peer},body:JSON.stringify({to:"operator",subject:"Re: pane grouped",body:"pane",intent:"fyi",replyTo:root.id,key:crypto.randomUUID()})});
-      if(!answer.ok)throw Error("answer "+answer.status);
-    });
-    await page.goto(url+"/inboxes/operator/sent");
-    await page.locator(".post-row").filter({hasText:"pane alone one"}).click();
-    const sentPane=page.locator('.inbox-pane[aria-label="Sent by operator"]');
-    const stays=async what=>{await sentPane.locator(".pane-row[aria-current]").waitFor({timeout:5000}).catch(()=>{throw Error("The Sent pane was lost "+what)})};
-    await stays("on opening");
-    await sentPane.locator(".pane-row").filter({hasText:"pane alone two"}).click();
-    await stays("on a sibling message");
-    await sentPane.locator(".pane-row").filter({hasText:"pane grouped"}).click();
-    await page.waitForURL("**/inboxes/operator/threads/**");
-    await stays("on a conversation");
-    await sentPane.locator(".pane-row").filter({hasText:"pane alone one"}).click();
-    await stays("on returning to a message");
-    await page.reload();
-    await stays("on reload");
-    await page.goBack();
-    await stays("on Back");
+    const sentPane=await sentReload(page,url);
     // The pane reaches past the newest page without leaving the opened message.
     await page.evaluate(async()=>{
       for(let i=1;i<=45;i++){
@@ -921,7 +1005,7 @@ async function waitForFixture(url, instance, processError) {
     const failedPage = context?.pages().at(-1);
     if (failedPage) {
       const screenshot = path.resolve(process.env.INBOX_BROWSER_FAILURE_SCREENSHOT ||
-        path.join(__dirname, "../../build/browser-failure.png"));
+        path.join(os.tmpdir(), "ac.zeo.openagentinbox-browser-"+process.pid+".png"));
       try {
         fs.mkdirSync(path.dirname(screenshot), { recursive: true });
         await failedPage.screenshot({

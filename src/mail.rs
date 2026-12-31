@@ -291,6 +291,14 @@ fn action(c: &Connection, a: &str, v: &V) -> Result<V> {
     audit(c, a, next, id)?;
     Ok(json!({"state":next,"due":until}))
 }
+fn hit_sql(visible: &str, limit: usize) -> String {
+    format!(
+        include_str!("search_hits.sql"),
+        visible = visible,
+        limit = limit
+    )
+}
+
 // Numeric cursors remain reusable after restart. Probe the indexed newer
 // members of a candidate root once per slice to suppress earlier pages.
 fn search_heads(
@@ -303,7 +311,7 @@ fn search_heads(
 ) -> Result<(Vec<i64>, Option<i64>)> {
     const CAP: usize = 8192;
     const MAX: usize = CAP * 5;
-    let started = std::time::Instant::now();
+
     let mut latest =
         c.prepare("SELECT latest FROM thread_heads WHERE box=? AND folder=? AND root=?")?;
     let visible = if sent {
@@ -311,27 +319,66 @@ fn search_heads(
     } else {
         "EXISTS(SELECT 1 FROM deliveries WHERE seq=h.seq AND seat=?2)"
     };
-    let sql=format!("WITH hits(seq) AS (SELECT rowid FROM inbox_search WHERE inbox_search MATCH ?1 AND rowid>?3 AND rowid<?4 UNION ALL SELECT rowid FROM overflow_search WHERE overflow_search MATCH ?1 AND rowid>?3 AND rowid<?4)
- SELECT h.seq,(SELECT root FROM thread_members WHERE seq=h.seq) FROM hits h WHERE {visible} ORDER BY h.seq DESC LIMIT {}",MAX+1);
+    // Seek to the seat's actual endpoints using the (seat,seq) or (sender,seq)
+    // index. Expand each prefix once per FTS arm even for a sparse mailbox.
+    let scope = if sent {
+        "messages WHERE sender=?1"
+    } else {
+        "deliveries WHERE seat=?1"
+    };
+    let edge = |order: &str| -> Result<Option<i64>> {
+        Ok(c.query_row(
+            &format!("SELECT seq FROM {scope} AND seq>?2 AND seq<?3 ORDER BY seq {order} LIMIT 1"),
+            params![seat, after, before],
+            |r| r.get(0),
+        )
+        .optional()?)
+    };
+    let Some(high) = edge("DESC")? else {
+        return Ok((Vec::new(), None));
+    };
+    let Some(low) = edge("ASC")? else {
+        return Ok((Vec::new(), None));
+    };
+    // Limit the ordered merge before testing authorization. Gaps without
+    // matches consume no candidates, even across millions of sequence IDs.
+    let sql = hit_sql(visible, MAX);
     let mut stmt = c.prepare(&sql)?;
-    let mut hits = stmt.query(params![term, seat, after, before])?;
+    let mut hits = stmt.query(params![term, seat, low, high])?;
     let mut newer=c.prepare(&format!("SELECT EXISTS(SELECT 1 FROM thread_members h WHERE root=?3 AND h.seq>=?4 AND {visible} AND (EXISTS(SELECT 1 FROM inbox_search WHERE rowid=h.seq AND inbox_search MATCH ?1) OR EXISTS(SELECT 1 FROM overflow_search WHERE rowid=h.seq AND overflow_search MATCH ?1)))"))?;
     let mut seen = std::collections::HashSet::new();
     let mut selected = Vec::new();
-    let mut last = None;
-    for i in 0..=MAX {
-        let Some(hit) = hits.next()? else { break };
-        if i == MAX
-            || (i >= CAP
-                && ((i % CAP == 0 && !selected.is_empty())
-                    || started.elapsed() >= Duration::from_millis(150)))
-        {
-            return Ok((selected, last));
-        }
+    let mut examined = 0;
+    let mut last_raw = high;
+    let mut last_visible = None;
+    let mut accepted = 0;
+    while let Some(hit) = hits.next()? {
+        examined += 1;
         let seq: i64 = hit.get(0)?;
-        last = Some(seq);
-        let root: String = hit.get(1)?;
-        // Keep the original upper bound and a single set across all slices.
+        // The pinned SQLite plan streams the ordered co-routine. An outer
+        // ORDER BY forces a blocking sort on older builds. Fail closed on
+        // observed reordering rather than issuing an unsafe continuation.
+        if seq > last_raw || seq < low {
+            return Err(Error(500, "unexpected search index order"));
+        }
+        last_raw = seq;
+        // Both indexes can match one message. Charge both candidates but
+        // count that sequence only once toward the visible slice.
+        if last_visible == Some(seq) {
+            continue;
+        }
+        let Some(root) = hit.get::<_, Option<String>>(1)? else {
+            continue;
+        };
+        if accepted == CAP {
+            if !selected.is_empty() {
+                return Ok((selected, last_visible));
+            }
+            // A whole slice may consist of threads emitted on prior pages.
+            accepted = 0;
+        }
+        accepted += 1;
+        last_visible = Some(seq);
         if !seen.insert(root.clone()) {
             continue;
         }
@@ -348,9 +395,20 @@ fn search_heads(
         {
             selected.push(seq);
             if selected.len() == 41 {
-                break;
+                // The normal page cursor must retain the unreturned 41st head.
+                return Ok((selected, None));
             }
         }
+    }
+    if examined == MAX && last_raw > low {
+        // Publish only complete 4,096-ID blocks relative to this seat's high
+        // endpoint. Replay the unfinished tail. Do not expose the raw stopping point.
+        // With two arms, MAX rows cover at least 20,480 distinct positions.
+        const BLOCK: i128 = 4096;
+        let tail = (i128::from(high) - i128::from(last_raw) + 1) % BLOCK;
+        let floor = last_raw + tail as i64;
+        selected.retain(|&seq| seq >= floor);
+        return Ok((selected, Some(floor)));
     }
     Ok((selected, None))
 }
@@ -653,6 +711,11 @@ pub fn handle(c: &Connection, a: &str, op: &str, q: &Args, v: &V, write: bool) -
             json!({"rows":list,"next":seq.to_string(),"scanIncomplete":true,"resumeScanBeforeSeq":seq.to_string()}),
         );
     }
+    if grouped_search {
+        return Ok(
+            json!({"rows":list,"next":next,"scanIncomplete":false,"resumeScanBeforeSeq":null}),
+        );
+    }
     Ok(json!({"rows":list,"next":next}))
 }
 
@@ -670,6 +733,42 @@ fn grouped_search_resumes_without_duplicate_threads() {
  INSERT INTO inbox_search(rowid,body) SELECT seq,'commonhit' FROM messages WHERE seq<=5000;",
     )
     .unwrap();
+    c.execute_batch(
+        "CREATE TABLE deliveries(seat TEXT,seq INTEGER,PRIMARY KEY(seat,seq));
+        INSERT INTO deliveries SELECT 'beta',seq FROM messages WHERE seq<=512;
+        INSERT INTO deliveries VALUES('other',5000);",
+    )
+    .unwrap();
+    let query = hit_sql(
+        "EXISTS(SELECT 1 FROM deliveries WHERE seq=h.seq AND seat=?2)",
+        40960,
+    );
+    let plan = c
+        .prepare(&format!("EXPLAIN QUERY PLAN {query}"))
+        .unwrap()
+        .query_map(params!["comm*", "beta", 1, 513], |r| r.get::<_, String>(3))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap()
+        .join("\n");
+    assert!(
+        plan.contains("MERGE (UNION ALL)") && !plan.contains("TEMP B-TREE"),
+        "{plan}"
+    );
+    for n in [512, 513] {
+        if n == 513 {
+            c.execute_batch("INSERT INTO deliveries VALUES('beta',513)")
+                .unwrap();
+        }
+        assert_eq!(
+            search_heads(&c, "beta", false, "comm*", i64::MAX, 0).unwrap(),
+            (vec![n, 2], None)
+        );
+        assert_eq!(
+            search_heads(&c, "beta", false, "comm*", n, 2).unwrap(),
+            (vec![], None)
+        );
+    }
     let heads = |seat, before| search_heads(&c, seat, true, "commonhit", before, 0);
     assert_eq!(heads("alpha", 5001).unwrap().0, vec![5000, 2]);
     assert_eq!(heads("alpha", 5000).unwrap().0, vec![2]);
@@ -683,4 +782,135 @@ fn grouped_search_resumes_without_duplicate_threads() {
  INSERT INTO overflow_search(rowid,body) SELECT seq,'commonhit' FROM messages WHERE seq BETWEEN 8201 AND 17000;
  INSERT INTO thread_heads VALUES('alpha','sent','one',17000),('alpha','sent','other',17001);").unwrap();
     assert_eq!(heads("alpha", 9000).unwrap(), (vec![2], None));
+    // Both indexes may match the same rejected message. The newest
+    // visible row bounds the scan but does not itself match.
+    c.execute_batch(
+        "UPDATE inbox_search SET body='sparsehit' WHERE rowid=2;
+        INSERT INTO deliveries VALUES('sparse',2),('sparse',50000);
+        INSERT INTO messages VALUES(50000,'unrelated');
+        INSERT INTO thread_members VALUES(50000,'anchor');
+        WITH RECURSIVE n(i) AS (SELECT 29521 UNION ALL SELECT i+1 FROM n WHERE i<49999)
+        INSERT INTO inbox_search(rowid,body) SELECT i,'sparsehit' FROM n;
+        INSERT INTO overflow_search(rowid,body)
+        SELECT rowid,body FROM inbox_search WHERE rowid>=29521;",
+    )
+    .unwrap();
+    let sparse = |before| search_heads(&c, "sparse", false, "sparsehit", before, 0).unwrap();
+    // 40,958 rejected candidates still leave space for the oldest hit.
+    assert_eq!(sparse(i64::MAX), (vec![2], None));
+    c.execute_batch(
+        "INSERT INTO inbox_search(rowid,body) VALUES(29520,'sparsehit');
+        INSERT INTO overflow_search(rowid,body) VALUES(29520,'sparsehit');",
+    )
+    .unwrap();
+    assert_eq!(sparse(i64::MAX), (vec![], Some(29521)));
+    assert_eq!(sparse(29521), (vec![2], None));
+    c.execute_batch(
+        "INSERT INTO deliveries VALUES('sparse',29521);
+        INSERT INTO thread_members VALUES(29521,'boundary');",
+    )
+    .unwrap();
+    assert_eq!(sparse(i64::MAX), (vec![29521], Some(29521)));
+}
+
+#[test]
+fn duplicate_on_slice_edge_keeps_the_next_thread() {
+    let c = Connection::open_in_memory().unwrap();
+    c.execute_batch("CREATE TABLE messages(seq INTEGER PRIMARY KEY,sender TEXT);
+        CREATE TABLE thread_members(seq INTEGER PRIMARY KEY,root TEXT);
+        CREATE INDEX thread_order ON thread_members(root,seq);
+        CREATE TABLE thread_heads(box TEXT,folder TEXT,root TEXT,latest INTEGER);
+        CREATE VIRTUAL TABLE inbox_search USING fts5(body);
+        CREATE VIRTUAL TABLE overflow_search USING fts5(body);
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<8193)
+        INSERT INTO messages SELECT i,'alpha' FROM n;
+        INSERT INTO thread_members SELECT seq,CASE WHEN seq=1 THEN 'old' ELSE 'recent' END FROM messages;
+        INSERT INTO inbox_search(rowid,body) SELECT seq,'test' FROM messages;
+        INSERT INTO overflow_search(rowid,body) VALUES(2,'test');").unwrap();
+    let page = |before| search_heads(&c, "alpha", true, "test", before, 0).unwrap();
+    assert_eq!(page(i64::MAX), (vec![8193], Some(2)));
+    assert_eq!(page(2), (vec![1], None));
+    c.execute_batch("DELETE FROM overflow_search; INSERT INTO overflow_search(rowid,body) SELECT seq,'test' FROM messages;").unwrap();
+    assert_eq!(page(i64::MAX), (vec![8193], Some(2)));
+}
+
+#[test]
+fn rare_search_crosses_sparse_mailbox_and_keeps_page_lookahead() {
+    let c = Connection::open_in_memory().unwrap();
+    c.execute_batch(
+        "CREATE TABLE messages(seq INTEGER PRIMARY KEY,sender TEXT);
+        CREATE TABLE thread_members(seq INTEGER PRIMARY KEY,root TEXT);
+        CREATE INDEX thread_order ON thread_members(root,seq);
+        CREATE TABLE thread_heads(box TEXT,folder TEXT,root TEXT,latest INTEGER);
+        CREATE VIRTUAL TABLE inbox_search USING fts5(body);
+        CREATE VIRTUAL TABLE overflow_search USING fts5(body);
+        WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<500)
+        INSERT INTO messages SELECT CASE WHEN i=1 THEN 5 ELSE i*4096 END,'legal' FROM n;
+        INSERT INTO thread_members SELECT seq,CAST(seq AS TEXT) FROM messages;
+        INSERT INTO inbox_search(rowid,body)
+            SELECT seq,CASE WHEN seq=5 THEN 'indemnity' ELSE 'heartbeat' END FROM messages;",
+    )
+    .unwrap();
+    let search = |term, before| search_heads(&c, "legal", true, term, before, 0).unwrap();
+    assert_eq!(search("indemnity", i64::MAX), (vec![5], None));
+    assert_eq!(search("absent", i64::MAX), (vec![], None));
+    let (first, partial) = search("heartbeat", i64::MAX);
+    assert_eq!((first.len(), partial), (41, None));
+    let (second, _) = search("heartbeat", first[39]);
+    assert_eq!(second[0], first[40]);
+}
+
+#[test]
+fn search_streams_first_page_across_density_boundary() {
+    use rusqlite::StatementStatus;
+    let c = Connection::open_in_memory().unwrap();
+    c.execute_batch(
+        "CREATE TABLE deliveries(seat TEXT,seq INTEGER,PRIMARY KEY(seat,seq));
+         CREATE TABLE thread_members(seq INTEGER PRIMARY KEY,root TEXT);
+         CREATE VIRTUAL TABLE inbox_search USING fts5(body);
+         CREATE VIRTUAL TABLE overflow_search USING fts5(body);
+         WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<12000)
+         INSERT INTO thread_members SELECT i,i FROM n;
+         INSERT INTO inbox_search(rowid,body) SELECT seq,'status' FROM thread_members WHERE seq%3!=0;
+         INSERT INTO overflow_search(rowid,body) SELECT seq,'status' FROM thread_members WHERE seq%3=0;",
+    )
+    .unwrap();
+    let query = hit_sql(
+        "EXISTS(SELECT 1 FROM deliveries WHERE seq=h.seq AND seat=?2)",
+        40960,
+    );
+    for spacing in [1, 23] {
+        c.execute("DELETE FROM deliveries", []).unwrap();
+        c.execute(
+            "INSERT INTO deliveries SELECT 'a',seq FROM thread_members WHERE seq%?1=0",
+            [spacing],
+        )
+        .unwrap();
+        for count in [511, 512, 513] {
+            let high = spacing * count;
+            let mut stmt = c.prepare(&query).unwrap();
+            let mut rows = stmt.query(params!["sta*", "a", spacing, high]).unwrap();
+            let mut examined = 0;
+            let mut found = 0;
+            while found < 41 {
+                let row = rows.next().unwrap().unwrap();
+                let seq = row.get::<_, i32>(0).unwrap();
+                assert_eq!(seq, high - examined);
+                examined += 1;
+                if let Some(root) = row.get::<_, Option<String>>(1).unwrap() {
+                    assert_eq!(seq, high - spacing * found);
+                    assert_eq!(root, seq.to_string());
+                    found += 1;
+                }
+            }
+            drop(rows);
+            assert_eq!(examined, 40 * spacing + 1);
+            assert_eq!(stmt.get_status(StatementStatus::Sort), 0);
+            eprintln!(
+                "SQLite {} spacing={spacing} count={count} candidates={examined} sorts=0 vm_steps={}",
+                rusqlite::version(),
+                stmt.get_status(StatementStatus::VmStep)
+            );
+        }
+    }
 }

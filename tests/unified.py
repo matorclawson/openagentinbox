@@ -1,5 +1,5 @@
 """Exercise only a temporary HOME, loopback and the isolated-fixtures build."""
-import json, os, socket, subprocess, tempfile, time
+import sys, json, os, socket, subprocess, tempfile, time
 from pathlib import Path
 from urllib.request import urlopen
 
@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory() as tmp:
         return json.loads(run(*args, **kwargs))
     plan=call('install','--dry-run')
     assert not plan['activation'] and not list(home.iterdir())
-    assert Path(plan['command'])==home/'.local/share/ac.zeo/bin/openagentinbox'
+    assert Path(plan['command'])==home/('Library/Application Support/ac.zeo/bin/openagentinbox' if sys.platform=='darwin' else '.local/share/ac.zeo/bin/openagentinbox')
     for args in [('install',),('service','install'),('notify','serve','install'),('upgrade','apply','1.2.3'),('upgrade','rollback'),('release','apply')]:
         run(*args,fail=True)
     assert not list(home.iterdir())
@@ -26,8 +26,9 @@ with tempfile.TemporaryDirectory() as tmp:
     token=home/'operator'
     token.write_text(run('init'))
     env['INBOX_OPERATOR_FILE']=str(token)
-    root=home/'.local/share/ac.zeo.openagentinbox'
+    root=home/('Library/Application Support/ac.zeo.openagentinbox' if sys.platform=='darwin' else '.local/share/ac.zeo.openagentinbox')
     old=home/'.local/share/ac.zeo.openagentinbox.server'
+    old.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
     (root/'server').rename(old)
     run('serve',fail=True)
     assert call('migrate-paths')['databaseMoved']
@@ -38,16 +39,9 @@ with tempfile.TemporaryDirectory() as tmp:
         s.bind(('127.0.0.1',0))
         env['INBOX_PORT']=str(s.getsockname()[1])
     origin='http://127.0.0.1:'+env['INBOX_PORT']
-    p=subprocess.Popen([binary,'serve'],env=env,cwd=home)
+    from fixture_server import launch
+    p=launch(binary,env,origin,cwd=home)
     try:
-        for _ in range(100):
-            try:
-                urlopen(origin+'/api/health',timeout=1).read()
-                break
-            except OSError:
-                time.sleep(.05)
-        else:
-            raise RuntimeError('server startup')
         for seat in ['alpha','beta']:
             key=call('operator','create',stdin=json.dumps(dict(name=seat)))['token']
             run('--seat',seat,'bind',origin,'--token-stdin',stdin=key+'\n')
@@ -62,7 +56,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert 'confirm paragraphs' in str(call('--seat','beta','peek',str(mid)))
         assert 'Reviews' in str(call('--seat','beta','search','paragraphs'))
         call('--seat','beta','events')
-        assert call('operator','lease',stdin=json.dumps(dict(seat='beta',runtime='test',scopes=1)))['token']
+        assert call('operator','lease',stdin=json.dumps(dict(seat='beta',authMode='lease_only',runtime='test',scopes=1)))['token']
         print('PASS operator, enrollment, submit replay and conflict, peek, search, events, lease')
         snapshot=Path(call('backup')['backup'])
         assert snapshot.parent==root/'backups' and snapshot.is_file()

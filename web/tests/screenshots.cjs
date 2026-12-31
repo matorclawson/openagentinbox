@@ -16,7 +16,7 @@ async function freePort() {
   const [daemon, out] = process.argv.slice(2);
   if (!daemon || !out || !path.isAbsolute(daemon) || !path.isAbsolute(out)) throw Error("Usage: screenshots.cjs DAEMON OUTDIR (absolute paths)");
   const arch = process.arch === "x64" ? "amd64" : process.arch;
-  const native = path.resolve(__dirname, "../../dist/ui/clients", process.platform + "-" + arch);
+  const native = daemon;
   fs.mkdirSync(out, { recursive: true });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "oai-shots-"));
   const env = { HOME: dir, TMPDIR: dir, PATH: "/usr/bin:/bin" };

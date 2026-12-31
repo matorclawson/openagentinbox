@@ -1,7 +1,9 @@
-# Verification and release venues
+# Native verification · alpha.13
 
-Follow [the runner handoff](docs/OpenAgentInbox-Runner-Handoff-f8c2.md) for the four native targets, required tests, known gate blockers and release controls. The source archive checksums in that document identify the original f8c2 candidate. The Git import additionally includes this guidance, the review, the handoff and historical reference material. SHA256SUMS covers the candidate files only and reflects the retained web/.gitignore rule for generated out/.
+Start with [the latest handoff](docs/OpenAgentInbox-Review-b731.md). Use [the f8c2 checklist](docs/OpenAgentInbox-Runner-Handoff-f8c2.md) for remaining scenarios. Its evidence and input hashes refer only to the prior candidate.
 
-Use make review for static review. Use make gate on approved Linux runners. Darwin needs its own reviewed gate. Keep production activation blocked. Never sign or deploy the disposable isolated-fixtures build.
+Run make review and make gate inside an approved native runner. make darwin explicitly requires macOS. make repeat runs the full gate with 20 iterations of the affected browser suite. Test credentials and fixture executables must remain isolated. Production activation and release signing remain blocked.
 
-The historical design documents, examples and Python integration are retained for migration review. Their old installer commands, credentials and service assumptions are obsolete. The current route map is ROUTES.md.
+SHA256SUMS lists every tracked path except itself. Record git rev-parse HEAD^{tree} as the whole-tree identity. Archive logs outside the product tree. Preserve unmodified failures before diagnostics.
+
+The repeat gate also runs the rapid Sent navigation check and the SQLite counter probe. To include M02, use the direct gate command and offline snapshot instructions in docs/OpenAgentInbox-Review-b731.md. Missing input leaves M02 pending.

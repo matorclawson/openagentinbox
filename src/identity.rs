@@ -2,16 +2,39 @@
 use super::*;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as URL};
 use std::sync::Mutex;
-const ISSUER: &str = "https://pass.zeo.ac";
+#[cfg(test)]
+const ISSUER: &str = "https://issuer.example";
 const DISABLED: Error = Error(503, "OpenPassword identity metadata unavailable");
 #[derive(Clone)]
 struct Config {
+    issuer: String,
     app: String,
     authorize: reqwest::Url,
     exchange: reqwest::Url,
     kid: String,
     key: Vec<u8>,
     redirect: String,
+}
+fn issuer_origin(raw: &str) -> Result<String> {
+    let u = reqwest::Url::parse(raw).map_err(|_| DISABLED)?;
+    if u.scheme() != "https" || u.origin().ascii_serialization() != raw {
+        return Err(DISABLED);
+    }
+    Ok(raw.to_owned())
+}
+#[test]
+fn issuer_is_a_canonical_https_origin() {
+    assert!(issuer_origin("https://login.example:8443").is_ok());
+    for v in [
+        "https://a/b",
+        "https://user@a",
+        "http://login.example",
+        "https://a?b",
+        "https://a#b",
+        "",
+    ] {
+        assert!(issuer_origin(v).is_err())
+    }
 }
 fn config(origin: &str) -> Result<Config> {
     let get = |s: &str| {
@@ -20,9 +43,10 @@ fn config(origin: &str) -> Result<Config> {
             .filter(|s| !s.is_empty())
             .ok_or(DISABLED)
     };
+    let issuer = issuer_origin(&get("OPENPASSWORD_ORIGIN")?)?;
     let endpoint = |name: &str| -> Result<reqwest::Url> {
         let u = reqwest::Url::parse(&get(name)?).map_err(|_| DISABLED)?;
-        if u.origin().ascii_serialization() != ISSUER
+        if u.origin().ascii_serialization() != issuer
             || u.query().is_some()
             || u.fragment().is_some()
             || !u.username().is_empty()
@@ -39,6 +63,7 @@ fn config(origin: &str) -> Result<Config> {
         return Err(DISABLED);
     }
     Ok(Config {
+        issuer: issuer.clone(),
         app: get("OPENPASSWORD_APP")?,
         authorize: endpoint("OPENPASSWORD_AUTHORIZATION_ENDPOINT")?,
         exchange: endpoint("OPENPASSWORD_TOKEN_ENDPOINT")?,
@@ -46,6 +71,9 @@ fn config(origin: &str) -> Result<Config> {
         key,
         redirect: format!("{origin}/api/callback"),
     })
+}
+pub fn recovery_origin(origin: &str) -> Option<String> {
+    config(origin).ok().map(|c| c.issuer)
 }
 pub fn available(origin: &str) -> bool {
     config(origin).is_ok()
@@ -130,7 +158,7 @@ fn claims(jwt: &str, cfg: &Config, nonce: &str) -> Result<(String, i64)> {
     let t = now() / 1000;
     let exp = c["exp"].as_i64().ok_or(DENY)?;
     let issued = c["iat"].as_i64().ok_or(DENY)?;
-    if c["iss"] != ISSUER
+    if c["iss"] != cfg.issuer
         || c["aud"] != cfg.app
         || c["nonce"] != nonce
         || c.get("azp").is_some_and(|z| z != &cfg.app)
@@ -147,7 +175,7 @@ fn claims(jwt: &str, cfg: &Config, nonce: &str) -> Result<(String, i64)> {
     if sub.is_empty() || sub.len() > 255 {
         return Err(DENY);
     }
-    Ok((json!([ISSUER, sub]).to_string(), (exp - t).min(3600)))
+    Ok((json!([cfg.issuer, sub]).to_string(), (exp - t).min(3600)))
 }
 pub async fn callback(db: Db, q: Args, h: HeaderMap) -> Result<Response> {
     let cfg = config(&db.origin)?;
@@ -243,6 +271,7 @@ mod tests {
         let pair = Ed25519KeyPair::from_seed_unchecked(&[22; 32]).unwrap();
         let cfg = Config {
             app: "inbox".into(),
+            issuer: ISSUER.into(),
             authorize: ISSUER.parse().unwrap(),
             exchange: ISSUER.parse().unwrap(),
             kid: "test".into(),
@@ -264,6 +293,9 @@ mod tests {
             claims(&jwt, &cfg, "one").unwrap().0,
             json!([ISSUER, "owner"]).to_string()
         );
+        let mut wrong = cfg.clone();
+        wrong.issuer = "https://other.example".into();
+        assert!(claims(&jwt, &wrong, "one").is_err());
         assert!(claims(&jwt, &cfg, "two").is_err());
         assert!(claims(&make("other", t + 30), &cfg, "one").is_err());
         assert!(claims(&make("inbox", t - 30), &cfg, "one").is_err());

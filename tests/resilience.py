@@ -19,11 +19,8 @@ def cmd(*args,**kwargs):
 op=cmd('init')
 def start():
  global proc
- proc=sp.Popen([binary,'serve'],env=env)
- for _ in range(60):
-  try:urlopen(origin+'/api/health').read();return
-  except OSError:time.sleep(.05)
- raise RuntimeError('failed to start')
+ from fixture_server import launch
+ proc=launch(binary,env,origin)
 def stop():proc.terminate();proc.wait()
 def api(token,path,data=None,status=200):
  req=Request(origin+'/api/'+path,data=json.dumps(data).encode() if data!=None else None,headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'})
@@ -47,13 +44,45 @@ def until(fn):
 start()
 try:
  a,b,g=map(seat,['alpha','beta','gamma'])
+ managed=admin("create",name="managed",authMode="lease_only")
+ assert managed["authMode"]=="lease_only" and "token" not in managed
+ marker=fetch("SELECT key FROM agents WHERE name='managed'")[0][0]
+ assert marker.startswith('managed:')
+ first=admin("lease",seat="managed",runtime="one",scopes=1)
+ assert first["epoch"]==1
+ api(first["token"],"agent/inbox")
+ assert "token" not in admin("rotate",name="managed")
+ api(first["token"],"agent/inbox",status=401)
+ print("PASS lease-only enrollment returns no durable bearer and rotation fences lease")
+ rotated=fetch("SELECT key FROM agents WHERE name='managed'")[0][0]
+ assert rotated.startswith('managed:') and rotated!=marker
+ # Simulate a pre-marker managed seat during a clean shutdown.
+ stop()
+ with sqlite3.connect(db) as old:
+  old.execute("UPDATE agents SET key=? WHERE name='managed'",(hashlib.sha256(b'old').hexdigest(),))
+ start()
+ legacy=admin("lease",seat="managed",runtime="upgraded",scopes=1)
+ api(legacy["token"],"agent/inbox")
+ assert fetch("SELECT key FROM agents WHERE name='managed'")[0][0].startswith("managed:")
  durable=g
- expired=admin('lease',seat='gamma',runtime='short',scopes=1,ttl=1)['token']
+ admin('mail-counts-access',name='gamma',allow=True)
+ api(op,'admin/lease',dict(seat='gamma',runtime='forgot',scopes=1),409)
+ api(durable,'agent/inbox')
+ assert fetch("SELECT 1 FROM count_readers WHERE box='gamma'")
+ expired=admin('lease',seat='gamma',authMode='lease_only',runtime='short',scopes=1,ttl=1)['token']
+ converted=fetch("SELECT key FROM agents WHERE name='gamma'")[0][0]
+ assert converted.startswith('managed:')
+ assert not fetch("SELECT 1 FROM count_readers WHERE box='gamma'")
+ admin('mail-counts-access',name='gamma',allow=True)
  time.sleep(1.1)
  api(expired,'agent/inbox',status=401)
- api(durable,'agent/inbox',status=403)
- api(durable,'agent/send',dict(to='beta',body='blocked',key='expired'),403)
- g=admin('lease',seat='gamma',runtime='next',scopes=15)['token']
+ api(durable,'agent/inbox',status=401)
+ api(durable,'agent/send',dict(to='beta',body='blocked',key='expired'),401)
+ g=admin('lease',seat='gamma',authMode='lease_only',runtime='next',scopes=15)['token']
+ assert fetch("SELECT key FROM agents WHERE name='gamma'")[0][0]==converted
+ assert fetch("SELECT 1 FROM count_readers WHERE box='gamma'")
+ admin('mail-counts-access',name='gamma',allow=False)
+ print('PASS legacy marker upgrade, grant invalidation at conversion and retention at renewal')
  print('PASS expired lease cannot reactivate a durable seat key')
  def send(body,k,to='beta'):
   return api(a,'agent/send',dict(to=to,body=body,key=k,subject='payload'))['id']

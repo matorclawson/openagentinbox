@@ -866,7 +866,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "openagentinbox-client"
-version = "0.1.0"
+version = "0.17.0-alpha.13"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -887,7 +887,7 @@ dependencies = [
 
 [[package]]
 name = "openagentinbox-pomar-bridge"
-version = "0.1.0"
+version = "0.17.0-alpha.13"
 dependencies = [
  "libc",
  "serde_json",
@@ -896,7 +896,7 @@ dependencies = [
 
 [[package]]
 name = "openagentinbox-read-service"
-version = "0.16.0"
+version = "0.17.0-alpha.13"
 dependencies = [
  "http-body-util",
  "hyper",
@@ -908,7 +908,7 @@ dependencies = [
 
 [[package]]
 name = "openagentinbox-telegram"
-version = "0.1.0"
+version = "0.17.0-alpha.13"
 dependencies = [
  "serde",
  "serde_json",
@@ -916,17 +916,18 @@ dependencies = [
 
 [[package]]
 name = "openagentinbox-update"
-version = "0.16.0"
+version = "0.17.0-alpha.13"
 dependencies = [
  "libc",
  "ring",
+ "semver",
  "serde",
  "serde_json",
 ]
 
 [[package]]
 name = "openagentinboxd"
-version = "0.17.0-alpha.8"
+version = "0.17.0-alpha.13"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -1302,6 +1303,12 @@ dependencies = [
  "core-foundation-sys",
  "libc",
 ]
+
+[[package]]
+name = "semver"
+version = "1.0.28"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
 
 [[package]]
 name = "serde"

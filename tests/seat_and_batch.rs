@@ -128,6 +128,10 @@ fn a_batch_sends_each_line_and_reports_the_one_refused() {
 #[test]
 fn the_tmux_session_names_the_seat_and_nothing_else_does() {
     let home = scratch("seat");
+    // The gate allocates a private socket root per run. Keep test state separate.
+    let sockets = std::env::var_os("TMUX_TMPDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.clone());
     let seats = home.join("seats");
     let (origin, serving) = server(&[200]);
     profile(&seats, "alpha", &origin, 'a');
@@ -135,7 +139,7 @@ fn the_tmux_session_names_the_seat_and_nothing_else_does() {
     // Outside any pane of its own the client refuses, whatever it inherited.
     let out = client(&home, &["whoami"])
         .env("OPENAGENTINBOX_SEATS_DIR", &seats)
-        .env("TMUX_TMPDIR", &home)
+        .env("TMUX_TMPDIR", &sockets)
         .output()
         .unwrap();
     assert!(!out.status.success());
@@ -156,7 +160,7 @@ fn the_tmux_session_names_the_seat_and_nothing_else_does() {
     let tmux = |words: &[&str]| {
         Command::new("tmux")
             .args(words)
-            .env("TMUX_TMPDIR", &home)
+            .env("TMUX_TMPDIR", &sockets)
             .env_remove("TMUX")
             .status()
             .unwrap()
@@ -167,7 +171,7 @@ fn the_tmux_session_names_the_seat_and_nothing_else_does() {
         "-s",
         "beta",
         "-e",
-        &format!("TMUX_TMPDIR={}", home.display()),
+        &format!("TMUX_TMPDIR={}", sockets.display()),
         &script,
     ];
     assert!(tmux(&session).success());

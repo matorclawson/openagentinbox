@@ -272,7 +272,7 @@ pub fn dispatch(c: &Connection, op: &str, q: &Args, v: &V, write: bool) -> Resul
             p["active"] = json!(p["active"] == 1)
         }
         return Ok(
-            json!({"domains":plans,"primary":"","edge":false,"relay":false,"host_domain":""}),
+            json!({"domains":plans,"primary":"","edge":false,"relay":false,"host_domain":"","capabilities":{"managedDns":false,"senderPolicy":false}}),
         );
     }
     if write {
@@ -363,7 +363,22 @@ pub fn dispatch(c: &Connection, op: &str, q: &Args, v: &V, write: bool) -> Resul
             } else {
                 op.to_owned()
             };
-            mail::handle(c, &actor, &path, q, v, false)
+            let mut data = mail::handle(c, &actor, &path, q, v, false)?;
+            if r == "message" {
+                // Only after the authenticated desk read. Archived local
+                // senders retain their address even when the key is gone.
+                let sender = data["src"].as_str().ok_or(BAD)?;
+                let address: Option<String> = c
+                    .query_row(
+                        "SELECT address FROM addresses WHERE box=?1 AND current=1
+                     UNION ALL SELECT 'operator' WHERE ?1='operator' LIMIT 1",
+                        [sender],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                data["sentMailbox"] = json!(address);
+            }
+            Ok(data)
         }
         "threads" | "list" | "alerts" | _
             if op.starts_with("threads") || matches!(op, "list" | "alerts") =>
@@ -371,6 +386,16 @@ pub fn dispatch(c: &Connection, op: &str, q: &Args, v: &V, write: bool) -> Resul
             let a = canonical(c, q.get("box").map(String::as_str).unwrap_or("operator"))?;
             let mut data =
                 mail::handle(c, &a, if op == "list" { "inbox" } else { op }, q, v, false)?;
+            if let Some(root) = op.strip_prefix("threads/").filter(|s| !s.is_empty()) {
+                // Independent of the current window, roster status and count.
+                let visible: bool = c.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM thread_heads
+                     WHERE box=? AND folder='sent' AND root=?)",
+                    params![a, root],
+                    |row| row.get(0),
+                )?;
+                data["sentVisible"] = json!(visible);
+            }
             if let Some(list) = data["rows"].as_array_mut() {
                 let mut preview = c.prepare(
                     "SELECT substr(display_body,1,512),created_at FROM messages WHERE id=?",

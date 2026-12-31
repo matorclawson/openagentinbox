@@ -16,6 +16,7 @@ import {
 import {BodyText, mailTitle, Avatar, Receipt, RecipientReceipts, type DeliveryReceipt, MailTime, MailList, useMailClock, type Envelope} from "./mail-ui";
 import {splitMail} from "./mail-text";
 import {Composer} from "./composer";
+import {currentAddress, sentContext} from "./pane";
 import {InboxPane, useWide} from "./inbox-pane";
 import {Conversation} from "./conversation";
 import {MailTools} from "./mail-tools";
@@ -33,10 +34,12 @@ type Session = {
   name: string | null;
   setup: boolean;
   openpassword: boolean;
+  issuer?:string|null;
   linked: boolean;
 };
 type Accounts = { operator: string; agents: string[]; email_domain?: string;operator_email_send?: boolean; operator_address?: string; operator_endpoint?: string };
 type Row = Envelope & {
+  sentMailbox?: string|null;
  thread?:string; count?:number; audience?:string[]; receipts?:DeliveryReceipt[];
   id: string;
   src: string;
@@ -116,7 +119,7 @@ export default function Home() {
   const zoom=params.get("zoom")??legacyZoom;
   const timeWindow=!term && !anchor && !number && /^\d+$/.test(start)
     && ["hour","band","day","week","month","calendar-month"].includes(zoom);
-  const [threadInfo,setThreadInfo]=useState({key:"",newer:"",title:"",received:0,sent:0});
+  const [threadInfo,setThreadInfo]=useState({key:"",newer:"",title:"",received:0,sent:0,sentVisible:false});
   function browse(query:string,shown:string,page="",direction="before"){
     const params=new URLSearchParams();
     if(query)params.set("q",query);
@@ -147,6 +150,9 @@ export default function Home() {
   const agentNames=live?.agents.map(([name])=>name)??acc?.agents??[];
   const newest=live?.cursor;
   const generation = useRef(0);
+  // Transient evidence belongs to this in-memory account and destination.
+  // A history entry alone can also have come from a list URL.
+  const [sibling,setSibling] = useState<{account:Accounts;to:string;box:string}|null>(null);
   async function task(fn: () => Promise<void>) {
     work(true);
     warn("");
@@ -178,7 +184,7 @@ export default function Home() {
     }
   }
   useEffect(() => {
-    const restore = () => { setPath(arrive()); warn(""); say(""); };
+    const restore = () => { setSibling(null); setPath(arrive()); warn(""); say(""); };
     window.addEventListener("popstate", restore);
     void task(init);
     return () => window.removeEventListener("popstate", restore);
@@ -202,8 +208,8 @@ export default function Home() {
         history.replaceState(history.state,"",permanent);setPath(permanent);
       }
       setThreadInfo(previous=>{
-        if (data.title===undefined && previous.key===pathname) return {...previous,newer:data.newer??""};
-        return {key:data.title===undefined?"":pathname,newer:data.newer??"",title:data.title??"",received:data.inbox_count??0,sent:data.sent_count??0};
+        if (data.title===undefined && previous.key===pathname) return {...previous,newer:data.newer??"",sentVisible:data.sentVisible===true};
+        return {key:data.title===undefined?"":pathname,newer:data.newer??"",title:data.title??"",received:data.inbox_count??0,sent:data.sent_count??0,sentVisible:data.sentVisible===true};
       });
       next(data.next);
     }
@@ -252,11 +258,21 @@ export default function Home() {
     return ()=>{active=false};
   },[live?.cursor,messageId,s?.name]);
   // The mailbox and folder whose list opened the mail on screen. The address of a message names
-  // neither, so it travels with the history entry, through further messages, reload and Back.
+  // neither. Keep Sent origin in the address too, including across hydration.
+  // A confirmed pane can survive a chain of pending sibling requests.
+  // History, another account or an unrelated destination cannot seed it.
+  const carriedBox = sibling && sibling.account===acc && sibling.to===path && !error
+    ? sibling.box : undefined;
   function paneContext(): {box: string; sent: boolean} | undefined {
     const list = /^\/inboxes\/([^/]+)(\/sent)?\/?$/.exec(location.pathname);
     if (list) return {box: decodeURIComponent(list[1]), sent: Boolean(list[2])};
-    return /^\/(messages\/|inboxes\/[^/]+\/threads\/)/.test(location.pathname) ? history.state?.pane : undefined;
+    if (!messageId && !threadId) return;
+    const known = new Set(live?.inboxes?.map(([name])=>name) ?? agentNames);
+    if (acc) known.add(acc.operator);
+    const row = selected && encodeURIComponent(selected.row.id) === messageId ? selected.row : undefined;
+    return sentContext(params.getAll("sentBy"),history.state?.pane,known,row ? row.sentMailbox ?? null : error ? null : undefined,
+      threadId ? decodeURIComponent(box) : undefined, threadInfo.key===pathname ? threadInfo.sentVisible : error ? false : undefined,
+      carriedBox);
   }
   // The address bar always shows the permalink, also for an earlier link.
   function arrive() {
@@ -265,7 +281,18 @@ export default function Home() {
     return here;
   }
   function navigate(target: string, replace = false) {
-    const to = canonical(target);
+    const context=paneContext();
+    const dest=new URL(canonical(target),location.origin);
+    if(!replace && context?.sent && (dest.pathname.startsWith("/messages/") ||
+       dest.pathname.startsWith("/inboxes/"+encodeURIComponent(context.box)+"/threads/"))){
+      dest.searchParams.set("sentBy",context.box);
+    }
+    const to=dest.pathname+dest.search+dest.hash;
+    const confirmed = messageId
+      ? selected && encodeURIComponent(selected.row.id)===messageId && selected.row.sentMailbox===context?.box
+      : threadId && threadInfo.key===pathname && threadInfo.sentVisible;
+    setSibling(!replace && acc && context?.sent && (confirmed || carriedBox===context.box) && dest.searchParams.get("sentBy")===context.box
+      ? {account:acc,to,box:context.box} : null);
     if (replace) history.replaceState(null, "", to);
     else if (location.pathname+location.search !== to) history.pushState({from:location.pathname, pane:paneContext()}, "", to);
     setMenu(false);
@@ -336,7 +363,7 @@ export default function Home() {
   if (pathname==="/login/reset") return <main className="gate"><Brand/><section className="card auth">
     <Mator pose="greeting"/><h1>Recover access</h1>
     <p>For a linked workspace, recover the account through OpenPassword. This keeps credentials with your identity provider.</p>
-    <a className="op" href="https://pass.zeo.ac/" rel="noreferrer">Open OpenPassword</a>
+    {s.issuer && <a className="op" href={s.issuer} rel="noreferrer">Open OpenPassword</a>}
     <p>For a local account, contact the workspace operator for a verified recovery. This page cannot change a local password.</p>
     <a href="/">Return to the workspace</a></section></main>;
   if (!s.name)
@@ -425,8 +452,10 @@ export default function Home() {
   if (!inboxEntries.some(([name]) => name === acc.operator)) inboxEntries.unshift([acc.operator, "active", 0, 0]);
   const previousPath = typeof window==="undefined" ? "" : String(history.state?.from??"");
   const fromBox = /^\/inboxes\/([^/?]+)/.exec(previousPath)?.[1];
-  const pane: {box: string; sent: boolean} | undefined = typeof window==="undefined" ? undefined : history.state?.pane;
-  const readerBox = (messageId && pane?.box) || fromBox || (selected?.row.dst.includes("@") || selected?.row.src===acc.operator ? selected?.row.src : selected?.row.dst) || acc.operator;
+  const pane = typeof window==="undefined" ? undefined : paneContext();
+  const row = selected && encodeURIComponent(selected.row.id) === messageId ? selected.row : undefined;
+  const readerBox = (messageId && pane?.box) || (!params.has("sentBy") && fromBox) ||
+    (row && currentAddress(row.dst.includes("@") || row.src===acc.operator ? row.src : row.dst,live?.agents)) || acc.operator;
   const currentThread=threadInfo.key===pathname?threadInfo:null;
   const titleText=currentThread?.title.trim()??"";
   const title=splitMail(titleText).subject||titleText.split(/\r?\n/).find(line=>line.trim()&&!/^(?:Priority|Final|Kind|Record-Ref|Record-Branch|Probe|Auto): /.test(line))||"Untitled conversation";
@@ -618,7 +647,7 @@ export default function Home() {
               <div className="mail-panel">
                 <MailTools thread={!!threadId} query={term} view={view} sent={folder==="sent"} compact={compact} toggle={toggleDensity} apply={browse}/>
                 {mailRows()}
-                {partial && <p role="status" className="results-line">Scanned 8,192 matches. Older conversations may still match.</p>}
+                {partial && <p role="status" className="results-line">Search paused. Older conversations may still match.</p>}
                 {!threadId && before && <button onClick={()=>browse(term,view)}>Back to newest</button>}
                 {!threadId && cursor && (
                   <button

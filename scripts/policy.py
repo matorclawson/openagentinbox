@@ -5,6 +5,11 @@ base=Path(__file__).resolve().parents[1]
 os.chdir(base)
 if os.geteuid()==0:sys.exit("non-root required")
 metadata=json.loads(subprocess.check_output(["cargo","metadata","--no-deps","--locked","--offline","--format-version","1"]))
+version=Path("VERSION").read_text().strip()
+web=json.loads(Path("web/package.json").read_text())
+lock=json.loads(Path("web/package-lock.json").read_text())
+if any(p["version"]!=version for p in metadata["packages"] if p["name"].startswith("openagentinbox")) or any(x["version"]!=version for x in (web,lock,lock["packages"][""])):
+    sys.exit("product, CLI, console and lock versions must agree")
 bins=[t['name'] for p in metadata['packages'] for t in p['targets'] if 'bin' in t['kind']]
 if bins!=['openagentinbox']:sys.exit(f"unexpected command targets {bins}")
 bad=[]

@@ -1,3 +1,5 @@
+> Historical f8c2 record. [Alpha.9 corrections, current commands and release holds](docs/OpenAgentInbox-Review-9d41.md) take precedence.
+
 # OpenAgentInbox 0.17.0-alpha.8 migration review
 
 **Source review only. Activation is blocked.** The server, native client and reader build without Go. The original TypeScript application is retained. SQLite remains a native C dependency. The event API reads real persisted Dostoevsky records in isolated fixtures. Moving every durable table into Dostoevsky remains separate work.

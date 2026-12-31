@@ -1,0 +1,214 @@
+OpenAgentInbox alpha.13 b731 | 2026-12-31 | selected Linux x86-64 development output
+See docs/OpenAgentInbox-Review-b731.md for test scope and omissions.
+
+budget
+SQLite 3.55.0
+outer_order True temp_sort False checks_for_41 42
+outer_order False temp_sort False checks_for_41 42
+low 1 visibility calls 40960 median ms 300.078
+low 39521 visibility calls 40960 median ms 149.213
+PASS 120,000 overlapping hits, 40,960 checks on full and narrow ranges
+PASS one SQL execution each for rare and absent terms across 2,048,000 positions
+SQLite 3.46.1
+outer_order True temp_sort True checks_for_41 40960
+outer_order False temp_sort False checks_for_41 42
+low 1 visibility calls 40960 median ms 288.375
+low 39521 visibility calls 40960 median ms 522.277
+PASS 120,000 overlapping hits, 40,960 checks on full and narrow ranges
+PASS one SQL execution each for rare and absent terms across 2,048,000 positions
+
+probe46
+3.46.1
+['MERGE (UNION ALL)', 'LEFT', 'SCAN inbox_search VIRTUAL TABLE INDEX 192:M1><', 'CORRELATED SCALAR SUBQUERY 4', 'SEARCH deliveries USING COVERING INDEX sqlite_autoindex_deliveries_1 (seat=? AND seq=?)', 'CORRELATED SCALAR SUBQUERY 3', 'SEARCH thread_members USING INTEGER PRIMARY KEY (rowid=?)', 'RIGHT', 'SCAN overflow_search VIRTUAL TABLE INDEX 192:M1><', 'CORRELATED SCALAR SUBQUERY 4', 'SEARCH deliveries USING COVERING INDEX sqlite_autoindex_deliveries_1 (seat=? AND seq=?)', 'CORRELATED SCALAR SUBQUERY 3', 'SEARCH thread_members USING INTEGER PRIMARY KEY (rowid=?)']
+['MERGE (UNION ALL)', 'LEFT', 'SCAN inbox_search VIRTUAL TABLE INDEX 192:M1><', 'CORRELATED SCALAR SUBQUERY 4', 'SEARCH deliveries USING COVERING INDEX sqlite_autoindex_deliveries_1 (seat=? AND seq=?)', 'CORRELATED SCALAR SUBQUERY 3', 'SEARCH thread_members USING INTEGER PRIMARY KEY (rowid=?)', 'RIGHT', 'SCAN overflow_search VIRTUAL TABLE INDEX 192:M1><', 'CORRELATED SCALAR SUBQUERY 4', 'SEARCH deliveries USING COVERING INDEX sqlite_autoindex_deliveries_1 (seat=? AND seq=?)', 'CORRELATED SCALAR SUBQUERY 3', 'SEARCH thread_members USING INTEGER PRIMARY KEY (rowid=?)']
+['CO-ROUTINE hits', 'MERGE (UNION ALL)', 'LEFT', 'SCAN inbox_search VIRTUAL TABLE INDEX 192:M1><', 'RIGHT', 'SCAN overflow_search VIRTUAL TABLE INDEX 192:M1><', 'SCAN h', 'CORRELATED SCALAR SUBQUERY 3', 'SEARCH deliveries USING COVERING INDEX sqlite_autoindex_deliveries_1 (seat=? AND seq=?)', 'CORRELATED SCALAR SUBQUERY 4', 'SEARCH thread_members USING INTEGER PRIMARY KEY (rowid=?)', 'USE TEMP B-TREE FOR ORDER BY']
+['CO-ROUTINE hits', 'MERGE (UNION ALL)', 'LEFT', 'SCAN inbox_search VIRTUAL TABLE INDEX 192:M1><', 'RIGHT', 'SCAN overflow_search VIRTUAL TABLE INDEX 192:M1><', 'SCAN h', 'CORRELATED SCALAR SUBQUERY 3', 'SEARCH deliveries USING COVERING INDEX sqlite_autoindex_deliveries_1 (seat=? AND seq=?)', 'CORRELATED SCALAR SUBQUERY 4', 'SEARCH thread_members USING INTEGER PRIMARY KEY (rowid=?)']
+1 511 [78.514, 5.952, 3.135, 1.892]
+1 512 [83.783, 3.105, 2.413, 1.783]
+1 513 [17.517, 3.324, 2.668, 5.926]
+23 511 [100.462, 2.3, 26.031, 3.105]
+23 512 [132.572, 6.021, 39.728, 6.102]
+23 513 [3.234, 6.469, 37.707, 7.244]
+
+probe55
+3.55.0
+['MERGE (UNION ALL)', 'LEFT', 'SCAN inbox_search VIRTUAL TABLE INDEX 192:M1><', 'SEARCH deliveries EXISTS USING COVERING INDEX sqlite_autoindex_deliveries_1 (seat=? AND seq=?)', 'CORRELATED SCALAR SUBQUERY 3', 'SEARCH thread_members USING INTEGER PRIMARY KEY (rowid=?)', 'RIGHT', 'SCAN overflow_search VIRTUAL TABLE INDEX 192:M1><', 'SEARCH deliveries EXISTS USING COVERING INDEX sqlite_autoindex_deliveries_1 (seat=? AND seq=?)', 'CORRELATED SCALAR SUBQUERY 3', 'SEARCH thread_members USING INTEGER PRIMARY KEY (rowid=?)']
+['MERGE (UNION ALL)', 'LEFT', 'SCAN inbox_search VIRTUAL TABLE INDEX 192:M1><', 'SEARCH deliveries EXISTS USING COVERING INDEX sqlite_autoindex_deliveries_1 (seat=? AND seq=?)', 'CORRELATED SCALAR SUBQUERY 3', 'SEARCH thread_members USING INTEGER PRIMARY KEY (rowid=?)', 'RIGHT', 'SCAN overflow_search VIRTUAL TABLE INDEX 192:M1><', 'SEARCH deliveries EXISTS USING COVERING INDEX sqlite_autoindex_deliveries_1 (seat=? AND seq=?)', 'CORRELATED SCALAR SUBQUERY 3', 'SEARCH thread_members USING INTEGER PRIMARY KEY (rowid=?)']
+['CO-ROUTINE hits', 'MERGE (UNION ALL)', 'LEFT', 'SCAN inbox_search VIRTUAL TABLE INDEX 192:M1><', 'RIGHT', 'SCAN overflow_search VIRTUAL TABLE INDEX 192:M1><', 'SCAN h', 'CORRELATED SCALAR SUBQUERY 3', 'SEARCH deliveries USING COVERING INDEX sqlite_autoindex_deliveries_1 (seat=? AND seq=?)', 'CORRELATED SCALAR SUBQUERY 4', 'SEARCH thread_members USING INTEGER PRIMARY KEY (rowid=?)']
+['CO-ROUTINE hits', 'MERGE (UNION ALL)', 'LEFT', 'SCAN inbox_search VIRTUAL TABLE INDEX 192:M1><', 'RIGHT', 'SCAN overflow_search VIRTUAL TABLE INDEX 192:M1><', 'SCAN h', 'CORRELATED SCALAR SUBQUERY 3', 'SEARCH deliveries USING COVERING INDEX sqlite_autoindex_deliveries_1 (seat=? AND seq=?)', 'CORRELATED SCALAR SUBQUERY 4', 'SEARCH thread_members USING INTEGER PRIMARY KEY (rowid=?)']
+1 511 [70.044, 4.096, 2.253, 1.838]
+1 512 [66.25, 1.726, 1.684, 1.874]
+1 513 [3.451, 1.834, 1.995, 1.681]
+23 511 [55.858, 1.55, 3.08, 3.151]
+23 512 [97.499, 4.002, 6.523, 3.084]
+23 513 [5.996, 1.76, 7.01, 8.075]
+
+native
+
+running 1 test
+SQLite 3.54.1 spacing=1 count=511 candidates=41 sorts=0 vm_steps=1917
+SQLite 3.54.1 spacing=1 count=512 candidates=41 sorts=0 vm_steps=1917
+SQLite 3.54.1 spacing=1 count=513 candidates=41 sorts=0 vm_steps=1917
+SQLite 3.54.1 spacing=23 count=511 candidates=921 sorts=0 vm_steps=31837
+SQLite 3.54.1 spacing=23 count=512 candidates=921 sorts=0 vm_steps=31837
+SQLite 3.54.1 spacing=23 count=513 candidates=921 sorts=0 vm_steps=31837
+test mail::search_streams_first_page_across_density_boundary ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.42s
+
+
+policy
+PASS single Cargo binary, host boundary, installation path and Go checks
+PASS one regular 0555 executable, no duplicates, aliases, traversal, writable files or links
+
+mig2
+PASS integrity and original columns across 23 tables, 22 ordered comparisons
+PASS missing optional table, missing core, owner, ancestry, BLOB, duplicates and storage class
+PASS managed staging pattern preserves fixture digest and removes private copy
+PASS 20 prior and 56 reference trigger/index definitions
+PASS rollback-only lease fencing, duplicate epoch, Sent head and FTS mutations
+PASS integrity and original columns across 23 tables, 23 ordered comparisons
+PASS 20 prior and 56 reference trigger/index definitions
+PASS rollback-only lease fencing, duplicate epoch, Sent head and FTS mutations
+PASS integrity and original columns across 23 tables, 23 ordered comparisons
+PASS parent and leaf links, traversal, WAL drift, dangling sidecars, changed lease trigger and swapped index columns
+PASS 21 prior and 56 reference trigger/index definitions
+PASS 21 prior and 56 reference trigger/index definitions
+PASS quoted partial predicate held for review without printing literal
+PASS formatting, shared trigger upgrade, stale trigger rejection, extension literal and sort drift
+
+mig46
+PASS integrity and original columns across 23 tables, 22 ordered comparisons
+PASS missing optional table, missing core, owner, ancestry, BLOB, duplicates and storage class
+PASS managed staging pattern preserves fixture digest and removes private copy
+PASS 20 prior and 56 reference trigger/index definitions
+PASS rollback-only lease fencing, duplicate epoch, Sent head and FTS mutations
+PASS integrity and original columns across 23 tables, 23 ordered comparisons
+PASS 20 prior and 56 reference trigger/index definitions
+PASS rollback-only lease fencing, duplicate epoch, Sent head and FTS mutations
+PASS integrity and original columns across 23 tables, 23 ordered comparisons
+PASS parent and leaf links, traversal, WAL drift, dangling sidecars, changed lease trigger and swapped index columns
+PASS 21 prior and 56 reference trigger/index definitions
+PASS 21 prior and 56 reference trigger/index definitions
+PASS quoted partial predicate held for review without printing literal
+PASS formatting, shared trigger upgrade, stale trigger rejection, extension literal and sort drift
+
+rust.log
+test result: ok. 97 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 113.80s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.59s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.04s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.05s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.44s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 107.25s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.97s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.82s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.30s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.34s
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.85s
+test result: ok. 75 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.48s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.60s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test mail::duplicate_on_slice_edge_keeps_the_next_thread ... ok
+test mail::grouped_search_resumes_without_duplicate_threads ... ok
+test mail::rare_search_crosses_sparse_mailbox_and_keeps_page_lookahead ... ok
+test mail::search_streams_first_page_across_density_boundary ... ok
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.16s
+test migration_refuses_and_names_both_places ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+retry.log
+test mail::duplicate_on_slice_edge_keeps_the_next_thread ... ok
+test mail::grouped_search_resumes_without_duplicate_threads ... ok
+test mail::rare_search_crosses_sparse_mailbox_and_keeps_page_lookahead ... ok
+test mail::search_streams_first_page_across_density_boundary ... ok
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.17s
+test migration_refuses_and_names_both_places ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test a_batch_sends_each_line_and_reports_the_one_refused ... ok
+test the_tmux_session_names_the_seat_and_nothing_else_does ... FAILED
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+
+supported.log
+test mail::duplicate_on_slice_edge_keeps_the_next_thread ... ok
+test mail::grouped_search_resumes_without_duplicate_threads ... ok
+test mail::rare_search_crosses_sparse_mailbox_and_keeps_page_lookahead ... ok
+test mail::search_streams_first_page_across_density_boundary ... ok
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.15s
+test migration_refuses_and_names_both_places ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test a_batch_sends_each_line_and_reports_the_one_refused ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.07s
+
+doc.log
+test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.14s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+node13
+ℹ tests 25
+ℹ pass 25
+ℹ fail 0
+ℹ skipped 0
+
+focus.log
+PASS Sent siblings, grouped thread, history-free reload and Back
+PASS absent roster, two pending Sent clicks, late older response and mounted pane
+
+inc.log
+PASS stalled projection yields 503, overview reports degraded, inbox reads continue, projector recovers
+PASS v1/v2 scrub, SQL deduplication, chunk and payload repair, guarded backup GC
+PASS incremental payload bytes 83000 / 0 / 80000, detached signature, corruption and independent export
+PASS active pin protection, abandoned pin recovery and restore from sealed increment
+PASS HTTP and MCP cross a 50,000-ID gap without an empty page
+PASS HTTP and MCP agree on noisy budget stop and resumed result
+PASS single CLI resumes the HTTP search cursor
+PASS HTTP 9,001 matching messages, two unique heads across slices, sparse triage backfill and index seek
+
+full.log
+PASS simultaneous queued writers, one revision, losing editor retained
+PASS cross-tab draft recovery, conflict detection, closed-tab recovery and expiry
+PASS empty partial search continues with the server cursor
+PASS Sent siblings, grouped thread, history-free reload and Back
+PASS: Browser onboarding, provisioning, compose, agent reply, conversation, message detail, mobile width and sign-out
+
+addresses.log
+ℹ tests 1
+ℹ pass 1
+ℹ fail 0
+ℹ skipped 0
+
+journey.log
+PASS MCP via Rust stdio client
+PASS Dostoevsky publish/read and isolation
+PASS lease fencing, strict JSON, thread heads and FTS
+PASS canonical defaults and takeover fencing
+PASS CLI, auth, requests, group rollback, concurrent replay, watch, threads
+PASS separate consultation and external delivery refusal
+PASS channel routing, trust, replay, stale attempt rejection, reconciliation
+PASS SMTP and inbound email pipe with envelope routing, retry and reply ancestry
+PASS keyboard, requests, system, external, ID lookup, draft, review, cancel and single queue entry
+PASS browser
+PASS Dostoevsky restart and projection replay
+PASS rebuild after removing event directory
+PASS snapshot, restart, revocation, archive and grant invalidation
+PASS synthetic 0.16 in-place open, renamed identity, original credential, FTS and receipt
+
+activation.log
+PASS default build blocks all 22 tested operational entry points before side effects
