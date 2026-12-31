@@ -122,3 +122,14 @@ INSERT INTO deliveries(seat,seq,accepted_at) VALUES('alpha',7,101),('alpha',8,12
 
 INSERT INTO mail_receipts(id,seat,state,due) VALUES('m','alpha','accepted',345);
 INSERT INTO email_original VALUES('e','a@example.com','id',x'6869');
+
+-- v0.16.0 kept its own seats and meta tables. The upgrade must leave them in place and still authorize.
+CREATE TABLE IF NOT EXISTS seats (
+  seat TEXT PRIMARY KEY,
+  generation INTEGER NOT NULL DEFAULT 1,
+  seat_type TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT '',
+  record BLOB NOT NULL DEFAULT '{}'
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+INSERT INTO seats(seat,seat_type,status) VALUES('alpha','agent','active');

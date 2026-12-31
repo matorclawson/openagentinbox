@@ -1,8 +1,13 @@
 """M02 copy-only comparison. Run exclusively on approved offline, sanitized snapshots."""
 from pathlib import Path
 import argparse, hashlib
+import json
 import os
 import sqlite3
+import subprocess
+from contextlib import closing
+from urllib.error import HTTPError
+from urllib.request import Request, build_opener, ProxyHandler
 import tempfile
 from fixture_server import launch
 from migration_guard import copy_offline, verify_schema, probe
@@ -92,6 +97,36 @@ def snapshot_digest(path):
             h.update(chunk)
     return h.hexdigest()
 
+def authorize(binary,env,dest,home):
+    """A healthy daemon can still refuse every caller. Sign in on the disposable copy."""
+    origin='http://127.0.0.1:'+env['INBOX_PORT']
+    client=build_opener(ProxyHandler({}))
+    def call(token,path,body=None):
+        request=Request(origin+'/api/'+path,data=None if body is None else json.dumps(body).encode(),
+                        headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'})
+        try:
+            with client.open(request,timeout=30) as reply:
+                return json.load(reply)
+        except HTTPError as error:
+            # Keep response bodies and names out of the log.
+            raise RuntimeError(f'upgraded store refused {path}: HTTP {error.code}') from None
+    with closing(sqlite3.connect(dest.as_uri()+'?mode=ro',uri=True)) as db:
+        agent=db.execute("SELECT name FROM agents WHERE key IS NOT NULL AND name!='operator' "
+                         "AND name NOT IN(SELECT box FROM archived_boxes) "
+                         "AND name NOT IN(SELECT seat FROM seat_instances) LIMIT 1").fetchone()
+    # The key is captured, never printed.
+    operator=subprocess.check_output([binary,'rotate-operator'],cwd=home,env=env,text=True).strip()
+    process=launch(binary,env,origin,cwd=home)
+    try:
+        call(operator,'admin/overview')
+        if agent:
+            token=call(operator,'admin/rotate',{'name':agent[0]})['token']
+            call(token,'agent/inbox')
+    finally:
+        process.terminate()
+        process.wait(10)
+    print(f'PASS operator authorization after upgrade, agent regrant and inbox checked={bool(agent)}')
+
 def main():
     parser=argparse.ArgumentParser()
     group=parser.add_mutually_exclusive_group(required=True)
@@ -139,6 +174,7 @@ def main():
             print(f'open={attempt} elapsed_s={time.monotonic()-started:.3f} files_bytes={occupied} '
                   f'child_ru_maxrss={resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss} '
                   f'checker_ru_maxrss={resource.getrusage(resource.RUSAGE_SELF).ru_maxrss}')
+        authorize(binary,env,dest,home)
         if snapshot_digest(source)!=snapshot_hash:
             raise RuntimeError("reference snapshot changed during rehearsal")
         print('PASS M02 copy and reopen', 'synthetic only' if args.synthetic else 'operator-supplied sanitized fixture')

@@ -307,7 +307,7 @@ match role{
 "desk"=>{if !auth::session(c,&session)?{return Err(Error(401,"sign in required"))}desk::dispatch(c,op,&q2,&v,write)},
 "admin"=>{if !credential_ok||!c.query_row("SELECT EXISTS(SELECT 1 FROM operator_key WHERE secret=?)",[&key],|r|r.get::<_,bool>(0))?{return Err(DENY)}
 match op{"lease"|"takeover" if write=>auth::manage(c,op,&v),_=>channels::admin(c,op,&v,write)}},
-"channel" if write=>{let ep:String=c.query_row("SELECT e.id FROM endpoints e JOIN seats s ON s.name=e.seat WHERE e.secret=? AND s.secret IS NOT NULL",[&key],|r|r.get(0)).optional()?.ok_or(Error(401,"invalid credential"))?;
+"channel" if write=>{let ep:String=c.query_row("SELECT e.id FROM endpoints e JOIN mail_seats s ON s.name=e.seat WHERE e.secret=? AND s.secret IS NOT NULL",[&key],|r|r.get(0)).optional()?.ok_or(Error(401,"invalid credential"))?;
 channels::channel(c,&ep,op,&v)},
 "agent" if credential_ok=>{
 if (write&&matches!(op,"pair"|"pair/tickets"|"onboarding/work"|"onboarding/problem"|"onboarding/confirm"))||(!write&&op=="pair/status"){return host::agent(c,op,&v,&raw)}

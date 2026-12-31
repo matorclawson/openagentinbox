@@ -92,6 +92,14 @@ def verify_schema(source,dest):
         expected = objects(reference)
         old = objects(prior)
         actual = objects(current)
+        # CREATE VIEW IF NOT EXISTS silently skips a name an older release gave to a table.
+        def kinds(db):
+            return {name.translate(_FOLD): kind for kind,name in db.execute('SELECT type,name FROM sqlite_schema')}
+        present = kinds(current)
+        shadowed = sorted(name for name,kind in kinds(reference).items()
+                          if kind=='view' and present.get(name)!='view')
+        if shadowed:
+            raise RuntimeError(f'views missing or shadowed by an older object: {shadowed}')
         required = old | expected
         mismatch = {key for key in required.keys() | actual.keys()
                     if required.get(key)!=actual.get(key)}

@@ -39,7 +39,7 @@ pub fn admin(c: &Connection, op: &str, v: &V, write: bool) -> Result<V> {
         return match op {
             "overview" => Ok(
                 json!({"projector":watchdog::health(),"pendingSample":rows(c,"SELECT seq,seat FROM projection WHERE offset IS NULL ORDER BY seq LIMIT 32",[])?,
-"projectionFences":rows(c,"SELECT seat,seq,reason,since FROM projection_fences ORDER BY since LIMIT 100",[])?,"seats":rows(c,"SELECT name,id,CASE WHEN EXISTS(SELECT 1 FROM seat_instances WHERE seat=seats.name) THEN 'lease_only' ELSE 'static_key' END authMode,EXISTS(SELECT 1 FROM archived WHERE name=seats.name) archived,secret IS NOT NULL active,(SELECT count(*) FROM recipients WHERE dst=name AND opened=0) unread FROM seats ORDER BY name",[])?,"endpoints":rows(c,"SELECT e.id,kind,address,seat,enabled,e.secret IS NOT NULL active,(SELECT count(*) FROM queue WHERE endpoint=e.id AND status='queued') queued FROM endpoints e",[])?,"review":rows(c,"SELECT id,endpoint,status,started FROM queue WHERE status='uncertain' OR (status='sending' AND started<unixepoch()*1000-120000)",[])?}),
+"projectionFences":rows(c,"SELECT seat,seq,reason,since FROM projection_fences ORDER BY since LIMIT 100",[])?,"seats":rows(c,"SELECT name,id,CASE WHEN EXISTS(SELECT 1 FROM seat_instances WHERE seat=mail_seats.name) THEN 'lease_only' ELSE 'static_key' END authMode,EXISTS(SELECT 1 FROM archived WHERE name=mail_seats.name) archived,secret IS NOT NULL active,(SELECT count(*) FROM recipients WHERE dst=name AND opened=0) unread FROM mail_seats ORDER BY name",[])?,"endpoints":rows(c,"SELECT e.id,kind,address,seat,enabled,e.secret IS NOT NULL active,(SELECT count(*) FROM queue WHERE endpoint=e.id AND status='queued') queued FROM endpoints e",[])?,"review":rows(c,"SELECT id,endpoint,status,started FROM queue WHERE status='uncertain' OR (status='sending' AND started<unixepoch()*1000-120000)",[])?}),
             ),
             "audit" => Ok(json!(rows(
                 c,
@@ -154,7 +154,7 @@ pub fn admin(c: &Connection, op: &str, v: &V, write: bool) -> Result<V> {
             if !valid(kind, addr, true) || addr.to_ascii_lowercase() != addr {
                 return Err(BAD);
             }
-            if c.execute("INSERT INTO endpoints(id,seat,kind,address,secret) SELECT ?,name,?,?,? FROM seats WHERE name=? AND secret IS NOT NULL",params![new,kind,addr,hash(&t),a])?!=1{return Err(BAD)}
+            if c.execute("INSERT INTO endpoints(id,seat,kind,address,secret) SELECT ?,name,?,?,? FROM mail_seats WHERE name=? AND secret IS NOT NULL",params![new,kind,addr,hash(&t),a])?!=1{return Err(BAD)}
             &new
         }
         "enable" | "disable" | "disconnect" | "rekey" => {
@@ -182,7 +182,7 @@ pub fn admin(c: &Connection, op: &str, v: &V, write: bool) -> Result<V> {
     if matches!(op, "create" | "rotate" | "revoke") {
         out["name"] = json!(obj);
         out["id"] = json!(
-            c.query_row("SELECT id FROM seats WHERE name=?", [obj], |r| r
+            c.query_row("SELECT id FROM mail_seats WHERE name=?", [obj], |r| r
                 .get::<_, String>(0))?
         )
     }

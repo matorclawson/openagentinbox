@@ -2,6 +2,7 @@
 
 ## 0.17.0-alpha.13 (source candidate)
 
+- Fix an in-place upgrade from 0.16.0 refusing every signed request. 0.16.0 has a table named `seats`, so the new view of that name was never created. The view is now `mail_seats`, and the migration rehearsal checks views and signs in on the upgraded copy.
 - Stream the bounded merge on older SQLite builds and verify first-page work in Python and Rust.
 - Keep a confirmed historical Sent pane mounted across rapid clicks and out-of-order replies.
 - Classify migration holds without printing SQL definitions. Include the focused browser journey in the native gate.

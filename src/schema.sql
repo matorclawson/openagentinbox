@@ -119,7 +119,8 @@ CREATE INDEX IF NOT EXISTS ready ON queue(endpoint,status);
 CREATE TABLE IF NOT EXISTS audit(seq INTEGER PRIMARY KEY,at INTEGER DEFAULT(unixepoch()),actor TEXT,action TEXT,object TEXT);
 CREATE TABLE IF NOT EXISTS offsets(endpoint TEXT PRIMARY KEY,cursor INTEGER);
 CREATE TABLE IF NOT EXISTS operator_key(secret TEXT UNIQUE);
-CREATE VIEW IF NOT EXISTS seats AS SELECT name,id,key secret FROM agents JOIN mailbox_ids ON name=box WHERE name!='operator' UNION ALL SELECT 'operator','operator',secret FROM operator_key;
+-- v0.16.0 owns a table named seats. This view needs its own name or an upgraded store skips it.
+CREATE VIEW IF NOT EXISTS mail_seats AS SELECT name,id,key secret FROM agents JOIN mailbox_ids ON name=box WHERE name!='operator' UNION ALL SELECT 'operator','operator',secret FROM operator_key;
 CREATE VIEW IF NOT EXISTS aliases AS SELECT address,box seat FROM addresses UNION ALL SELECT 'operator','operator';
 CREATE VIEW IF NOT EXISTS archived AS SELECT box name FROM archived_boxes;
 CREATE TRIGGER IF NOT EXISTS block_archived BEFORE UPDATE OF key ON agents WHEN new.key IS NOT NULL AND EXISTS(SELECT 1 FROM archived_boxes WHERE box=new.name) BEGIN SELECT RAISE(ABORT,'archived'); END;
