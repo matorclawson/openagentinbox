@@ -1,13 +1,18 @@
 """Exercise only a temporary HOME, loopback and the isolated-fixtures build."""
-import json, os, socket, subprocess, tempfile, time, uuid
+import json, os, socket, subprocess, sys, tempfile, time, uuid
 from pathlib import Path
 from urllib.request import urlopen
 
 binary = Path(os.environ['CARGO_TARGET_DIR'])/'release/openagentinbox'
 os.umask(0o077)
+# Where src/policy.rs puts the command and the state on each platform.
+command_path, state_path = (
+    ('Library/Application Support/ac.zeo/bin/openagentinbox', 'Library/Application Support/ac.zeo.openagentinbox')
+    if sys.platform == 'darwin' else
+    ('.local/share/ac.zeo/bin/openagentinbox', '.local/share/ac.zeo.openagentinbox'))
 with tempfile.TemporaryDirectory() as tmp:
-    home = Path(tmp)
-    env = dict(HOME=tmp, PATH=tmp+':'+os.environ['PATH'])
+    home = Path(tmp).resolve()
+    env = dict(HOME=str(home), PATH=tmp+':'+os.environ['PATH'])
     def run(*args, stdin='', fail=False):
         proc = subprocess.run([binary,*args], env=env, cwd=home, text=True,
                               input=stdin, capture_output=True, timeout=10)
@@ -17,7 +22,7 @@ with tempfile.TemporaryDirectory() as tmp:
         return json.loads(run(*args, **kwargs))
     plan=call('install','--dry-run')
     assert not plan['activation'] and not list(home.iterdir())
-    assert Path(plan['command'])==home/'.local/share/ac.zeo/bin/openagentinbox'
+    assert Path(plan['command'])==home/command_path
     for args in [('install',),('service','install'),('notify','serve','install'),('upgrade','apply','1.2.3'),('upgrade','rollback'),('release','apply')]:
         run(*args,fail=True)
     assert not list(home.iterdir())
@@ -26,8 +31,9 @@ with tempfile.TemporaryDirectory() as tmp:
     token=home/'operator'
     token.write_text(run('init'))
     env['INBOX_OPERATOR_FILE']=str(token)
-    root=home/'.local/share/ac.zeo.openagentinbox'
+    root=home/state_path
     old=home/'.local/share/ac.zeo.openagentinbox.server'
+    old.parent.mkdir(parents=True, exist_ok=True)
     (root/'server').rename(old)
     run('serve',fail=True)
     assert call('migrate-paths')['databaseMoved']
