@@ -125,6 +125,21 @@ fn a_batch_sends_each_line_and_reports_the_one_refused() {
     std::fs::remove_dir_all(home).unwrap();
 }
 
+struct Server<'a> {
+    socket: &'a str,
+    sockets: &'a Path,
+}
+
+impl Drop for Server<'_> {
+    fn drop(&mut self) {
+        let _ = Command::new("tmux")
+            .args(["-L", self.socket, "kill-server"])
+            .env("TMUX_TMPDIR", self.sockets)
+            .env_remove("TMUX")
+            .status();
+    }
+}
+
 #[test]
 fn the_tmux_session_names_the_seat_and_nothing_else_does() {
     let home = scratch("seat");
@@ -157,8 +172,12 @@ fn the_tmux_session_names_the_seat_and_nothing_else_does() {
         go.display(),
         linked.display()
     );
+    // A socket name of its own, so that the cleanup can never reach another tmux server.
+    // Keep it no longer than "default": the socket path has a short limit on macOS.
+    let socket = format!("t{}", std::process::id());
     let tmux = |words: &[&str]| {
         Command::new("tmux")
+            .args(["-L", &socket])
             .args(words)
             .env("TMUX_TMPDIR", &sockets)
             .env_remove("TMUX")
@@ -174,6 +193,11 @@ fn the_tmux_session_names_the_seat_and_nothing_else_does() {
         &format!("TMUX_TMPDIR={}", sockets.display()),
         &script,
     ];
+    // Ends the server on every way out, a failed assertion included.
+    let tmux_server = Server {
+        socket: &socket,
+        sockets: &sockets,
+    };
     assert!(tmux(&session).success());
     let wait = |file: &Path, end: &str| {
         let mut said = String::new();
@@ -192,10 +216,11 @@ fn the_tmux_session_names_the_seat_and_nothing_else_does() {
     assert!(tmux(&["link-window", "-s", "beta:", "-t", "alpha:9"]).success());
     std::fs::write(&go, "").unwrap();
     let refused = wait(&linked, "1\n");
-    let _ = tmux(&["kill-server"]);
     assert_eq!(status, "0\n");
     assert!(refused.contains("shared by several"), "{refused}");
     let requests = serving.join().unwrap();
     assert!(requests[0].contains(&"b".repeat(43)), "{}", requests[0]);
+    // The socket is inside the scratch directory: end the server before removing it.
+    drop(tmux_server);
     std::fs::remove_dir_all(home).unwrap();
 }
