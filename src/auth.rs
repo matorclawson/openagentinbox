@@ -6,7 +6,7 @@ pub fn session(c: &Connection, session: &str) -> Result<bool> {
 pub fn actor(c: &Connection, key: &str, op: &str, v: &V) -> Result<String> {
     if let Some(a) = c
         .query_row(
-            "SELECT name FROM seats WHERE secret=? AND name NOT IN(SELECT box FROM archived_boxes)",
+            "SELECT name FROM mail_seats WHERE secret=? AND name NOT IN(SELECT box FROM archived_boxes)",
             [key],
             |r| r.get(0),
         )

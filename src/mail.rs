@@ -231,7 +231,7 @@ fn send(c: &Connection, a: &str, v: &V) -> Result<V> {
                 r.get(0)
             })?;
             if !c.query_row(
-                "SELECT EXISTS(SELECT 1 FROM seats WHERE name=? AND secret IS NOT NULL)",
+                "SELECT EXISTS(SELECT 1 FROM mail_seats WHERE name=? AND secret IS NOT NULL)",
                 [&to],
                 |r| r.get::<_, bool>(0),
             )? {
@@ -431,7 +431,7 @@ pub fn handle(c: &Connection, a: &str, op: &str, q: &Args, v: &V, write: bool) -
         "whoami" => {
             let mut r = rows(
                 c,
-                "SELECT coalesce((SELECT address FROM addresses WHERE box=s.name AND current=1),s.name) name,id mailbox_id,s.name original_address FROM seats s WHERE s.name=?",
+                "SELECT coalesce((SELECT address FROM addresses WHERE box=s.name AND current=1),s.name) name,id mailbox_id,s.name original_address FROM mail_seats s WHERE s.name=?",
                 [a],
             )?
             .remove(0);
@@ -493,7 +493,7 @@ pub fn handle(c: &Connection, a: &str, op: &str, q: &Args, v: &V, write: bool) -
             let mailboxes=rows(c,"SELECT s.name,count(CASE WHEN r.opened=0 AND r.replied=0 THEN 1 END) unread,
             count(CASE WHEN r.state IN ('pending','accepted','deferred') THEN 1 END) pending,
             min(CASE WHEN r.state IN ('pending','accepted','deferred') THEN l.at END) oldest_pending_at
-            FROM seats s LEFT JOIN recipients r ON r.dst=s.name LEFT JOIN mail_rows l ON l.seq=r.seq
+            FROM mail_seats s LEFT JOIN recipients r ON r.dst=s.name LEFT JOIN mail_rows l ON l.seq=r.seq
             WHERE s.secret IS NOT NULL AND s.name!='operator' GROUP BY s.name ORDER BY s.name",[])?;
             let at: String =
                 c.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%SZ','now')", [], |r| {
@@ -504,7 +504,7 @@ pub fn handle(c: &Connection, a: &str, op: &str, q: &Args, v: &V, write: bool) -
         "directory" => {
             return Ok(json!(rows(
                 c,
-                "SELECT name,id FROM seats WHERE secret IS NOT NULL ORDER BY name",
+                "SELECT name,id FROM mail_seats WHERE secret IS NOT NULL ORDER BY name",
                 []
             )?));
         }
