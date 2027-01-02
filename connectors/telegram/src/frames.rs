@@ -87,8 +87,9 @@ pub fn run() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{handle, run, MAX_FRAME_BYTES};
-    use std::io::Write;
+    use std::io::{Read, Write};
     use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
 
     #[test]
     fn a_bad_frame_does_not_poison_the_next() {
@@ -118,15 +119,32 @@ mod tests {
             .spawn()
             .unwrap();
         let mut input = child.stdin.take().unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+        let reader = std::thread::spawn(move || {
+            let mut text = String::new();
+            stdout.read_to_string(&mut text).map(|_| text)
+        });
         let writer = std::thread::spawn(move || {
             // The tail is a valid request. It must be dropped with its frame.
             input.write_all(&vec![b' '; MAX_FRAME_BYTES + 1])?;
             input.write_all(b"{\"op\":\"close\"}\n{\"op\":\"close\"}\n")
         });
-        let output = child.wait_with_output().unwrap();
+        // A decoder that never finishes must fail here, not hang the gate.
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if Instant::now() >= deadline {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("the decoder did not exit");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
         writer.join().unwrap().unwrap();
-        assert!(output.status.success());
-        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(status.success());
+        let text = reader.join().unwrap().unwrap();
         // The harness prints its own lines, one of them ahead of the first reply.
         let replies: Vec<&str> = text
             .lines()
