@@ -83,3 +83,16 @@ pub fn run() -> io::Result<()> {
         output.flush()?;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::handle;
+
+    #[test]
+    fn a_bad_frame_does_not_poison_the_next() {
+        for bad in [&b"{\n"[..], b"\xff\n", b"{\"op\":\"nope\"}\n"] {
+            assert_eq!(handle(bad).error, Some("invalid"));
+            assert!(handle(b"{\"op\":\"close\"}\n").ok);
+        }
+    }
+}
